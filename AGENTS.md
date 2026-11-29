@@ -1,0 +1,12 @@
+# Repository Agent Instructions
+
+Canonical git workflow, branching, and verification rules live in [.agents/rules/git-workflow.md](.agents/rules/git-workflow.md).
+
+## Key Rules Summary
+
+- **Zero Direct Commits to `main`**: All work must happen on semantic branches (`feat/...`, `fix/...`, `chore/...`, `docs/...`) and land via Pull Request.
+- **Mandatory Git Identity**: Every commit must use `Janusz Hatala <janusz.hatala@gmail.com>`.
+- **Local-First, Low-CI-Burn Workflow**:
+  - Run `pytest -v`, `python -m compileall api_server.py schemas.py telemetry_service.py db.py parser.py llm_manager.py web_search.py tests/`, and `cd frontend && npm run build` (when `frontend/` changes) locally before pushing.
+  - Push to remote only when ready for PR review/merge rather than after every intermediate edit.
+  - When working across multiple local AI threads on the same machine, share changes locally (`git rebase` or `git cherry-pick` between local feature branches) instead of pushing intermediate commits just to sync threads.

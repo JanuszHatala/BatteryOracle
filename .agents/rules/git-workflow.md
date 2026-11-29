@@ -25,8 +25,17 @@ This repository strictly enforces the following git workflow and contribution ru
 - All tests and compilation checks must pass locally before pushing to remote:
   ```bash
   pytest -v
-  python -m compileall app.py db.py parser.py llm_manager.py web_search.py tests/
+  python -m compileall api_server.py schemas.py telemetry_service.py db.py parser.py llm_manager.py web_search.py tests/
   ```
+- When `frontend/` files are modified, also verify the production build locally before pushing:
+  ```bash
+  cd frontend && npm run build
+  ```
+
+### Local-First & Low-CI-Burn Workflow
+- Run tests and builds locally before pushing; push to remote only when ready for PR review/merge rather than after every intermediate edit.
+- When working across multiple local AI threads on the same machine, share changes locally (`git rebase` or `git cherry-pick` between local feature branches) instead of pushing intermediate commits just to sync threads.
+- Keep `main` clean and follow the branching and PR rules in this file.
 
 ## 4. Pull Request Protocol
 - Push semantic branch to remote:
