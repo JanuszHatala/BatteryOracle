@@ -8,7 +8,10 @@ import {
   AgentStreamEvent,
   AgentMessage,
   ReportArtifact,
-  AgentSession
+  AgentSession,
+  AiErrorDetail,
+  Settings,
+  ModelItemDetail
 } from '../../types/api';
 import { Button } from '../ui/Button';
 import { MarkdownView } from '../ui/MarkdownView';
@@ -31,8 +34,27 @@ import {
   FolderOpen,
   ExternalLink,
   RefreshCw,
+  AlertTriangle,
+  Cpu,
+  RotateCcw,
   X
 } from 'lucide-react';
+
+const SESSION_PROVIDERS = [
+  'Google Gemini',
+  'OpenRouter',
+  'OpenAI',
+  'Anthropic',
+  'Groq',
+  'Mistral AI',
+  'DeepSeek',
+  'Ollama (Local)'
+];
+
+function formatShortModel(model?: string): string {
+  if (!model) return '';
+  return model.replace(/^gemini\//, '').replace(/^openrouter\//, '');
+}
 
 interface InteractiveInvestigationPanelProps {
   reportId: number;
@@ -54,6 +76,8 @@ interface InvestigationStep {
   detail?: string;
   resultPreview?: string;
   toolName?: string;
+  provider?: string;
+  model?: string;
   status: 'in_progress' | 'done';
 }
 
@@ -97,6 +121,30 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [compacting, setCompacting] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
   const [slashInput, setSlashInput] = useState('');
+  const [lastError, setLastError] = useState<AiErrorDetail | null>(null);
+
+  const [showModelConfig, setShowModelConfig] = useState(false);
+  const [globalSettings, setGlobalSettings] = useState<Settings | null>(null);
+  const [modelsCache, setModelsCache] = useState<Record<string, ModelItemDetail[]>>({});
+  const [loadingModelsFor, setLoadingModelsFor] = useState<string | null>(null);
+  const [agentProviderOv, setAgentProviderOv] = useState<string>('');
+  const [agentModelOv, setAgentModelOv] = useState<string>('');
+  const [compactorProviderOv, setCompactorProviderOv] = useState<string>('');
+  const [compactorModelOv, setCompactorModelOv] = useState<string>('');
+  const [savingModels, setSavingModels] = useState(false);
+
+  const loadProviderModels = useCallback(async (provider: string) => {
+    if (!provider || modelsCache[provider]) return;
+    setLoadingModelsFor(provider);
+    try {
+      const res = await api.getModels(provider);
+      setModelsCache((prev) => ({ ...prev, [provider]: res.model_details || [] }));
+    } catch {
+      // ignore
+    } finally {
+      setLoadingModelsFor((cur) => (cur === provider ? null : cur));
+    }
+  }, [modelsCache]);
 
   const refreshArtifacts = useCallback(async () => {
     try {
@@ -117,7 +165,18 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         setToolOverrides(map);
       })
       .catch(() => {});
+    api.getSettings()
+      .then((s) => setGlobalSettings(s))
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!showModelConfig) return;
+    const effAgentProv = agentProviderOv || globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
+    const effCompProv = compactorProviderOv || globalSettings?.compactor_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
+    loadProviderModels(effAgentProv);
+    loadProviderModels(effCompProv);
+  }, [showModelConfig, agentProviderOv, compactorProviderOv, globalSettings, loadProviderModels]);
 
   const markAllStepsDone = () => {
     setSteps((prev) => prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' } : s)));
@@ -135,6 +194,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     if (sess.model_used) {
       setModelLabel(`${sess.provider_used ? sess.provider_used + ' · ' : ''}${sess.model_used}`);
     }
+    setAgentProviderOv(sess.provider_used || '');
+    setAgentModelOv(sess.model_used || '');
+    setCompactorProviderOv(sess.compactor_provider_used || '');
+    setCompactorModelOv(sess.compactor_model_used || '');
+    if (sess.last_error && typeof sess.last_error === 'object' && 'title' in sess.last_error) {
+      setLastError(sess.last_error as AiErrorDetail);
+    } else {
+      setLastError(null);
+    }
     if (sess.context_stats && Object.keys(sess.context_stats).length > 0) {
       setContextStats(sess.context_stats);
     }
@@ -143,16 +211,41 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setFindingsSoFar(sess.findings_summary || '');
 
     const restoredSteps: InvestigationStep[] = (sess.trace || [])
-      .filter((t) => t.type === 'tool_result')
-      .map((t, i) => ({
-        id: `restored-${sess.id}-${i}`,
-        kind: 'tool' as const,
-        toolName: t.tool,
-        title: `Completed ${t.tool}`,
-        detail: t.args ? JSON.stringify(t.args) : undefined,
-        resultPreview: typeof t.output === 'string' ? t.output.slice(0, 240) : undefined,
-        status: 'done' as const
-      }));
+      .filter((t) => t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step')
+      .map((t, i) => {
+        if (t.type === 'compacted') {
+          return {
+            id: `restored-${sess.id}-${i}`,
+            kind: 'compacted' as const,
+            title: `Context compacted (~${t.before || '?'} -> ~${t.after || '?'} tokens)`,
+            provider: t.provider,
+            model: t.model,
+            status: 'done' as const
+          };
+        }
+        if (t.type === 'reasoning_step') {
+          return {
+            id: `restored-${sess.id}-${i}`,
+            kind: 'reasoning' as const,
+            title: `Agent step (${t.action || 'reason'})`,
+            detail: t.thought || undefined,
+            provider: t.provider,
+            model: t.model,
+            status: 'done' as const
+          };
+        }
+        return {
+          id: `restored-${sess.id}-${i}`,
+          kind: 'tool' as const,
+          toolName: t.tool,
+          title: `Completed ${t.tool}`,
+          detail: t.args ? JSON.stringify(t.args) : undefined,
+          resultPreview: typeof t.output === 'string' ? t.output.slice(0, 240) : undefined,
+          provider: t.provider,
+          model: t.model,
+          status: 'done' as const
+        };
+      });
     setSteps(restoredSteps);
     setTraceExpanded(false);
 
@@ -205,16 +298,38 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     if (ev.type === 'session_created') {
       if (ev.session_id) setSessionId(ev.session_id);
       if (ev.model) setModelLabel(`${ev.provider ? ev.provider + ' · ' : ''}${ev.model}`);
-      pushActiveStep({ kind: 'init', title: 'Investigation initialized', detail: ev.model ? `Model: ${ev.model}` : undefined }, 'done');
+      setLastError(null);
+      pushActiveStep(
+        {
+          kind: 'init',
+          title: 'Investigation initialized',
+          detail: ev.model ? `Model: ${ev.model}` : undefined,
+          provider: ev.provider,
+          model: ev.model
+        },
+        'done'
+      );
     } else if (ev.type === 'step') {
-      pushActiveStep({ kind: 'reasoning', title: (typeof ev.message === 'string' ? ev.message : '') || 'Agent reasoning...' }, 'in_progress');
+      if (ev.model) setModelLabel(`${ev.provider ? ev.provider + ' · ' : ''}${ev.model}`);
+      setLastError(null);
+      pushActiveStep(
+        {
+          kind: 'reasoning',
+          title: (typeof ev.message === 'string' ? ev.message : '') || 'Agent reasoning...',
+          provider: ev.provider,
+          model: ev.model
+        },
+        'in_progress'
+      );
     } else if (ev.type === 'tool_start') {
       pushActiveStep(
         {
           kind: 'tool',
           toolName: ev.tool,
           title: `Running ${ev.tool}`,
-          detail: ev.thought || JSON.stringify(ev.args || {})
+          detail: ev.thought || JSON.stringify(ev.args || {}),
+          provider: ev.provider,
+          model: ev.model
         },
         'in_progress'
       );
@@ -230,6 +345,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               toolName: ev.tool,
               title: `Completed ${ev.tool}`,
               resultPreview: ev.preview,
+              provider: ev.provider,
+              model: ev.model,
               status: 'done'
             }
           ];
@@ -237,12 +354,27 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         const realIdx = prev.length - 1 - idx;
         return prev.map((s, i) =>
           i === realIdx
-            ? { ...s, title: `Completed ${ev.tool}`, resultPreview: ev.preview, status: 'done' as const }
+            ? {
+                ...s,
+                title: `Completed ${ev.tool}`,
+                resultPreview: ev.preview,
+                provider: ev.provider || s.provider,
+                model: ev.model || s.model,
+                status: 'done' as const
+              }
             : s
         );
       });
     } else if (ev.type === 'context_compacted') {
-      pushActiveStep({ kind: 'compacted', title: `Context compacted (~${ev.before} -> ~${ev.after} tokens)` }, 'done');
+      pushActiveStep(
+        {
+          kind: 'compacted',
+          title: `Context compacted (~${ev.before} -> ~${ev.after} tokens)`,
+          provider: ev.provider,
+          model: ev.model
+        },
+        'done'
+      );
     } else if (ev.type === 'tool_approval_required') {
       markAllStepsDone();
       setPendingApproval({ tool: ev.tool || '', args: ev.args || {}, thought: ev.thought });
@@ -297,6 +429,18 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       const errText = typeof ev.message === 'string' ? ev.message : 'Unknown error';
       pushActiveStep({ kind: 'error', title: 'Investigation Error', detail: errText }, 'done');
       setStatus('error');
+      const detailObj: AiErrorDetail = (ev.detail && typeof ev.detail === 'object' && 'title' in ev.detail)
+        ? (ev.detail as AiErrorDetail)
+        : {
+            category: 'unknown' as const,
+            title: 'Investigation Failed',
+            icon: '⚠️',
+            raw_error: errText,
+            suggestions: ['Click Retry / Resume Step below or switch to another model.'],
+            retry_delay_sec: null,
+            rate_limit_meta: {}
+          };
+      setLastError(detailObj);
       showError(ev.detail || errText || 'Interactive investigation failed', 'Interactive Agent');
     }
   };
@@ -312,15 +456,89 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setMessages([]);
     setQaHistory([]);
     setCanvasArtifact(null);
+    setLastError(null);
     try {
       await api.startAgentInvestigationStream(
         reportId,
-        { scope, custom_start: customStart, custom_end: customEnd, tool_policy_overrides: toolOverrides },
+        {
+          scope,
+          custom_start: customStart,
+          custom_end: customEnd,
+          tool_policy_overrides: toolOverrides,
+          agent_provider: agentProviderOv || undefined,
+          agent_model: agentModelOv || undefined,
+          compactor_provider: compactorProviderOv || undefined,
+          compactor_model: compactorModelOv || undefined
+        },
         handleStreamEvent
       );
     } catch (err) {
       setStatus('error');
       showError(err, 'Starting Interactive Investigation');
+    }
+  };
+
+  const handleRetry = async (forceFinalize = false) => {
+    if (!sessionId) {
+      handleStart();
+      return;
+    }
+    setStatus('running');
+    setLastError(null);
+    try {
+      await api.retryAgentSessionStream(
+        sessionId,
+        {
+          agent_provider: agentProviderOv || undefined,
+          agent_model: agentModelOv || undefined,
+          compactor_provider: compactorProviderOv || undefined,
+          compactor_model: compactorModelOv || undefined,
+          force_finalize: forceFinalize
+        },
+        handleStreamEvent
+      );
+    } catch (err) {
+      setStatus('error');
+      showError(err, 'Retrying Investigation');
+    }
+  };
+
+  const handleApplySessionModels = async (resetToDefaults = false) => {
+    const nextAgentProv = resetToDefaults ? '' : agentProviderOv;
+    const nextAgentMod = resetToDefaults ? '' : agentModelOv;
+    const nextCompProv = resetToDefaults ? '' : compactorProviderOv;
+    const nextCompMod = resetToDefaults ? '' : compactorModelOv;
+
+    if (resetToDefaults) {
+      setAgentProviderOv('');
+      setAgentModelOv('');
+      setCompactorProviderOv('');
+      setCompactorModelOv('');
+    }
+
+    if (!sessionId) {
+      setShowModelConfig(false);
+      return;
+    }
+    setSavingModels(true);
+    try {
+      const res = await api.updateAgentSessionModels(sessionId, {
+        agent_provider: nextAgentProv,
+        agent_model: nextAgentMod,
+        compactor_provider: nextCompProv,
+        compactor_model: nextCompMod
+      });
+      if (res.resolved_agent?.model) {
+        setModelLabel(`${res.resolved_agent.provider ? res.resolved_agent.provider + ' · ' : ''}${res.resolved_agent.model}`);
+      }
+      if (res.session?.context_stats && Object.keys(res.session.context_stats).length > 0) {
+        setContextStats(res.session.context_stats);
+      }
+      setShowModelConfig(false);
+    } catch (err) {
+      showError(err, 'Updating Session Models');
+    } finally {
+      setSavingModels(false);
     }
   };
 
@@ -553,12 +771,22 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           <Bot className="w-5 h-5 text-indigo-400" />
           <span className="font-semibold text-sm text-slate-100">Interactive Agentic Investigation</span>
           {modelLabel && (
-            <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-              {modelLabel}
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowModelConfig((v) => !v)}
+              title="Click to switch Agent or Compactor model for this report"
+              className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1 transition"
+            >
+              <Cpu className="w-3 h-3 text-indigo-400" />
+              <span>{modelLabel}</span>
+            </button>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => setShowModelConfig((v) => !v)}>
+            <Cpu className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+            Models
+          </Button>
           <Button variant="outline" size="sm" onClick={() => setShowLibrary((v) => !v)}>
             <FolderOpen className="w-3.5 h-3.5 mr-1 text-indigo-400" />
             Artifacts ({artifacts.length})
@@ -598,6 +826,130 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           </button>
         </div>
       </div>
+
+      {/* Session Models Override Drawer */}
+      {showModelConfig && (() => {
+        const defaultAgentProv = globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
+        const defaultAgentMod = globalSettings?.agent_llm_model || globalSettings?.active_llm_model || '';
+        const defaultCompProv = globalSettings?.compactor_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
+        const defaultCompMod = globalSettings?.compactor_llm_model || globalSettings?.active_llm_model || '';
+
+        const activeAgentProv = agentProviderOv || defaultAgentProv;
+        const activeCompProv = compactorProviderOv || defaultCompProv;
+        const agentModelList = modelsCache[activeAgentProv] || [];
+        const compModelList = modelsCache[activeCompProv] || [];
+
+        return (
+          <div className="p-3.5 rounded-lg bg-slate-900/90 border border-indigo-500/30 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-100">Session Model Overrides</div>
+                <div className="text-[11px] text-slate-400">
+                  Override global Settings defaults for this report session without changing your global configuration.
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button variant="ghost" size="sm" onClick={() => handleApplySessionModels(true)} disabled={savingModels}>
+                  Reset Defaults
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => handleApplySessionModels(false)} disabled={savingModels}>
+                  {savingModels ? 'Saving...' : 'Apply'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {/* Agent Reasoning Column */}
+              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
+                <div className="font-medium text-indigo-300">Agent Reasoning Model</div>
+                <div className="text-[11px] text-slate-500">Default: {defaultAgentProv} · {defaultAgentMod || 'Primary'}</div>
+                <select
+                  value={agentProviderOv}
+                  onChange={(e) => {
+                    const p = e.target.value;
+                    setAgentProviderOv(p);
+                    setAgentModelOv('');
+                    if (p) loadProviderModels(p);
+                  }}
+                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                >
+                  <option value="">Use Global Default ({defaultAgentProv})</option>
+                  {SESSION_PROVIDERS.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <select
+                  value={agentModelList.some((m) => m.id === agentModelOv) ? agentModelOv : ''}
+                  onChange={(e) => setAgentModelOv(e.target.value)}
+                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                >
+                  <option value="">
+                    {loadingModelsFor === activeAgentProv
+                      ? 'Loading models...'
+                      : `Use Provider / Default (${defaultAgentMod || 'auto'})`}
+                  </option>
+                  {agentModelList.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={agentModelOv}
+                  onChange={(e) => setAgentModelOv(e.target.value)}
+                  placeholder="Or type exact model ID..."
+                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                />
+              </div>
+
+              {/* Compactor / Summarizer Column */}
+              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
+                <div className="font-medium text-emerald-300">Compactor / Summarizer Model</div>
+                <div className="text-[11px] text-slate-500">Default: {defaultCompProv} · {defaultCompMod || 'Primary'}</div>
+                <select
+                  value={compactorProviderOv}
+                  onChange={(e) => {
+                    const p = e.target.value;
+                    setCompactorProviderOv(p);
+                    setCompactorModelOv('');
+                    if (p) loadProviderModels(p);
+                  }}
+                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                >
+                  <option value="">Use Global Default ({defaultCompProv})</option>
+                  {SESSION_PROVIDERS.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <select
+                  value={compModelList.some((m) => m.id === compactorModelOv) ? compactorModelOv : ''}
+                  onChange={(e) => setCompactorModelOv(e.target.value)}
+                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                >
+                  <option value="">
+                    {loadingModelsFor === activeCompProv
+                      ? 'Loading models...'
+                      : `Use Provider / Default (${defaultCompMod || 'auto'})`}
+                  </option>
+                  {compModelList.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={compactorModelOv}
+                  onChange={(e) => setCompactorModelOv(e.target.value)}
+                  placeholder="Or type exact model ID..."
+                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Artifacts Library Drawer */}
       {showLibrary && (
@@ -768,7 +1120,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-950/60 px-2.5 py-1.5 rounded border border-slate-800/60">
                         <Wrench className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />
                         <div className="min-w-0 flex-1">
-                          <div className="font-medium text-slate-200">{item.title}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-slate-200">{item.title}</span>
+                            {item.model && (
+                              <span
+                                title={item.provider ? `${item.provider}: ${item.model}` : item.model}
+                                className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800"
+                              >
+                                {formatShortModel(item.model)}
+                              </span>
+                            )}
+                          </div>
                           {item.detail && <div className="text-slate-400 break-words">{item.detail}</div>}
                           {item.resultPreview && <div className="text-slate-500 text-[11px] mt-0.5 break-words">{item.resultPreview}</div>}
                         </div>
@@ -798,6 +1160,52 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           </div>
         );
       })()}
+
+      {/* Error Recovery Banner */}
+      {status === 'error' && (
+        <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/25 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-rose-200">
+                    {lastError?.title || 'Investigation Paused Due to Error'}
+                  </span>
+                  {lastError?.category && (
+                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                      {lastError.category.replace('_', ' ')}
+                    </span>
+                  )}
+                </div>
+                {lastError?.retry_delay_sec ? (
+                  <p className="text-xs text-amber-300">
+                    Upstream provider suggested waiting ~{Math.ceil(lastError.retry_delay_sec)}s before retrying, or switch to another model.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-300">
+                    {lastError?.suggestions?.[0] || 'Your gathered tool results and Q&A context are preserved. You can retry from this exact step or switch models.'}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <Button variant="primary" size="sm" onClick={() => handleRetry(false)}>
+              <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+              Retry / Resume Step
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setShowModelConfig(true)}>
+              <Cpu className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
+              Switch Model
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleStart}>
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              Start Over (New Run)
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Tool Approval Prompt */}
       {status === 'awaiting_approval' && pendingApproval && (
@@ -950,6 +1358,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <span className="text-sm font-semibold text-slate-100 truncate">
                         {msg.title || 'Battery Diagnostic Report'}
                       </span>
+                      {msg.model && (
+                        <span
+                          title={msg.provider ? `${msg.provider}: ${msg.model}` : msg.model}
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800"
+                        >
+                          {formatShortModel(msg.model)}
+                        </span>
+                      )}
                       {msg.created_at && (
                         <span className="text-[11px] text-slate-400">{msg.created_at}</span>
                       )}
@@ -983,7 +1399,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             }
 
             return (
-              <div key={`a-${idx}`} className="p-3 rounded-lg bg-slate-900/75 border border-slate-800 text-xs text-slate-200">
+              <div key={`a-${idx}`} className="p-3 rounded-lg bg-slate-900/75 border border-slate-800 text-xs text-slate-200 space-y-1.5">
+                {msg.model && (
+                  <div className="flex items-center justify-end">
+                    <span
+                      title={msg.provider ? `${msg.provider}: ${msg.model}` : msg.model}
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800"
+                    >
+                      {formatShortModel(msg.model)}
+                    </span>
+                  </div>
+                )}
                 <div className="prose prose-invert prose-xs max-w-none">
                   <MarkdownView content={msg.content || ''} />
                 </div>

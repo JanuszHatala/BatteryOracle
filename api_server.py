@@ -1528,6 +1528,10 @@ def start_agent_investigation_endpoint(report_id: int, req: schemas.AgentStartRe
             custom_start=req.custom_start,
             custom_end=req.custom_end,
             tool_policy_overrides=req.tool_policy_overrides,
+            agent_provider=req.agent_provider,
+            agent_model=req.agent_model,
+            compactor_provider=req.compactor_provider,
+            compactor_model=req.compactor_model,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
@@ -1615,6 +1619,40 @@ def post_agent_followup_message(session_id: int, req: schemas.AgentFollowupMessa
             session_id=session_id,
             message=req.message,
             request_new_report=req.request_new_report,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.put("/api/v1/agent/sessions/{session_id}/models")
+def update_agent_session_models_endpoint(session_id: int, req: schemas.AgentSessionModelsUpdateRequest):
+    try:
+        return agent_service.update_session_models(
+            session_id=session_id,
+            agent_provider=req.agent_provider,
+            agent_model=req.agent_model,
+            compactor_provider=req.compactor_provider,
+            compactor_model=req.compactor_model,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/v1/agent/sessions/{session_id}/retry")
+def retry_agent_session_endpoint(session_id: int, req: Optional[schemas.AgentRetryRequest] = None):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    body = req or schemas.AgentRetryRequest()
+    return StreamingResponse(
+        agent_service.retry_session_stream(
+            session_id=session_id,
+            agent_provider=body.agent_provider,
+            agent_model=body.agent_model,
+            compactor_provider=body.compactor_provider,
+            compactor_model=body.compactor_model,
+            force_finalize=body.force_finalize,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},

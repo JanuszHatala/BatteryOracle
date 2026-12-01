@@ -394,6 +394,25 @@ class AgentStartRequest(BaseModel):
     custom_start: Optional[str] = None
     custom_end: Optional[str] = None
     tool_policy_overrides: Optional[Dict[str, str]] = None
+    agent_provider: Optional[str] = None
+    agent_model: Optional[str] = None
+    compactor_provider: Optional[str] = None
+    compactor_model: Optional[str] = None
+
+
+class AgentSessionModelsUpdateRequest(BaseModel):
+    agent_provider: Optional[str] = None
+    agent_model: Optional[str] = None
+    compactor_provider: Optional[str] = None
+    compactor_model: Optional[str] = None
+
+
+class AgentRetryRequest(BaseModel):
+    agent_provider: Optional[str] = None
+    agent_model: Optional[str] = None
+    compactor_provider: Optional[str] = None
+    compactor_model: Optional[str] = None
+    force_finalize: bool = False
 
 
 class AgentAnswerItem(BaseModel):

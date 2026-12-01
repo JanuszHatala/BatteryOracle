@@ -736,3 +736,56 @@ def test_artifacts_export_delete_and_followup_endpoints(client, monkeypatch):
     assert len(remaining) == 1
     assert remaining[0]["version"] == 2
 
+
+def test_session_models_update_and_retry_endpoints(client, monkeypatch):
+    import llm_manager
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("bugreport.txt", "Build: TQ3A-Retry\nBattery History:\n 0 (10) 100\nCapacity: 5000\n")
+    rep_id = client.post(
+        "/api/v1/reports/upload",
+        files={"file": ("retry_rep.zip", buf.getvalue(), "application/zip")},
+        data={"auto_diagnose": "false"},
+    ).json()["id"]
+
+    step_calls = {"n": 0}
+
+    def fake_llm(*args, **kwargs):
+        step_calls["n"] += 1
+        if step_calls["n"] == 1:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: rate limit")
+        return json.dumps({
+            "action": "synthesize_report",
+            "thought": "Done after retry",
+            "report_markdown": "# Retried Report\nRecovered.",
+            "memory_updates": [],
+        })
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+
+    sse1 = client.post(f"/api/v1/reports/{rep_id}/agent/start", json={"scope": "night"})
+    assert sse1.status_code == 200
+    assert '"type": "error"' in sse1.text
+
+    sessions = client.get(f"/api/v1/reports/{rep_id}/agent/sessions").json()
+    sid = sessions[0]["id"]
+    assert sessions[0]["status"] == "error"
+
+    upd = client.put(
+        f"/api/v1/agent/sessions/{sid}/models",
+        json={
+            "agent_provider": "OpenRouter",
+            "agent_model": "openrouter/openai/gpt-4o",
+            "compactor_provider": "Google Gemini",
+            "compactor_model": "gemini-3.5-flash-lite",
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["resolved_agent"]["model"] == "openrouter/openai/gpt-4o"
+
+    sse2 = client.post(f"/api/v1/agent/sessions/{sid}/retry", json={})
+    assert sse2.status_code == 200
+    assert '"type": "completed"' in sse2.text
+    assert '"model": "openrouter/openai/gpt-4o"' in sse2.text
+

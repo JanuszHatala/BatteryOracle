@@ -468,7 +468,16 @@ export const api = {
 
   startAgentInvestigationStream: async (
     reportId: number,
-    payload: { scope: string; custom_start?: string; custom_end?: string; tool_policy_overrides?: Record<string, string> },
+    payload: {
+      scope: string;
+      custom_start?: string;
+      custom_end?: string;
+      tool_policy_overrides?: Record<string, string>;
+      agent_provider?: string;
+      agent_model?: string;
+      compactor_provider?: string;
+      compactor_model?: string;
+    },
     onEvent: (event: AgentStreamEvent) => void
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/reports/${reportId}/agent/start`, {
@@ -656,5 +665,64 @@ export const api = {
     }),
 
   getArtifactExportUrl: (artifactId: number, format: 'md' | 'html' | 'json') =>
-    `${BASE_URL}/artifacts/${artifactId}/export?format=${format}`
+    `${BASE_URL}/artifacts/${artifactId}/export?format=${format}`,
+
+  updateAgentSessionModels: (
+    sessionId: number,
+    payload: {
+      agent_provider?: string;
+      agent_model?: string;
+      compactor_provider?: string;
+      compactor_model?: string;
+    }
+  ) =>
+    request<{
+      session: AgentSession;
+      resolved_agent: { provider: string; model: string };
+      resolved_compactor: { provider: string; model: string };
+    }>(`/agent/sessions/${sessionId}/models`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+
+  retryAgentSessionStream: async (
+    sessionId: number,
+    payload: {
+      agent_provider?: string;
+      agent_model?: string;
+      compactor_provider?: string;
+      compactor_model?: string;
+      force_finalize?: boolean;
+    },
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/retry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Agent retry failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
 };

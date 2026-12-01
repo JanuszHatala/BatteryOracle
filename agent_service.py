@@ -299,12 +299,15 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
         f"{payload_text}"
     )
 
+    comp_cfg = _resolve_session_role_config(session, role="compactor")
     try:
         new_digest = llm_manager.call_llm_tracked(
             messages=[{"role": "user", "content": prompt}],
             report_id=session["report_id"],
             action_type="agent_context_compact",
             role="compactor",
+            provider_override=comp_cfg["provider"],
+            model_override=comp_cfg["model"],
         ).strip()
     except Exception:
         # Deterministic fallback compression
@@ -329,6 +332,17 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
             if idx < keep_cutoff:
                 m["compacted"] = True
 
+    before_tok = max(1, before_chars // 4)
+    after_tok = max(1, len(new_digest) // 4)
+    trace.append({
+        "type": "compacted",
+        "before": before_tok,
+        "after": after_tok,
+        "provider": comp_cfg["provider"],
+        "model": comp_cfg["model"],
+        "created_at": datetime.now().isoformat(),
+    })
+
     updated = db.update_agent_session(
         session_id,
         working_digest=new_digest,
@@ -336,11 +350,12 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
         qa_history=qa,
         messages=messages,
     )
-    after_chars = len(new_digest)
     return {
         "compacted": True,
-        "before_tokens_est": max(1, before_chars // 4),
-        "after_tokens_est": max(1, after_chars // 4),
+        "before_tokens_est": before_tok,
+        "after_tokens_est": after_tok,
+        "provider": comp_cfg["provider"],
+        "model": comp_cfg["model"],
         "working_digest": new_digest,
         "context_stats": updated.get("context_stats", {}),
     }
@@ -351,6 +366,7 @@ def summarize_session_findings(session_id: int) -> Dict[str, Any]:
     session = db.get_agent_session(session_id)
     if not session:
         raise ValueError("Agent session not found.")
+    comp_cfg = _resolve_session_role_config(session, role="compactor")
     ctx_text = _build_conversation_context(session)
     prompt = (
         "Summarize the verified battery investigation findings so far in 4-6 concise Markdown bullet points.\n"
@@ -362,13 +378,87 @@ def summarize_session_findings(session_id: int) -> Dict[str, Any]:
         report_id=session["report_id"],
         action_type="agent_interim_summary",
         role="compactor",
+        provider_override=comp_cfg["provider"],
+        model_override=comp_cfg["model"],
     )
     db.update_agent_session(session_id, working_digest=session.get("working_digest") or "")
-    return {"session_id": session_id, "summary_markdown": summary_md}
+    return {
+        "session_id": session_id,
+        "summary_markdown": summary_md,
+        "provider": comp_cfg["provider"],
+        "model": comp_cfg["model"],
+    }
 
 
 def _sse_line(payload: Dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, default=str)}\n\n"
+
+
+def _resolve_session_role_config(session: Dict[str, Any], role: str = "agent") -> Dict[str, Any]:
+    if role == "compactor":
+        prov_ov = (session.get("compactor_provider_used") or "").strip() or None
+        mod_ov = (session.get("compactor_model_used") or "").strip() or None
+        return llm_manager.get_role_config(role="compactor", provider_override=prov_ov, model_override=mod_ov)
+    prov_ov = (session.get("provider_used") or "").strip() or None
+    mod_ov = (session.get("model_used") or "").strip() or None
+    return llm_manager.get_role_config(role="agent", provider_override=prov_ov, model_override=mod_ov)
+
+
+def _persist_session_error(session_id: int, exc: Exception) -> Dict[str, Any]:
+    err_detail = llm_manager.parse_llm_error(exc)
+    db.update_agent_session(session_id, status="error", last_error=err_detail)
+    return err_detail
+
+
+def update_session_models(
+    session_id: int,
+    agent_provider: Optional[str] = None,
+    agent_model: Optional[str] = None,
+    compactor_provider: Optional[str] = None,
+    compactor_model: Optional[str] = None,
+) -> Dict[str, Any]:
+    session = db.get_agent_session(session_id)
+    if not session:
+        raise ValueError("Agent session not found.")
+
+    updates: Dict[str, Any] = {}
+    if agent_provider is not None:
+        updates["provider_used"] = agent_provider.strip()
+    if agent_model is not None:
+        prov_for_norm = updates.get("provider_used", session.get("provider_used", ""))
+        updates["model_used"] = (
+            llm_manager.normalize_model_name(prov_for_norm, agent_model.strip())
+            if agent_model.strip() and prov_for_norm
+            else agent_model.strip()
+        )
+    if compactor_provider is not None:
+        updates["compactor_provider_used"] = compactor_provider.strip()
+    if compactor_model is not None:
+        cprov_for_norm = updates.get("compactor_provider_used", session.get("compactor_provider_used", ""))
+        updates["compactor_model_used"] = (
+            llm_manager.normalize_model_name(cprov_for_norm, compactor_model.strip())
+            if compactor_model.strip() and cprov_for_norm
+            else compactor_model.strip()
+        )
+
+    updated = db.update_agent_session(session_id, **updates) if updates else session
+    resolved_agent = _resolve_session_role_config(updated, role="agent")
+    resolved_compactor = _resolve_session_role_config(updated, role="compactor")
+
+    # Update context_stats model_context_limit if context_stats is already populated
+    ctx = dict(updated.get("context_stats") or {})
+    if ctx:
+        new_limit = llm_manager.get_model_context_limit(resolved_agent["model"])
+        total_used = int(ctx.get("total_used", 0))
+        ctx["model_context_limit"] = new_limit
+        ctx["usage_pct_of_model"] = round((total_used / new_limit) * 100, 2) if new_limit else 0.0
+        updated = db.update_agent_session(session_id, context_stats=ctx)
+
+    return {
+        "session": updated,
+        "resolved_agent": {"provider": resolved_agent["provider"], "model": resolved_agent["model"]},
+        "resolved_compactor": {"provider": resolved_compactor["provider"], "model": resolved_compactor["model"]},
+    }
 
 
 def _apply_memory_updates(
@@ -449,7 +539,7 @@ def _run_agent_loop_stream(
     trace = list(session.get("trace") or [])
     qa_history = list(session.get("qa_history") or [])
 
-    agent_cfg = llm_manager.get_role_config(role="agent")
+    agent_cfg = _resolve_session_role_config(session, role="agent")
     model_id = agent_cfg["model"]
     dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
     tz = db.get_setting("device_timezone", "Europe/Warsaw")
@@ -472,19 +562,44 @@ def _run_agent_loop_stream(
     if resume_approved_tool:
         t_name = resume_approved_tool.get("tool", "")
         t_args = resume_approved_tool.get("args") or {}
-        yield _sse_line({"type": "tool_start", "tool": t_name, "args": t_args, "thought": "Executing user-approved tool"})
+        yield _sse_line({
+            "type": "tool_start",
+            "tool": t_name,
+            "args": t_args,
+            "thought": "Executing user-approved tool",
+            "provider": agent_cfg["provider"],
+            "model": model_id,
+        })
         out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
-        trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": out, "compacted": False})
+        trace.append({
+            "type": "tool_result",
+            "tool": t_name,
+            "args": t_args,
+            "output": out,
+            "provider": agent_cfg["provider"],
+            "model": model_id,
+            "created_at": datetime.now().isoformat(),
+            "compacted": False,
+        })
         session = db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
         ctx_stats = compute_context_stats(session, system_prompt, model_id)
         db.update_agent_session(session_id, context_stats=ctx_stats)
-        yield _sse_line({"type": "tool_result", "tool": t_name, "preview": out[:240], "context_stats": ctx_stats})
+        yield _sse_line({
+            "type": "tool_result",
+            "tool": t_name,
+            "preview": out[:240],
+            "provider": agent_cfg["provider"],
+            "model": model_id,
+            "context_stats": ctx_stats,
+        })
 
     tool_calls_this_turn = 0
     qa_rounds = len(qa_history)
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
         session = db.get_agent_session(session_id)
+        agent_cfg = _resolve_session_role_config(session, role="agent")
+        model_id = agent_cfg["model"]
         ctx_stats = compute_context_stats(session, system_prompt, model_id)
 
         # Auto-compact if context exceeds 60% of soft budget and raw items exist
@@ -496,7 +611,14 @@ def _run_agent_loop_stream(
                 trace = list(session.get("trace") or [])
                 ctx_stats = compute_context_stats(session, system_prompt, model_id)
                 db.update_agent_session(session_id, context_stats=ctx_stats)
-                yield _sse_line({"type": "context_compacted", "before": comp_res["before_tokens_est"], "after": comp_res["after_tokens_est"], "context_stats": ctx_stats})
+                yield _sse_line({
+                    "type": "context_compacted",
+                    "before": comp_res["before_tokens_est"],
+                    "after": comp_res["after_tokens_est"],
+                    "provider": comp_res.get("provider"),
+                    "model": comp_res.get("model"),
+                    "context_stats": ctx_stats,
+                })
 
         db.update_agent_session(session_id, context_stats=ctx_stats)
         conv_ctx = _build_conversation_context(session)
@@ -514,7 +636,13 @@ def _run_agent_loop_stream(
         elif tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
             directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output either 'ask_user' or 'synthesize_report' now."
 
-        yield _sse_line({"type": "step", "message": "Agent reasoning...", "context_stats": ctx_stats})
+        yield _sse_line({
+            "type": "step",
+            "message": "Agent reasoning...",
+            "provider": agent_cfg["provider"],
+            "model": model_id,
+            "context_stats": ctx_stats,
+        })
 
         raw_resp = llm_manager.call_llm_tracked(
             messages=[
@@ -524,6 +652,8 @@ def _run_agent_loop_stream(
             report_id=report["id"],
             action_type="agent_step",
             role="agent",
+            provider_override=agent_cfg["provider"],
+            model_override=model_id,
         )
 
         action_obj = _extract_json_action(raw_resp)
@@ -537,6 +667,8 @@ def _run_agent_loop_stream(
                 report_id=report["id"],
                 action_type="agent_step_repair",
                 role="agent",
+                provider_override=agent_cfg["provider"],
+                model_override=model_id,
             )
             action_obj = _extract_json_action(repair_resp)
 
@@ -551,6 +683,15 @@ def _run_agent_loop_stream(
             db.update_agent_session(session_id, hypotheses=clean_hyps)
 
         act = action_obj.get("action")
+        trace.append({
+            "type": "reasoning_step",
+            "action": act,
+            "thought": str(action_obj.get("thought") or "")[:240],
+            "provider": agent_cfg["provider"],
+            "model": model_id,
+            "created_at": datetime.now().isoformat(),
+            "compacted": False,
+        })
 
         if act == "tool_call" and not force_finalize and tool_calls_this_turn < MAX_TOOL_CALLS_PER_TURN:
             t_name = str(action_obj.get("tool") or "").strip()
@@ -583,13 +724,36 @@ def _run_agent_loop_stream(
                 })
                 return
 
-            yield _sse_line({"type": "tool_start", "tool": t_name, "args": t_args, "thought": thought})
+            yield _sse_line({
+                "type": "tool_start",
+                "tool": t_name,
+                "args": t_args,
+                "thought": thought,
+                "provider": agent_cfg["provider"],
+                "model": model_id,
+            })
             out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
-            trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": out, "compacted": False})
+            trace.append({
+                "type": "tool_result",
+                "tool": t_name,
+                "args": t_args,
+                "output": out,
+                "provider": agent_cfg["provider"],
+                "model": model_id,
+                "created_at": datetime.now().isoformat(),
+                "compacted": False,
+            })
             db.update_agent_session(session_id, trace=trace)
             ctx_stats = compute_context_stats(db.get_agent_session(session_id), system_prompt, model_id)
             db.update_agent_session(session_id, context_stats=ctx_stats)
-            yield _sse_line({"type": "tool_result", "tool": t_name, "preview": out[:240], "context_stats": ctx_stats})
+            yield _sse_line({
+                "type": "tool_result",
+                "tool": t_name,
+                "preview": out[:240],
+                "provider": agent_cfg["provider"],
+                "model": model_id,
+                "context_stats": ctx_stats,
+            })
             tool_calls_this_turn += 1
             continue
 
@@ -605,6 +769,7 @@ def _run_agent_loop_stream(
                 status="awaiting_user",
                 pending_questions=questions,
                 findings_summary=findings,
+                trace=trace,
                 context_stats=ctx_stats,
             )
             yield _sse_line({
@@ -613,6 +778,8 @@ def _run_agent_loop_stream(
                 "questions": questions,
                 "findings_so_far": findings,
                 "round": qa_rounds + 1,
+                "provider": agent_cfg["provider"],
+                "model": model_id,
                 "context_stats": ctx_stats,
             })
             return
@@ -629,6 +796,8 @@ def _run_agent_loop_stream(
                 "role": "assistant",
                 "type": "reply",
                 "content": clean_msg,
+                "provider": agent_cfg["provider"],
+                "model": model_id,
                 "created_at": now_iso,
                 "compacted": False,
             }
@@ -640,14 +809,18 @@ def _run_agent_loop_stream(
                 status="completed",
                 pending_questions=[],
                 pending_tool_approval={},
+                trace=trace,
                 messages=messages,
                 memory_updates=merged_mem,
+                last_error={},
                 context_stats=ctx_stats,
             )
             yield _sse_line({
                 "type": "assistant_message",
                 "session_id": session_id,
                 "message": msg_entry,
+                "provider": agent_cfg["provider"],
+                "model": model_id,
                 "memory_updates": applied_memories,
                 "context_stats": ctx_stats,
                 "session": updated_session,
@@ -696,6 +869,8 @@ def _run_agent_loop_stream(
                 "title": artifact["title"],
                 "summary_snippet": artifact["summary_snippet"],
                 "mode": "interactive",
+                "provider": agent_cfg["provider"],
+                "model": model_id,
                 "created_at": artifact["created_at"],
                 "compacted": False,
             })
@@ -708,8 +883,10 @@ def _run_agent_loop_stream(
                 pending_tool_approval={},
                 final_report_md=clean_md,
                 hypotheses=[],
+                trace=trace,
                 messages=messages,
                 memory_updates=merged_mem,
+                last_error={},
                 context_stats=ctx_stats,
             )
             yield _sse_line({
@@ -717,6 +894,8 @@ def _run_agent_loop_stream(
                 "session_id": session_id,
                 "report_markdown": clean_md,
                 "artifact": artifact,
+                "provider": agent_cfg["provider"],
+                "model": model_id,
                 "memory_updates": applied_memories,
                 "context_stats": ctx_stats,
                 "session": final_session,
@@ -730,13 +909,26 @@ def start_investigation_stream(
     custom_start: Optional[str] = None,
     custom_end: Optional[str] = None,
     tool_policy_overrides: Optional[Dict[str, str]] = None,
+    agent_provider: Optional[str] = None,
+    agent_model: Optional[str] = None,
+    compactor_provider: Optional[str] = None,
+    compactor_model: Optional[str] = None,
 ) -> Generator[str, None, None]:
     report = db.get_report_by_id(report_id)
     if not report:
         yield _sse_line({"type": "error", "message": "Report not found."})
         return
 
-    cfg = llm_manager.get_role_config(role="agent")
+    cfg = llm_manager.get_role_config(
+        role="agent",
+        provider_override=(agent_provider or "").strip() or None,
+        model_override=(agent_model or "").strip() or None,
+    )
+    comp_cfg = llm_manager.get_role_config(
+        role="compactor",
+        provider_override=(compactor_provider or "").strip() or None,
+        model_override=(compactor_model or "").strip() or None,
+    )
     merged_policies = agent_tools.get_saved_tool_policies()
     if tool_policy_overrides:
         for k, v in tool_policy_overrides.items():
@@ -751,13 +943,22 @@ def start_investigation_stream(
         provider_used=cfg["provider"],
         model_used=cfg["model"],
         tool_policies=merged_policies,
+        compactor_provider_used=comp_cfg["provider"],
+        compactor_model_used=comp_cfg["model"],
     )
-    yield _sse_line({"type": "session_created", "session_id": session["id"], "provider": cfg["provider"], "model": cfg["model"]})
+    yield _sse_line({
+        "type": "session_created",
+        "session_id": session["id"],
+        "provider": cfg["provider"],
+        "model": cfg["model"],
+        "compactor_provider": comp_cfg["provider"],
+        "compactor_model": comp_cfg["model"],
+    })
     try:
         yield from _run_agent_loop_stream(session["id"], report)
     except Exception as e:
-        db.update_agent_session(session["id"], status="error")
-        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+        err_detail = _persist_session_error(session["id"], e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
 
 
 def submit_answers_stream(
@@ -789,12 +990,60 @@ def submit_answers_stream(
     if enriched_answers:
         qa_history.append({"round": len(qa_history) + 1, "answers": enriched_answers, "compacted": False})
 
-    db.update_agent_session(session_id, status="investigating", qa_history=qa_history, pending_questions=[])
+    db.update_agent_session(session_id, status="investigating", qa_history=qa_history, pending_questions=[], last_error={})
     try:
         yield from _run_agent_loop_stream(session_id, report, force_finalize=force_finalize)
     except Exception as e:
-        db.update_agent_session(session_id, status="error")
-        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+        err_detail = _persist_session_error(session_id, e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
+
+
+def retry_session_stream(
+    session_id: int,
+    agent_provider: Optional[str] = None,
+    agent_model: Optional[str] = None,
+    compactor_provider: Optional[str] = None,
+    compactor_model: Optional[str] = None,
+    force_finalize: bool = False,
+) -> Generator[str, None, None]:
+    session = db.get_agent_session(session_id)
+    if not session:
+        yield _sse_line({"type": "error", "message": "Agent session not found."})
+        return
+    report = db.get_report_by_id(session["report_id"])
+    if not report:
+        yield _sse_line({"type": "error", "message": "Report not found."})
+        return
+
+    if any(x is not None for x in (agent_provider, agent_model, compactor_provider, compactor_model)):
+        mod_res = update_session_models(
+            session_id,
+            agent_provider=agent_provider,
+            agent_model=agent_model,
+            compactor_provider=compactor_provider,
+            compactor_model=compactor_model,
+        )
+        session = mod_res["session"]
+
+    agent_cfg = _resolve_session_role_config(session, role="agent")
+    db.update_agent_session(session_id, status="investigating", last_error={})
+    conv_mode = bool(session.get("final_report_md"))
+    yield _sse_line({
+        "type": "step",
+        "message": "Retrying from saved investigation state...",
+        "provider": agent_cfg["provider"],
+        "model": agent_cfg["model"],
+    })
+    try:
+        yield from _run_agent_loop_stream(
+            session_id,
+            report,
+            force_finalize=force_finalize,
+            conversation_mode=conv_mode,
+        )
+    except Exception as e:
+        err_detail = _persist_session_error(session_id, e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
 
 
 def send_followup_message_stream(
@@ -824,7 +1073,7 @@ def send_followup_message_stream(
         "created_at": datetime.now().isoformat(),
         "compacted": False,
     })
-    db.update_agent_session(session_id, status="investigating", messages=messages)
+    db.update_agent_session(session_id, status="investigating", messages=messages, last_error={})
     try:
         yield from _run_agent_loop_stream(
             session_id,
@@ -833,8 +1082,8 @@ def send_followup_message_stream(
             request_new_report=request_new_report,
         )
     except Exception as e:
-        db.update_agent_session(session_id, status="error")
-        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+        err_detail = _persist_session_error(session_id, e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
 
 
 def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, None]:
@@ -870,17 +1119,17 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
             "output": f"User denied permission to run '{t_name}'. Proceed without calling this tool.",
             "compacted": False,
         })
-        db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
+        db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace, last_error={})
         try:
             yield from _run_agent_loop_stream(session_id, report, conversation_mode=conv_mode)
         except Exception as e:
-            db.update_agent_session(session_id, status="error")
-            yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+            err_detail = _persist_session_error(session_id, e)
+            yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
         return
 
     # allow_once or always_allow
     try:
         yield from _run_agent_loop_stream(session_id, report, resume_approved_tool=pending, conversation_mode=conv_mode)
     except Exception as e:
-        db.update_agent_session(session_id, status="error")
-        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+        err_detail = _persist_session_error(session_id, e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})

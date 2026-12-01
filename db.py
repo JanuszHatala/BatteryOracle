@@ -202,6 +202,9 @@ def init_db():
             memory_updates_json TEXT DEFAULT '[]',
             messages_json TEXT DEFAULT '[]',
             hypotheses_json TEXT DEFAULT '[]',
+            compactor_provider_used TEXT DEFAULT '',
+            compactor_model_used TEXT DEFAULT '',
+            last_error_json TEXT DEFAULT '{}',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(report_id) REFERENCES reports(id) ON DELETE CASCADE
@@ -215,6 +218,12 @@ def init_db():
         cursor.execute("ALTER TABLE agent_sessions ADD COLUMN messages_json TEXT DEFAULT '[]'")
     if "hypotheses_json" not in as_cols:
         cursor.execute("ALTER TABLE agent_sessions ADD COLUMN hypotheses_json TEXT DEFAULT '[]'")
+    if "compactor_provider_used" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN compactor_provider_used TEXT DEFAULT ''")
+    if "compactor_model_used" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN compactor_model_used TEXT DEFAULT ''")
+    if "last_error_json" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN last_error_json TEXT DEFAULT '{}'")
 
     # 10. Tier-2 Long-Term Agent Brain Memory table
     cursor.execute("""
@@ -1256,6 +1265,8 @@ def create_agent_session(
     provider_used="",
     model_used="",
     tool_policies=None,
+    compactor_provider_used="",
+    compactor_model_used="",
 ):
     conn = get_connection()
     cursor = conn.cursor()
@@ -1263,12 +1274,16 @@ def create_agent_session(
     cursor.execute("""
         INSERT INTO agent_sessions (
             report_id, scope, custom_start, custom_end, status,
-            provider_used, model_used, tool_policies_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'investigating', ?, ?, ?, ?, ?)
+            provider_used, model_used, tool_policies_json,
+            compactor_provider_used, compactor_model_used,
+            created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'investigating', ?, ?, ?, ?, ?, ?, ?)
     """, (
         report_id, scope, custom_start, custom_end,
         provider_used or "", model_used or "",
-        json.dumps(tool_policies or {}), now_str, now_str
+        json.dumps(tool_policies or {}),
+        compactor_provider_used or "", compactor_model_used or "",
+        now_str, now_str
     ))
     sid = cursor.lastrowid
     conn.commit()
@@ -1287,6 +1302,7 @@ def _deserialize_agent_session(row_dict):
         ("memory_updates_json", "memory_updates", []),
         ("messages_json", "messages", []),
         ("hypotheses_json", "hypotheses", []),
+        ("last_error_json", "last_error", {}),
     ]:
         raw = row_dict.get(jcol)
         try:
@@ -1336,6 +1352,7 @@ def update_agent_session(session_id, **fields):
         "memory_updates": "memory_updates_json",
         "messages": "messages_json",
         "hypotheses": "hypotheses_json",
+        "last_error": "last_error_json",
     }
     sets = []
     vals = []
@@ -1343,7 +1360,12 @@ def update_agent_session(session_id, **fields):
         if k in json_map:
             sets.append(f"{json_map[k]} = ?")
             vals.append(json.dumps(v, default=str))
-        elif k in ("status", "provider_used", "model_used", "working_digest", "findings_summary", "final_report_md", "scope", "custom_start", "custom_end"):
+        elif k in (
+            "status", "provider_used", "model_used",
+            "compactor_provider_used", "compactor_model_used",
+            "working_digest", "findings_summary", "final_report_md",
+            "scope", "custom_start", "custom_end",
+        ):
             sets.append(f"{k} = ?")
             vals.append(v)
     if sets:

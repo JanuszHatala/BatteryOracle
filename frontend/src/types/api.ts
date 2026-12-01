@@ -44,6 +44,8 @@ export interface AgentMessage {
   title?: string;
   summary_snippet?: string;
   mode?: string;
+  provider?: string;
+  model?: string;
   created_at?: string;
   compacted?: boolean;
 }
@@ -404,6 +406,9 @@ export interface AgentSession {
   status: string;
   provider_used?: string;
   model_used?: string;
+  compactor_provider_used?: string;
+  compactor_model_used?: string;
+  last_error?: AiErrorDetail | Record<string, any>;
   tool_policies?: Record<string, 'auto' | 'ask' | 'disabled'>;
   trace: Array<Record<string, any>>;
   qa_history: Array<{ round: number; answers: AgentAnswerItem[]; compacted?: boolean }>;
@@ -435,6 +440,8 @@ export interface AgentStreamEvent {
   session_id?: number;
   provider?: string;
   model?: string;
+  compactor_provider?: string;
+  compactor_model?: string;
   message?: string | AgentMessage;
   tool?: string;
   args?: Record<string, any>;

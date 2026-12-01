@@ -69,3 +69,4 @@
   - Report Canvas supports version switching, Copy Markdown, Share deep-links (`?report=...&scope=...&artifact=...`), Print/PDF, `.md`/`.html`/`.json` export, and version deletion.
   - Post-report chat stays anchored to the latest report version (`vN`) via `reply_user` until the user requests or the agent initiates a new report revision (`vN+1`).
   - Adaptive inquiry tracks `open_hypotheses` across turns and dynamically chooses 0, 1, or multiple questions based on evidence gaps.
+  - Per-session **Models** drawer allows overriding the global Agent Reasoning and Compactor/Summarizer models per report, and **Retry / Resume Step** recovers from upstream 429/503 errors without losing gathered tool context; per-step and per-message model attribution is persisted in `trace`, `messages`, and `token_ledger`.

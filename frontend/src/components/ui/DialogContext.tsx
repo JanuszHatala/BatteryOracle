@@ -47,6 +47,15 @@ function parseClientFallbackError(err: unknown): AiErrorDetail {
   if (err instanceof ApiClientError && err.aiError) {
     return err.aiError;
   }
+  if (
+    err &&
+    typeof err === 'object' &&
+    'category' in err &&
+    'title' in err &&
+    'raw_error' in err
+  ) {
+    return err as AiErrorDetail;
+  }
 
   const raw = err instanceof Error ? err.message : String(err || 'Unknown error');
   const lower = raw.toLowerCase();

@@ -308,3 +308,66 @@ def test_inspect_saved_diagnoses_and_digest_index():
     out = agent_tools.execute_tool("inspect_saved_diagnoses", {"scope": "night", "version": 1}, rep, scope="night")
     assert "Night v1" in out
     assert "One-shot summary." in out
+
+
+def test_session_model_override_retry_and_compactor_attribution(monkeypatch):
+    rid = _seed_report()
+    call_log = []
+
+    def fake_call_llm_tracked(messages, report_id=None, thread_id=None, action_type="chat", role="primary", model_override=None, provider_override=None):
+        call_log.append((action_type, role, provider_override, model_override))
+        if action_type == "agent_context_compact":
+            return "Compact digest from overridden compactor."
+        if len([c for c in call_log if c[0] == "agent_step"]) == 1:
+            return json.dumps({
+                "action": "tool_call",
+                "tool": "inspect_package_details",
+                "args": {"package_or_uid": "com.google.android.gms"},
+                "thought": "Check GMS first",
+            })
+        if len([c for c in call_log if c[0] == "agent_step"]) == 2:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: FreeTier quota exceeded. Please retry in 12s.")
+        return json.dumps({
+            "action": "synthesize_report",
+            "thought": "Synthesizing with fallback model",
+            "report_markdown": "# Recovered Report\nGMS verified.",
+            "memory_updates": [],
+        })
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_call_llm_tracked)
+
+    # Start investigation -> runs 1 tool, then fails on step 2
+    ev1 = _parse_sse(list(agent_service.start_investigation_stream(rid, scope="night")))
+    sid = next(e["session_id"] for e in ev1 if e["type"] == "session_created")
+    err_ev = next(e for e in ev1 if e["type"] == "error")
+    assert "Rate Limit" in err_ev["detail"]["category"]
+
+    sess_err = db.get_agent_session(sid)
+    assert sess_err["status"] == "error"
+    assert "Rate Limit" in sess_err["last_error"]["category"]
+    assert any(t.get("type") == "tool_result" and t.get("tool") == "inspect_package_details" for t in sess_err["trace"])
+
+    # Retry with overridden agent & compactor models -> preserves tool output and completes
+    ev2 = _parse_sse(list(agent_service.retry_session_stream(
+        sid,
+        agent_provider="OpenRouter",
+        agent_model="openrouter/anthropic/claude-3.5-sonnet",
+        compactor_provider="Google Gemini",
+        compactor_model="gemini-3.5-flash-lite",
+    )))
+    comp_ev = next(e for e in ev2 if e["type"] == "completed")
+    assert comp_ev["model"] == "openrouter/anthropic/claude-3.5-sonnet"
+    assert comp_ev["provider"] == "OpenRouter"
+
+    sess_done = db.get_agent_session(sid)
+    assert sess_done["status"] == "completed"
+    assert sess_done["last_error"] == {}
+    assert sess_done["messages"][-1]["model"] == "openrouter/anthropic/claude-3.5-sonnet"
+    assert any(t.get("model") == "openrouter/anthropic/claude-3.5-sonnet" for t in sess_done["trace"] if t.get("type") == "reasoning_step")
+
+    # Compact with overridden compactor model
+    comp_res = agent_service.compact_session_context(sid)
+    assert comp_res["compacted"] is True
+    assert comp_res["model"] == "gemini/gemini-3.5-flash-lite"
+    compact_calls = [c for c in call_log if c[0] == "agent_context_compact"]
+    assert compact_calls[-1][3] == "gemini/gemini-3.5-flash-lite"
