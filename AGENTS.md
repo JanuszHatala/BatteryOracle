@@ -1,11 +1,16 @@
 # Repository Agent Instructions
 
 Canonical git workflow, branching, and verification rules live in [.agents/rules/git-workflow.md](.agents/rules/git-workflow.md).
+Canonical Knowledge Base and release-sync rules live in [.agents/rules/knowledge-base.md](.agents/rules/knowledge-base.md).
+Project engineering memory starts at [docs/kb/INDEX.md](docs/kb/INDEX.md), and user-facing release history lives in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 ## Key Rules Summary
 
 - **Zero Direct Commits to `main`**: All work must happen on semantic branches (`feat/...`, `fix/...`, `chore/...`, `docs/...`) and land via Pull Request.
 - **Mandatory Git Identity**: Every commit must use `Janusz Hatala <janusz.hatala@gmail.com>`.
+- **Knowledge Base & Release Sync**:
+  - Read `docs/kb/INDEX.md` (and relevant KB docs) before designing changes, and keep `docs/kb/` updated in the same branch/PR as code changes.
+  - On every released version (version bump, release PR, or `v*.*.*` tag), update [RELEASE_NOTES.md](RELEASE_NOTES.md), [docs/kb/INDEX.md](docs/kb/INDEX.md), and [docs/kb/CHANGELOG.md](docs/kb/CHANGELOG.md), keeping version strings synchronized across `api_server.py` and `frontend/package.json`.
 - **Local-First, Low-CI-Burn Workflow**:
   - Run `pytest -v`, `python -m compileall api_server.py schemas.py telemetry_service.py db.py parser.py llm_manager.py web_search.py tests/`, and `cd frontend && npm run build` (when `frontend/` changes) locally before pushing.
   - Push to remote only when ready for PR review/merge rather than after every intermediate edit.

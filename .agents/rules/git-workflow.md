@@ -37,7 +37,15 @@ This repository strictly enforces the following git workflow and contribution ru
 - When working across multiple local AI threads on the same machine, share changes locally (`git rebase` or `git cherry-pick` between local feature branches) instead of pushing intermediate commits just to sync threads.
 - Keep `main` clean and follow the branching and PR rules in this file.
 
-## 4. Pull Request Protocol
+## 4. Knowledge Base & Release Sync Protocol
+- Follow [knowledge-base.md](./knowledge-base.md) on every branch:
+  - Keep `docs/kb/` (`FEATURES.md`, `DECISIONS.md`, `BACKLOG.md`, `CHANGELOG.md`) synchronized in the same branch/PR as code changes.
+  - For every released version (version bump, release PR, or `v*.*.*` tag):
+    - Update `RELEASE_NOTES.md` with plain-language user notes for the published version.
+    - Update `docs/kb/INDEX.md` (`Current Version`) and `docs/kb/CHANGELOG.md` (promote `[Unreleased]` entries to the new dated version section).
+    - Verify the version string matches across `api_server.py`, `frontend/package.json`, `docs/kb/INDEX.md`, `docs/kb/CHANGELOG.md`, and `RELEASE_NOTES.md`.
+
+## 5. Pull Request Protocol
 - Push semantic branch to remote:
   ```bash
   git push -u origin <branch-name>

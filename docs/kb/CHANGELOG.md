@@ -1,0 +1,17 @@
+# Engineering Changelog
+
+For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTES.md).
+
+## [Unreleased]
+- **CI / Governance:** Optimized GitHub Actions storage, triggers, and local-first rules (`3e57632`, PR #3).
+- **Knowledge Base:** Initialized `docs/kb/` (`INDEX.md`, `FEATURES.md`, `BACKLOG.md`, `DECISIONS.md`, `CHANGELOG.md`), root `RELEASE_NOTES.md`, and `.agents/rules/knowledge-base.md`.
+
+## [2.0.0] - 2026-11-28
+- **Architecture / Migration (PR #2, `e76ea51`):** Migrated from Streamlit to FastAPI (`api_server.py`, `schemas.py`, `telemetry_service.py`) + React 19 TypeScript SPA (`frontend/`), retiring Streamlit 1.0 to `legacy/` (`ADR-001`, `ADR-002`).
+- **Deployment:** Added multi-stage `Dockerfile`, `docker-compose.yml`, `docker-compose.synology.yml` (`ghcr.io/januszhatala/batteryoracle:latest`), and port `8088` default (`ADR-003`).
+- **UI / Chat / Reports:** Built 5-mode workspace (`single`, `compare`, `profile`, `master`, `accounting`), 3-state chat (`split`, `stacked`, `floating`), resizable/hover-peek sidebar, upload name editing, and `MarkdownView.tsx` + `CodeBlock.tsx` (`ADR-005`).
+- **AI / Telemetry / Routers:** Added live model access probing (`/api/v1/models/fetch-live`), custom `Select.tsx`, grounded scoped timeline diagnostics (`ADR-004`), defensive ADB prompt enforcement, and Wi-Fi router fast roaming / power controls.
+- **Fixes:** Fixed `DeviceProfileView.tsx` conditional hook error, export endpoint, chart tooltip dark-theme legibility, responsive header/chat overlap, and `AccountingView.tsx` sorting by latest timestamp.
+
+## [1.0.0] - 2026-10-07
+- **Baseline (`48d1590` .. `8fc425b`, PR #1):** Initial Streamlit implementation (`legacy/app.py`) with `parser.py`, `db.py`, `llm_manager.py`, `web_search.py`, multi-scope diagnostics, Night Standby Bedtime/Wake-up pickers, Wi-Fi router profiling, device profile audits, Master Synthesis, token ledger, custom LLM model IDs, `run.sh`/`run.command`/`run.bat` launchers, `pytest` suite, and CI/git governance rules (`ADR-006`).

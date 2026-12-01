@@ -1,0 +1,42 @@
+# Battery Oracle Release Notes
+
+User-facing summary of each published Battery Oracle version. For technical engineering changes, see [docs/kb/CHANGELOG.md](docs/kb/CHANGELOG.md).
+
+---
+
+## Version 2.0.0 - 2026-11-28
+
+### New
+- **Modern Web Interface & Unified Server:** Rebuilt the application as a responsive single-page web interface backed by a dedicated API server on port 8088, replacing the legacy single-page runner.
+- **3-State AI Consultation Workspace:** Switch between side-by-side resizable split panes, stacked layout, or a draggable floating chat window whose size and position are remembered across sessions.
+- **Hover-Peek & Resizable Report Sidebar:** Resize or collapse the report sidebar with automatic persistence and hover-peek access.
+- **Live LLM Model Probing:** Check which models are actually reachable with your configured API keys directly from the settings dialog, using custom searchable dropdown selectors.
+- **Interactive Audit Formatting:** Device configuration audits, comparisons, and syntheses now render with structured tables and copyable terminal command blocks.
+- **Wi-Fi Router Controls:** Added fast roaming and transmit power controls to Wi-Fi router profiles so AI audits account for your exact network configuration.
+- **Upload Name Preview & Editing:** Preview and customize the report display name before importing a bug report archive.
+- **Multi-Arch Container & NAS Support:** Added automated multi-architecture container images (`amd64` and `arm64`) and a ready-to-use Synology Container Manager template.
+
+### Changes & Improvements
+- **Grounded Scoped Diagnostics:** Scoped diagnoses (Night Standby, Screen-Off Only, and Custom Time Window) now stay anchored to verified timeline activity within the selected window.
+- **Stricter Actionable Guidance:** AI prompts enforce package verification and defensive ADB commands so recommendations match real installed packages.
+- **Token & Cost Accounting:** Breakdown and activity-over-time views now sort by the latest report and activity timestamps first.
+- **Responsive Layout & Theme Polish:** Improved header wrapping, chart tooltip legibility on dark backgrounds, and custom confirmation/error dialogs.
+- **Legacy Streamlit Archived:** Moved the original 1.0 interface to the legacy archive folder while keeping full compatibility with existing SQLite databases.
+
+### Fixes
+- Fixed report markdown export behavior and prevented narrow-screen overlap in the chat header.
+- Fixed a UI rendering issue in the device profile view and expanded dropdown popovers to fit long model names cleanly.
+
+---
+
+## Version 1.0.0 - 2026-10-07
+
+### New
+- **Android Bug Report Diagnostics:** Parse Android bug reports and battery/system dumps to extract battery discharge timelines, power consumers, and partial wakelocks.
+- **Multi-Scope Analysis:** Inspect Full Timeline, Night Standby (with dedicated Bedtime and Wake-up pickers), Screen-Off Only, and Custom Time Window slices.
+- **AI Diagnostics & Hierarchical Chat:** Generate cached per-scope AI analyses and ask follow-up questions in dedicated, forkable conversation threads with explicit bug report timestamps.
+- **Device Profile & Settings Audit:** Import device property and system settings dumps to cross-reference battery drain against existing device hardening and Doze states.
+- **Wi-Fi Router Environment Profiling:** Register home/office Wi-Fi routers with AI-assisted specification discovery and retry handling for high-demand errors.
+- **Comparative Analysis & Master Synthesis:** Compare multiple battery sessions side by side and generate an executive retrospective synthesis across reports.
+- **Multi-Provider LLM Support & Token Ledger:** Connect Google Gemini, OpenRouter, OpenAI, Anthropic, Groq, Ollama, LM Studio, or custom model IDs with per-action token and USD cost tracking.
+- **One-Click Launchers:** Added cross-platform startup scripts for macOS, Linux, and Windows.
