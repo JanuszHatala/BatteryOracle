@@ -825,3 +825,9 @@ def test_session_models_update_and_retry_endpoints(client, monkeypatch):
     )
     assert bad_edit.status_code == 400
 
+    # Approve tool with allow_session
+    app_bad = client.post(f"/api/v1/agent/sessions/{sid}/approve-tool", json={"decision": "invalid_choice"})
+    assert app_bad.status_code == 400
+    app_sess = client.post(f"/api/v1/agent/sessions/{sid}/approve-tool", json={"decision": "allow_session"})
+    assert app_sess.status_code == 200
+

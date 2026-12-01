@@ -1560,7 +1560,7 @@ def approve_agent_tool_endpoint(session_id: int, req: schemas.AgentApproveToolRe
     sess = db.get_agent_session(session_id)
     if not sess:
         raise HTTPException(status_code=404, detail="Agent session not found.")
-    if req.decision not in ("allow_once", "always_allow", "deny"):
+    if req.decision not in ("allow_once", "allow_session", "always_allow", "deny"):
         raise HTTPException(status_code=400, detail="Invalid decision.")
     return StreamingResponse(
         agent_service.approve_tool_stream(session_id=session_id, decision=req.decision),
@@ -1589,7 +1589,8 @@ def summarize_agent_session_endpoint(session_id: int):
 
 @app.get("/api/v1/reports/{report_id}/agent/sessions")
 def list_report_agent_sessions(report_id: int):
-    return db.get_agent_sessions_for_report(report_id)
+    sessions = db.get_agent_sessions_for_report(report_id)
+    return [agent_service.normalize_legacy_session_turns(s) for s in sessions]
 
 
 @app.get("/api/v1/agent/sessions/{session_id}")
@@ -1597,7 +1598,7 @@ def get_agent_session_endpoint(session_id: int):
     sess = db.get_agent_session(session_id)
     if not sess:
         raise HTTPException(status_code=404, detail="Agent session not found.")
-    return sess
+    return agent_service.normalize_legacy_session_turns(sess)
 
 
 @app.delete("/api/v1/agent/sessions/{session_id}")

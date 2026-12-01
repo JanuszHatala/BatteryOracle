@@ -569,7 +569,7 @@ export const api = {
 
   approveAgentToolStream: async (
     sessionId: number,
-    decision: 'allow_once' | 'always_allow' | 'deny',
+    decision: 'allow_once' | 'allow_session' | 'always_allow' | 'deny',
     onEvent: (event: AgentStreamEvent) => void
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/approve-tool`, {

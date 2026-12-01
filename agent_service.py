@@ -134,7 +134,7 @@ AVAILABLE TOOLS:
 {chr(10).join(tool_lines) if tool_lines else '(No tools enabled)'}
 
 RULES:
-1. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice.
+1. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice. Keep `web_search` focused (at most 2-3 queries per turn unless genuinely distinct facts are missing).
 2. ADAPTIVE INQUIRY (NON-SCHEMATIC): Never follow a rigid fixed template (such as always asking 2 questions then immediately writing a report). Decide dynamically based on actual evidence gaps:
    - Ask 0 questions and go directly to `synthesize_report` if telemetry, tools, and Agent Brain already explain the root causes conclusively.
    - Ask 1 pivotal question when a single answer will branch your next tool calls or follow-up inquiry (e.g., confirming whether an ADB command was applied before checking prior reports for OS reverts).
@@ -333,6 +333,121 @@ def _collect_and_mark_turn_steps(trace: List[Dict[str, Any]]) -> List[Dict[str, 
         collected.append(snap)
         item["turn_attached"] = True
     return collected
+
+
+def _parse_iso_dt(raw_ts: Optional[str]) -> Optional[datetime]:
+    if not raw_ts or not isinstance(raw_ts, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw_ts.strip().replace(" ", "T"))
+    except Exception:
+        return None
+
+
+def _snapshot_trace_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    t_type = item.get("type")
+    snap: Dict[str, Any] = {
+        "type": t_type,
+        "provider": item.get("provider"),
+        "model": item.get("model"),
+        "created_at": item.get("created_at"),
+    }
+    if t_type == "reasoning_step":
+        snap["action"] = item.get("action")
+        snap["thought"] = item.get("thought")
+    elif t_type == "tool_result":
+        snap["tool"] = item.get("tool")
+        snap["args"] = item.get("args")
+        out = item.get("output")
+        snap["output"] = str(out)[:600] if out is not None else ""
+    elif t_type == "compacted":
+        snap["before"] = item.get("before")
+        snap["after"] = item.get("after")
+    return snap
+
+
+def normalize_legacy_session_turns(session: Dict[str, Any]) -> Dict[str, Any]:
+    """Partition unattached legacy trace entries chronologically across existing messages."""
+    if not session:
+        return session
+    trace = list(session.get("trace") or [])
+    messages = list(session.get("messages") or [])
+    if not trace or not messages:
+        return session
+
+    has_unattached = any(not t.get("turn_attached") for t in trace)
+    agent_indices = [i for i, m in enumerate(messages) if m.get("type") in ("artifact", "reply")]
+    needs_partition = has_unattached and any(not (messages[i].get("steps") or []) for i in agent_indices)
+    if not needs_partition:
+        return session
+
+    from datetime import timedelta
+
+    # Build chronological windows for each agent output message
+    changed = False
+    for pos, msg_idx in enumerate(agent_indices):
+        msg = messages[msg_idx]
+        msg_dt = _parse_iso_dt(msg.get("created_at"))
+        if not msg_dt:
+            continue
+        end_dt = msg_dt + timedelta(seconds=2)
+
+        start_dt: Optional[datetime] = None
+        if pos > 0:
+            # Find preceding user message or previous agent message
+            prev_dt = None
+            for back in range(msg_idx - 1, -1, -1):
+                cand_dt = _parse_iso_dt(messages[back].get("created_at"))
+                if cand_dt:
+                    prev_dt = cand_dt
+                    if messages[back].get("role") == "user":
+                        break
+            start_dt = prev_dt
+
+        attached_steps = list(msg.get("steps") or [])
+        for t in trace:
+            if t.get("turn_attached"):
+                continue
+            t_type = t.get("type")
+            if t_type not in ("reasoning_step", "tool_result"):
+                continue
+            t_dt = _parse_iso_dt(t.get("created_at"))
+            if t_dt is None:
+                # Initial untimestamped tool_results belong to the first agent output
+                in_window = (pos == 0)
+            else:
+                in_window = (t_dt <= end_dt) and (start_dt is None or t_dt >= start_dt - timedelta(seconds=1))
+            if in_window:
+                if not msg.get("steps"):
+                    attached_steps.append(_snapshot_trace_item(t))
+                t["turn_attached"] = True
+                changed = True
+
+        if attached_steps and not msg.get("steps"):
+            msg["steps"] = attached_steps
+            changed = True
+
+    # Seal any earlier orphan compacted/reasoning items prior to the latest user message
+    latest_user_dt = None
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            latest_user_dt = _parse_iso_dt(m.get("created_at"))
+            break
+
+    for t in trace:
+        if t.get("turn_attached"):
+            continue
+        t_dt = _parse_iso_dt(t.get("created_at"))
+        if session.get("status") == "completed":
+            t["turn_attached"] = True
+            changed = True
+        elif latest_user_dt and t_dt and t_dt < latest_user_dt:
+            t["turn_attached"] = True
+            changed = True
+
+    if changed:
+        return db.update_agent_session(session["id"], trace=trace, messages=messages)
+    return session
 
 
 def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> Dict[str, Any]:
@@ -753,11 +868,13 @@ def _run_agent_loop_stream(
     resume_approved_tool: Optional[Dict[str, Any]] = None,
     conversation_mode: bool = False,
     request_new_report: bool = False,
+    turn_allowed_tools: Optional[set] = None,
 ) -> Generator[str, None, None]:
     session = db.get_agent_session(session_id)
     if not session:
         yield _sse_line({"type": "error", "message": "Agent session not found."})
         return
+    session = normalize_legacy_session_turns(session)
 
     scope = session["scope"]
     custom_start = session.get("custom_start")
@@ -933,7 +1050,7 @@ def _run_agent_loop_stream(
                 tool_calls_this_turn += 1
                 continue
 
-            if eff_pol == "ask":
+            if eff_pol == "ask" and t_name not in (turn_allowed_tools or set()):
                 pending = {"tool": t_name, "args": t_args, "thought": thought}
                 db.update_agent_session(
                     session_id,
@@ -1339,15 +1456,17 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
     t_name = pending.get("tool", "")
     t_args = pending.get("args") or {}
 
-    if decision == "always_allow" and t_name in agent_tools.TOOL_REGISTRY:
-        saved = agent_tools.get_saved_tool_policies()
-        saved[t_name] = "auto"
-        db.set_setting("agent_tool_policies", json.dumps(saved))
+    if decision in ("allow_session", "always_allow") and t_name in agent_tools.TOOL_REGISTRY:
         sess_pol = dict(session.get("tool_policies") or {})
-        sess_pol[t_name] = "auto"
+        sess_pol[t_name] = "session_auto"
         db.update_agent_session(session_id, tool_policies=sess_pol)
+        if decision == "always_allow":
+            saved = agent_tools.get_saved_tool_policies()
+            saved[t_name] = "auto"
+            db.set_setting("agent_tool_policies", json.dumps(saved))
 
     conv_mode = bool(session.get("final_report_md"))
+    turn_allowed = {t_name} if decision == "allow_once" and t_name else None
 
     if decision == "deny":
         trace = list(session.get("trace") or [])
@@ -1366,9 +1485,15 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
             yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
         return
 
-    # allow_once or always_allow
+    # allow_once, allow_session, or always_allow
     try:
-        yield from _run_agent_loop_stream(session_id, report, resume_approved_tool=pending, conversation_mode=conv_mode)
+        yield from _run_agent_loop_stream(
+            session_id,
+            report,
+            resume_approved_tool=pending,
+            conversation_mode=conv_mode,
+            turn_allowed_tools=turn_allowed,
+        )
     except Exception as e:
         err_detail = _persist_session_error(session_id, e)
         yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})

@@ -428,7 +428,7 @@ class AgentAnswerRequest(BaseModel):
 
 
 class AgentApproveToolRequest(BaseModel):
-    decision: str  # 'allow_once' | 'always_allow' | 'deny'
+    decision: str  # 'allow_once' | 'allow_session' | 'always_allow' | 'deny'
 
 
 class AgentFollowupMessageRequest(BaseModel):

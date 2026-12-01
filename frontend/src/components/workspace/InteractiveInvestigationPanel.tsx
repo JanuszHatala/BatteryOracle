@@ -836,12 +836,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   };
 
-  const handleApproveTool = async (decision: 'allow_once' | 'always_allow' | 'deny') => {
+  const handleApproveTool = async (decision: 'allow_once' | 'allow_session' | 'always_allow' | 'deny') => {
     if (!sessionId) return;
     const toolName = pendingApproval?.tool;
     setPendingApproval(null);
     setStatus('running');
-    if (decision === 'always_allow' && toolName) {
+    if ((decision === 'allow_session' || decision === 'always_allow') && toolName) {
       setToolOverrides((prev) => ({ ...prev, [toolName]: 'auto' }));
     }
     try {
@@ -1790,23 +1790,43 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         )}
 
         {/* Tool Approval Prompt */}
-        {status === 'awaiting_approval' && pendingApproval && (
-          <div className="p-3.5 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-2.5">
-            <div className="flex items-center gap-2 text-amber-300 font-medium text-sm">
-              <ShieldAlert className="w-4 h-4" />
-              <span>Permission Required: Run `{pendingApproval.tool}`</span>
+        {status === 'awaiting_approval' && pendingApproval && (() => {
+          const tMeta = getToolMeta(pendingApproval.tool);
+          const friendlyArgs = formatToolArgsFriendly(pendingApproval.tool, pendingApproval.args);
+          return (
+            <div className="p-3.5 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-300 font-medium text-sm">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>Permission Required: {tMeta.label}</span>
+                </div>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950/70 text-amber-200/80 border border-amber-500/20">
+                  {pendingApproval.tool}
+                </span>
+              </div>
+              {pendingApproval.thought && <p className="text-xs text-slate-300">{pendingApproval.thought}</p>}
+              {friendlyArgs && (
+                <div className="text-xs bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800 text-slate-200">
+                  {friendlyArgs}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button variant="primary" size="sm" onClick={() => handleApproveTool('allow_once')}>
+                  Allow for this request
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => handleApproveTool('allow_session')}>
+                  Allow for this session
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => handleApproveTool('always_allow')}>
+                  Always allow
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => handleApproveTool('deny')}>
+                  Deny / Skip
+                </Button>
+              </div>
             </div>
-            {pendingApproval.thought && <p className="text-xs text-slate-300">{pendingApproval.thought}</p>}
-            <pre className="text-[11px] bg-slate-950/80 p-2 rounded border border-slate-800 text-slate-300 overflow-x-auto">
-              {JSON.stringify(pendingApproval.args, null, 2)}
-            </pre>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="primary" size="sm" onClick={() => handleApproveTool('allow_once')}>Allow Once</Button>
-              <Button variant="outline" size="sm" onClick={() => handleApproveTool('always_allow')}>Always Allow {pendingApproval.tool}</Button>
-              <Button variant="outline" size="sm" onClick={() => handleApproveTool('deny')}>Deny / Skip</Button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Adaptive Questions */}
         {status === 'awaiting_user' && questions.length > 0 && (

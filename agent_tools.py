@@ -114,6 +114,8 @@ def resolve_tool_policy(
         return "disabled"
     policies = dict(saved_policies or get_saved_tool_policies())
     if session_overrides:
+        if session_overrides.get(tool_id) == "session_auto":
+            return "auto"
         for k, v in session_overrides.items():
             if k in TOOL_REGISTRY and v in ("auto", "ask", "disabled"):
                 policies[k] = v

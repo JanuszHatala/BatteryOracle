@@ -468,3 +468,75 @@ def test_edit_message_and_rerun_truncates_following_and_reasons(monkeypatch):
     assert updated["messages"][1]["content"] == "Edited pivotal question"
     assert updated["messages"][1]["edited"] is True
     assert updated["messages"][2]["content"] == "New grounded answer for edited question."
+
+
+def test_allow_once_covers_multi_call_turn_and_allow_session_overrides_supervised(monkeypatch):
+    rid = _seed_report()
+    db.set_setting("agent_autonomy_mode", "balanced")
+    monkeypatch.setattr(
+        agent_tools.web_search,
+        "search_battery_knowledge",
+        lambda q, **kw: {"query": q, "results": [], "summary": f"Result for {q}"},
+    )
+
+    responses = iter([
+        # Turn 1: two web_search calls before synthesizing
+        json.dumps({"action": "tool_call", "tool": "web_search", "args": {"query": "q1"}, "thought": "Search 1"}),
+        json.dumps({"action": "tool_call", "tool": "web_search", "args": {"query": "q2"}, "thought": "Search 2"}),
+        json.dumps({"action": "synthesize_report", "thought": "Done", "report_markdown": "# v1", "memory_updates": []}),
+        # Turn 2 (follow-up): asks again because allow_once was only for Turn 1
+        json.dumps({"action": "tool_call", "tool": "web_search", "args": {"query": "q3"}, "thought": "Search 3"}),
+        json.dumps({"action": "reply_user", "thought": "Reply", "message_markdown": "Answered after allow_session."}),
+    ])
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: next(responses))
+
+    ev1 = _parse_sse(list(agent_service.start_investigation_stream(rid, scope="night")))
+    sid = next(e["session_id"] for e in ev1 if e["type"] == "session_created")
+    assert any(e["type"] == "tool_approval_required" and e["tool"] == "web_search" for e in ev1)
+
+    # allow_once -> runs q1 AND q2 in the same turn without asking a second time!
+    ev2 = _parse_sse(list(agent_service.approve_tool_stream(sid, "allow_once")))
+    assert not any(e["type"] == "tool_approval_required" for e in ev2)
+    assert sum(1 for e in ev2 if e["type"] == "tool_result" and e["tool"] == "web_search") == 2
+    assert any(e["type"] == "completed" for e in ev2)
+    assert agent_tools.get_saved_tool_policies()["web_search"] == "ask"
+
+    # Follow-up message -> asks again; now switch global mode to supervised and grant allow_session
+    db.set_setting("agent_autonomy_mode", "supervised")
+    ev3 = _parse_sse(list(agent_service.send_followup_message_stream(sid, "Check q3 too")))
+    assert any(e["type"] == "tool_approval_required" and e["tool"] == "web_search" for e in ev3)
+
+    ev4 = _parse_sse(list(agent_service.approve_tool_stream(sid, "allow_session")))
+    assert any(e["type"] == "assistant_message" for e in ev4)
+    sess_after = db.get_agent_session(sid)
+    assert sess_after["tool_policies"]["web_search"] == "session_auto"
+    # Global policy remains untouched
+    assert agent_tools.get_saved_tool_policies()["web_search"] == "ask"
+    assert agent_tools.resolve_tool_policy("web_search", autonomy_mode="supervised", session_overrides=sess_after["tool_policies"]) == "auto"
+
+
+def test_normalize_legacy_session_turns_partitions_chronologically():
+    rid = _seed_report()
+    sess = db.create_agent_session(rid, scope="night")
+    sid = sess["id"]
+    legacy_trace = [
+        {"type": "tool_result", "tool": "inspect_package_details", "args": {"package_or_uid": "gms"}, "output": "Initial GMS"},
+        {"type": "reasoning_step", "action": "synthesize_report", "thought": "Write v1", "created_at": "2026-12-01T20:00:05"},
+        {"type": "reasoning_step", "action": "reply_user", "thought": "Answer follow-up", "created_at": "2026-12-01T20:05:05"},
+        {"type": "tool_result", "tool": "web_search", "args": {"query": "new"}, "output": "Current turn search", "created_at": "2026-12-01T20:10:05"},
+    ]
+    legacy_msgs = [
+        {"role": "assistant", "type": "artifact", "artifact_id": 1, "version": 1, "title": "v1", "created_at": "2026-12-01 20:00:05"},
+        {"role": "user", "type": "message", "content": "Follow-up 1", "created_at": "2026-12-01T20:05:00"},
+        {"role": "assistant", "type": "reply", "content": "Reply 1", "created_at": "2026-12-01T20:05:05"},
+        {"role": "user", "type": "message", "content": "Search web now", "created_at": "2026-12-01T20:10:00"},
+    ]
+    updated = db.update_agent_session(sid, status="awaiting_approval", trace=legacy_trace, messages=legacy_msgs)
+    norm = agent_service.normalize_legacy_session_turns(updated)
+
+    assert len(norm["messages"][0]["steps"]) == 2
+    assert norm["messages"][2]["steps"][0]["thought"] == "Answer follow-up"
+    # Only the active turn's web_search remains unattached
+    unattached = [t for t in norm["trace"] if not t.get("turn_attached")]
+    assert len(unattached) == 1
+    assert unattached[0]["tool"] == "web_search"

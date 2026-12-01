@@ -411,7 +411,7 @@ export interface AgentSession {
   compactor_provider_used?: string;
   compactor_model_used?: string;
   last_error?: AiErrorDetail | Record<string, any>;
-  tool_policies?: Record<string, 'auto' | 'ask' | 'disabled'>;
+  tool_policies?: Record<string, 'auto' | 'session_auto' | 'ask' | 'disabled'>;
   trace: Array<Record<string, any>>;
   qa_history: Array<{ round: number; answers: AgentAnswerItem[]; steps?: Array<Record<string, any>>; compacted?: boolean }>;
   pending_questions: AgentQuestion[];
