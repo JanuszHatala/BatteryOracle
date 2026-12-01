@@ -207,7 +207,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   onClose,
   onInspectBrain
 }) => {
-  const { showError, confirm } = useDialog();
+  const { showError, confirm, showNotice } = useDialog();
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
@@ -220,7 +220,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [answers, setAnswers] = useState<Record<string, { selectedOption?: string; freeText?: string }>>({});
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; args: Record<string, any>; thought?: string } | null>(null);
   const [contextStats, setContextStats] = useState<ContextStats | null>(null);
-  const [interimSummary, setInterimSummary] = useState<string>('');
   const [memoryUpdates, setMemoryUpdates] = useState<Array<Record<string, any>>>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [qaHistory, setQaHistory] = useState<Array<{ round: number; answers: AgentAnswerItem[]; compacted?: boolean }>>([]);
@@ -640,7 +639,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setQuestions([]);
     setPendingApproval(null);
     setMemoryUpdates([]);
-    setInterimSummary('');
     setMessages([]);
     setQaHistory([]);
     setCanvasArtifact(null);
@@ -868,11 +866,42 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setCompacting(true);
     try {
       const res = await api.compactAgentSession(sessionId);
+      if (res.context_stats && Object.keys(res.context_stats).length > 0) {
+        setContextStats(res.context_stats);
+      }
       if (res.compacted) {
-        pushActiveStep({ kind: 'compacted', title: `Manual /compact (~${res.before_tokens_est} -> ~${res.after_tokens_est} tokens)` }, 'done');
-        if (res.context_stats) setContextStats(res.context_stats);
+        const counts = res.compacted_counts || { tools: 0, qa_rounds: 0, messages: 0 };
+        const beforeTot = res.before_total_tokens ?? 0;
+        const afterTot = res.after_total_tokens ?? res.context_stats?.total_used ?? beforeTot;
+        const pctAfter = res.context_stats?.usage_pct_of_budget ?? '';
+        pushActiveStep(
+          {
+            kind: 'compacted',
+            title: `Compacted context (~${res.before_tokens_est} -> ~${res.after_tokens_est} tokens)`,
+            provider: res.provider,
+            model: res.model
+          },
+          'done'
+        );
+        showNotice({
+          title: 'Context Compacted',
+          variant: 'success',
+          message:
+            `Compressed ${counts.tools} tool output(s), ${counts.qa_rounds} Q&A round(s), and ${counts.messages} conversation message(s) into Working Digest.\n\n` +
+            `Compacted items: ~${res.before_tokens_est} -> ~${res.after_tokens_est} tokens\n` +
+            `Total context: ${beforeTot.toLocaleString()} -> ${afterTot.toLocaleString()} tokens` +
+            (pctAfter !== '' ? ` (${pctAfter}% of soft budget)` : '') +
+            (res.model ? `\nCompactor model: ${formatShortModel(res.model)}` : '')
+        });
       } else {
         pushActiveStep({ kind: 'compacted', title: res.reason || 'Context already compact' }, 'done');
+        showNotice({
+          title: 'Context Already Compact',
+          variant: 'info',
+          message:
+            res.reason ||
+            'There are no uncompacted tool outputs, Q&A rounds, or conversation messages left to shrink. System instructions and Telemetry Digest stay fixed.'
+        });
       }
     } catch (err) {
       showError(err, 'Compacting Context');
@@ -886,7 +915,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setSummarizing(true);
     try {
       const res = await api.summarizeAgentSession(sessionId);
-      setInterimSummary(res.summary_markdown);
+      if (res.context_stats && Object.keys(res.context_stats).length > 0) {
+        setContextStats(res.context_stats);
+      }
+      if (res.session?.messages) {
+        setMessages(res.session.messages);
+      } else if (res.message) {
+        setMessages((prev) => [...prev, res.message!]);
+      } else if (res.summary_markdown) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            type: 'summary',
+            content: res.summary_markdown,
+            provider: res.provider,
+            model: res.model,
+            created_at: new Date().toISOString()
+          }
+        ]);
+      }
     } catch (err) {
       showError(err, 'Summarizing Findings');
     } finally {
@@ -1504,16 +1552,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Interim /summarize output */}
-      {interimSummary && (
-        <div className="p-3 rounded-lg bg-slate-900/70 border border-emerald-500/30 space-y-1">
-          <div className="text-xs font-semibold text-emerald-400">Interim Findings Summary</div>
-          <div className="prose prose-invert prose-xs max-w-none">
-            <MarkdownView content={interimSummary} />
-          </div>
-        </div>
-      )}
-
       {/* Compact Q&A History Recap */}
       {qaHistory.length > 0 && status !== 'awaiting_user' && (
         <div className="p-2.5 rounded-lg bg-slate-900/50 border border-slate-800/80 space-y-1.5 text-xs">
@@ -1779,10 +1817,24 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               );
             }
 
+            const isSummary = msg.type === 'summary';
             return (
-              <div key={`a-${idx}`} className="p-3 rounded-lg bg-slate-900/75 border border-slate-800 text-xs text-slate-200 space-y-1.5 group">
+              <div
+                key={`a-${idx}`}
+                className={`p-3 rounded-lg text-xs text-slate-200 space-y-1.5 group border ${
+                  isSummary
+                    ? 'bg-emerald-950/20 border-emerald-500/35'
+                    : 'bg-slate-900/75 border-slate-800'
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Agent</span>
+                  <span
+                    className={`text-[10px] font-semibold uppercase tracking-wider ${
+                      isSummary ? 'text-emerald-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {isSummary ? 'Thread Summary' : 'Agent'}
+                  </span>
                   <div className="flex items-center gap-1.5">
                     {msg.model && (
                       <span

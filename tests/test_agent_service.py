@@ -196,10 +196,20 @@ def test_tool_autonomy_ask_and_always_allow_and_compact(monkeypatch):
 
     # Test /compact and /summarize on the session
     monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: "Compact digest: GMS FGS + mobile_data_always_on=1.")
+    sess_before_cmp = db.get_agent_session(sid)
+    assert sess_before_cmp["context_stats"]["buckets"]["tool_outputs"] > 0
     comp = agent_service.compact_session_context(sid)
     assert comp["compacted"] is True
+    assert comp["context_stats"]["buckets"]["tool_outputs"] == 0
+    assert comp["context_stats"]["buckets"]["working_digest"] > 0
+    assert comp["compacted_counts"]["tools"] >= 1
+    assert comp["after_total_tokens"] < comp["before_total_tokens"]
+
     summ = agent_service.summarize_session_findings(sid)
     assert "Compact digest" in summ["summary_markdown"]
+    assert summ["message"]["type"] == "summary"
+    sess_after_sum = db.get_agent_session(sid)
+    assert sess_after_sum["messages"][-1]["type"] == "summary"
 
 
 def test_extract_json_action_with_nested_markdown_fences():

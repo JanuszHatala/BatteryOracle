@@ -37,7 +37,7 @@ export interface ReportArtifact {
 
 export interface AgentMessage {
   role: 'user' | 'assistant';
-  type: 'message' | 'reply' | 'artifact';
+  type: 'message' | 'reply' | 'artifact' | 'summary';
   content?: string;
   artifact_id?: number;
   version?: number;

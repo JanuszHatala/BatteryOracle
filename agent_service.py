@@ -267,8 +267,45 @@ def _build_conversation_context(session: Dict[str, Any]) -> str:
     return "\n\n".join(parts) if parts else "No prior tool observations or user answers yet. Begin investigating."
 
 
-def compact_session_context(session_id: int) -> Dict[str, Any]:
-    """Compact active raw tool outputs and Q&A history into working_digest using the Compactor role."""
+def _recompute_session_context_stats(session: Dict[str, Any]) -> Dict[str, Any]:
+    """Recompute dynamic context buckets (working_digest, tool_outputs, qa_history) from current session state."""
+    ctx = dict(session.get("context_stats") or {})
+    if not isinstance(ctx.get("buckets"), dict):
+        return ctx
+
+    buckets = dict(ctx["buckets"])
+    working_tok = llm_manager.estimate_tokens(session.get("working_digest") or "")
+    trace = session.get("trace") or []
+    active_tool_txt = "\n".join(
+        str(item.get("output", ""))
+        for item in trace
+        if item.get("type") == "tool_result" and not item.get("compacted")
+    )
+    tool_tok = llm_manager.estimate_tokens(active_tool_txt)
+
+    qa = session.get("qa_history") or []
+    active_qa_txt = "\n".join(json.dumps(item) for item in qa if not item.get("compacted"))
+    msgs = session.get("messages") or []
+    active_msg_txt = "\n".join(json.dumps(m) for m in msgs if not m.get("compacted"))
+    qa_tok = llm_manager.estimate_tokens(active_qa_txt + ("\n" + active_msg_txt if active_msg_txt else ""))
+
+    buckets["working_digest"] = working_tok
+    buckets["tool_outputs"] = tool_tok
+    buckets["qa_history"] = qa_tok
+
+    total_used = sum(int(v or 0) for v in buckets.values())
+    soft_budget = int(ctx.get("soft_budget") or _get_soft_budget())
+    model_limit = int(ctx.get("model_context_limit") or 128000)
+
+    ctx["buckets"] = buckets
+    ctx["total_used"] = total_used
+    ctx["usage_pct_of_budget"] = round((total_used / soft_budget) * 100, 1) if soft_budget else 0.0
+    ctx["usage_pct_of_model"] = round((total_used / model_limit) * 100, 2) if model_limit else 0.0
+    return ctx
+
+
+def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> Dict[str, Any]:
+    """Compact active raw tool outputs, Q&A history, and messages into working_digest using the Compactor role."""
     session = db.get_agent_session(session_id)
     if not session:
         raise ValueError("Agent session not found.")
@@ -279,10 +316,23 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
     uncompacted_tools = [t for t in trace if t.get("type") == "tool_result" and not t.get("compacted")]
     uncompacted_qa = [q for q in qa if not q.get("compacted")]
     uncompacted_msgs = [m for m in messages if not m.get("compacted")]
-    msgs_to_compact = uncompacted_msgs[:-2] if len(uncompacted_msgs) > 2 else []
+    if keep_recent_messages > 0:
+        msgs_to_compact = uncompacted_msgs[:-keep_recent_messages] if len(uncompacted_msgs) > keep_recent_messages else []
+    else:
+        msgs_to_compact = uncompacted_msgs
+
+    before_stats = dict(session.get("context_stats") or {})
+    before_total = int(before_stats.get("total_used", 0))
 
     if not uncompacted_tools and not uncompacted_qa and not msgs_to_compact:
-        return {"compacted": False, "reason": "Nothing uncompacted to shrink.", "context_stats": session.get("context_stats", {})}
+        return {
+            "compacted": False,
+            "reason": "Nothing uncompacted to shrink. System prompt and Telemetry Digest remain fixed.",
+            "before_total_tokens": before_total,
+            "after_total_tokens": before_total,
+            "compacted_counts": {"tools": 0, "qa_rounds": 0, "messages": 0},
+            "context_stats": before_stats,
+        }
 
     before_chars = (
         len(session.get("working_digest") or "")
@@ -293,9 +343,9 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
 
     payload_text = _build_conversation_context(session)
     prompt = (
-        "Compress the following battery investigation tool outputs and user Q&A into a dense, factual Working Digest (<= 350 words).\n"
+        "Compress the following battery investigation tool outputs, user Q&A, and conversation into a dense, ultra-concise Working Digest (<= 250 words, shorter if input is small).\n"
         "Preserve ALL exact package names, mAh numbers, setting values, timestamps, and user-confirmed facts (e.g. executed ADB commands or intentional preferences).\n"
-        "Drop verbose formatting and redundant lines.\n\n"
+        "Drop verbose formatting, prose padding, and redundant lines.\n\n"
         f"{payload_text}"
     )
 
@@ -319,6 +369,11 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
         for q in uncompacted_qa:
             for a in q.get("answers", []):
                 bullets.append(f"- User answered '{a.get('question', a.get('question_id'))}': {a.get('answer')} {a.get('notes', '')}")
+        for m in msgs_to_compact:
+            if m.get("type") == "artifact":
+                bullets.append(f"- Artifact v{m.get('version')}: {m.get('title')}")
+            elif m.get("content"):
+                bullets.append(f"- {m.get('role', 'msg')}: {str(m.get('content'))[:180]}")
         new_digest = "\n".join(bullets)[:1800]
 
     for t in trace:
@@ -327,9 +382,14 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
     for q in qa:
         q["compacted"] = True
     if msgs_to_compact:
-        keep_cutoff = max(0, len(messages) - 2)
-        for idx, m in enumerate(messages):
-            if idx < keep_cutoff:
+        if keep_recent_messages > 0:
+            # Mark only uncompacted messages prior to the last `keep_recent_messages`
+            keep_ids = set(id(m) for m in uncompacted_msgs[-keep_recent_messages:])
+            for m in messages:
+                if not m.get("compacted") and id(m) not in keep_ids:
+                    m["compacted"] = True
+        else:
+            for m in messages:
                 m["compacted"] = True
 
     before_tok = max(1, before_chars // 4)
@@ -350,10 +410,22 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
         qa_history=qa,
         messages=messages,
     )
+    new_ctx = _recompute_session_context_stats(updated)
+    if new_ctx:
+        updated = db.update_agent_session(session_id, context_stats=new_ctx)
+    after_total = int((updated.get("context_stats") or {}).get("total_used", before_total))
+
     return {
         "compacted": True,
         "before_tokens_est": before_tok,
         "after_tokens_est": after_tok,
+        "before_total_tokens": before_total,
+        "after_total_tokens": after_total,
+        "compacted_counts": {
+            "tools": len(uncompacted_tools),
+            "qa_rounds": len(uncompacted_qa),
+            "messages": len(msgs_to_compact),
+        },
         "provider": comp_cfg["provider"],
         "model": comp_cfg["model"],
         "working_digest": new_digest,
@@ -362,15 +434,28 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
 
 
 def summarize_session_findings(session_id: int) -> Dict[str, Any]:
-    """Generate a concise interim findings summary without finalizing the report."""
+    """Generate a concise thread summary and append it to the end of the conversation thread."""
     session = db.get_agent_session(session_id)
     if not session:
         raise ValueError("Agent session not found.")
+    report = db.get_report_by_id(session["report_id"])
     comp_cfg = _resolve_session_role_config(session, role="compactor")
     ctx_text = _build_conversation_context(session)
+
+    # If older messages were compacted and working_digest is somehow empty, include compact snippets
+    all_msgs = list(session.get("messages") or [])
+    if all_msgs and not session.get("working_digest") and all(m.get("compacted") for m in all_msgs):
+        hist_lines = ["=== EARLIER CONVERSATION ==="]
+        for m in all_msgs:
+            if m.get("type") == "artifact":
+                hist_lines.append(f"[Generated Report Artifact v{m.get('version')}: {m.get('title')}]")
+            elif m.get("content"):
+                hist_lines.append(f"{m.get('role', 'agent').title()}: {str(m.get('content'))[:400]}")
+        ctx_text = ctx_text + "\n\n" + "\n".join(hist_lines)
+
     prompt = (
-        "Summarize the verified battery investigation findings so far in 4-6 concise Markdown bullet points.\n"
-        "Cite exact packages, mAh, settings, and any open questions remaining. Plain text metrics only (no LaTeX).\n\n"
+        "Summarize the entire battery investigation and conversation thread so far in 4-6 concise Markdown bullet points.\n"
+        "Cite exact packages, mAh, settings, conclusions, and any open questions remaining. Plain text metrics only (no LaTeX).\n\n"
         f"{ctx_text}"
     )
     summary_md = llm_manager.call_llm_tracked(
@@ -381,12 +466,32 @@ def summarize_session_findings(session_id: int) -> Dict[str, Any]:
         provider_override=comp_cfg["provider"],
         model_override=comp_cfg["model"],
     )
-    db.update_agent_session(session_id, working_digest=session.get("working_digest") or "")
-    return {
-        "session_id": session_id,
-        "summary_markdown": summary_md,
+    clean_summary = parser.sanitize_ai_output(
+        llm_manager.clean_latex_math(summary_md),
+        (report or {}).get("summary_text", ""),
+    )
+    msg_entry = {
+        "role": "assistant",
+        "type": "summary",
+        "content": clean_summary,
         "provider": comp_cfg["provider"],
         "model": comp_cfg["model"],
+        "created_at": datetime.now().isoformat(),
+        "compacted": False,
+    }
+    all_msgs.append(msg_entry)
+    updated = db.update_agent_session(session_id, messages=all_msgs)
+    new_ctx = _recompute_session_context_stats(updated)
+    if new_ctx:
+        updated = db.update_agent_session(session_id, context_stats=new_ctx)
+    return {
+        "session_id": session_id,
+        "summary_markdown": clean_summary,
+        "message": msg_entry,
+        "provider": comp_cfg["provider"],
+        "model": comp_cfg["model"],
+        "context_stats": updated.get("context_stats", {}),
+        "session": updated,
     }
 
 
@@ -481,24 +586,9 @@ def truncate_session_messages(session_id: int, from_index: int) -> Dict[str, Any
         status="completed",
     )
 
-    ctx = dict(updated.get("context_stats") or {})
-    if ctx and isinstance(ctx.get("buckets"), dict):
-        qa = updated.get("qa_history") or []
-        active_qa_txt = "\n".join(json.dumps(item) for item in qa if not item.get("compacted"))
-        active_msg_txt = "\n".join(json.dumps(m) for m in kept if not m.get("compacted"))
-        new_qa_tok = llm_manager.estimate_tokens(active_qa_txt + ("\n" + active_msg_txt if active_msg_txt else ""))
-
-        buckets = dict(ctx["buckets"])
-        buckets["qa_history"] = new_qa_tok
-        total_used = sum(int(v or 0) for v in buckets.values())
-        soft_budget = int(ctx.get("soft_budget") or _get_soft_budget())
-        model_limit = int(ctx.get("model_context_limit") or 128000)
-
-        ctx["buckets"] = buckets
-        ctx["total_used"] = total_used
-        ctx["usage_pct_of_budget"] = round((total_used / soft_budget) * 100, 1) if soft_budget else 0.0
-        ctx["usage_pct_of_model"] = round((total_used / model_limit) * 100, 2) if model_limit else 0.0
-        updated = db.update_agent_session(session_id, context_stats=ctx)
+    new_ctx = _recompute_session_context_stats(updated)
+    if new_ctx:
+        updated = db.update_agent_session(session_id, context_stats=new_ctx)
 
     return {
         "session": updated,
@@ -703,7 +793,7 @@ def _run_agent_loop_stream(
         # Auto-compact if context exceeds 60% of soft budget and raw items exist
         uncompacted_tools = [t for t in (session.get("trace") or []) if t.get("type") == "tool_result" and not t.get("compacted")]
         if ctx_stats["usage_pct_of_budget"] >= 60.0 and len(uncompacted_tools) >= 3:
-            comp_res = compact_session_context(session_id)
+            comp_res = compact_session_context(session_id, keep_recent_messages=2)
             if comp_res.get("compacted"):
                 session = db.get_agent_session(session_id)
                 trace = list(session.get("trace") or [])

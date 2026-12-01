@@ -26,7 +26,8 @@ import {
   AgentBrainResponse,
   AgentMemoryItem,
   BackfillResponse,
-  ReportArtifact
+  ReportArtifact,
+  AgentMessage
 } from '../types/api';
 
 const BASE_URL = '/api/v1';
@@ -455,13 +456,33 @@ export const api = {
     }),
 
   compactAgentSession: (sessionId: number) =>
-    request<{ compacted: boolean; before_tokens_est?: number; after_tokens_est?: number; working_digest?: string; context_stats?: any; reason?: string }>(
+    request<{
+      compacted: boolean;
+      before_tokens_est?: number;
+      after_tokens_est?: number;
+      before_total_tokens?: number;
+      after_total_tokens?: number;
+      compacted_counts?: { tools: number; qa_rounds: number; messages: number };
+      provider?: string;
+      model?: string;
+      working_digest?: string;
+      context_stats?: any;
+      reason?: string;
+    }>(
       `/agent/sessions/${sessionId}/compact`,
       { method: 'POST' }
     ),
 
   summarizeAgentSession: (sessionId: number) =>
-    request<{ session_id: number; summary_markdown: string }>(
+    request<{
+      session_id: number;
+      summary_markdown: string;
+      message?: AgentMessage;
+      provider?: string;
+      model?: string;
+      context_stats?: any;
+      session?: AgentSession;
+    }>(
       `/agent/sessions/${sessionId}/summarize`,
       { method: 'POST' }
     ),
