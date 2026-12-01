@@ -734,5 +734,41 @@ export const api = {
       context_stats?: any;
     }>(`/agent/sessions/${sessionId}/messages?from_index=${fromIndex}`, {
       method: 'DELETE'
-    })
+    }),
+
+  editAgentMessageAndRerunStream: async (
+    sessionId: number,
+    messageIndex: number,
+    payload: { content: string; request_new_report?: boolean },
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/messages/${messageIndex}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Edit message failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
 };

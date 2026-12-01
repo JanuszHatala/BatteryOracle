@@ -40,6 +40,7 @@ import {
   Search,
   CornerDownLeft,
   Trash2,
+  Pencil,
   X
 } from 'lucide-react';
 
@@ -230,6 +231,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [libraryFilter, setLibraryFilter] = useState<'scope' | 'all'>('scope');
 
   const [followupInput, setFollowupInput] = useState('');
+  const [editingMsgIdx, setEditingMsgIdx] = useState<number | null>(null);
+  const [editingMsgText, setEditingMsgText] = useState('');
   const [localEnterMode, setLocalEnterMode] = useState<'newline' | 'send'>(chatEnterMode || 'newline');
 
   useEffect(() => {
@@ -956,6 +959,37 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   };
 
+  const handleSaveEditedMessage = async (idx: number, requestNewReport = false) => {
+    if (!sessionId || status === 'running') return;
+    const trimmed = editingMsgText.trim();
+    if (!trimmed) return;
+    setEditingMsgIdx(null);
+    setEditingMsgText('');
+    setLastError(null);
+    setMessages((prev) => [
+      ...prev.slice(0, idx),
+      {
+        role: 'user',
+        type: 'message',
+        content: trimmed,
+        edited: true,
+        created_at: new Date().toISOString()
+      }
+    ]);
+    setStatus('running');
+    try {
+      await api.editAgentMessageAndRerunStream(
+        sessionId,
+        idx,
+        { content: trimmed, request_new_report: requestNewReport },
+        handleStreamEvent
+      );
+    } catch (err) {
+      setStatus('error');
+      showError(err, 'Editing & Re-Running Message');
+    }
+  };
+
   const deviceKey = (deviceInfo || '').split('|')[0].trim() || 'Android Device';
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const latestScopeArtifact = scopeArtifacts[0];
@@ -1644,8 +1678,88 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             }
 
             if (msg.role === 'user') {
+              const isEditing = editingMsgIdx === idx;
+              const followingCount = messages.length - 1 - idx;
+              if (isEditing) {
+                return (
+                  <div key={`u-edit-${idx}`} className="flex justify-end">
+                    <div className="w-full max-w-[90%] rounded-xl bg-slate-900 border border-indigo-500/60 p-3 space-y-2 shadow-lg">
+                      <textarea
+                        value={editingMsgText}
+                        onChange={(e) => setEditingMsgText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setEditingMsgIdx(null);
+                            setEditingMsgText('');
+                            return;
+                          }
+                          if (effectiveEnterMode === 'send') {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSaveEditedMessage(idx, false);
+                            }
+                          } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                            e.preventDefault();
+                            handleSaveEditedMessage(idx, false);
+                          }
+                        }}
+                        rows={3}
+                        autoFocus
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-indigo-500 resize-y"
+                      />
+                      {followingCount > 0 && (
+                        <div className="text-[11px] text-amber-300/90">
+                          Applying will remove {followingCount} following message{followingCount === 1 ? '' : 's'} and re-run the agent from this message.
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditingMsgIdx(null);
+                            setEditingMsgText('');
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleSaveEditedMessage(idx, true)}
+                          disabled={!editingMsgText.trim()}
+                        >
+                          <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+                          Apply & Revise
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => handleSaveEditedMessage(idx, false)}
+                          disabled={!editingMsgText.trim()}
+                        >
+                          <Send className="w-3.5 h-3.5 mr-1" />
+                          Apply & Re-run
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
               return (
-                <div key={`u-${idx}`} className="flex items-start justify-end gap-1.5 group">
+                <div key={`u-${idx}`} className="flex items-start justify-end gap-1 group">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMsgIdx(idx);
+                      setEditingMsgText(msg.content || '');
+                    }}
+                    disabled={status === 'running'}
+                    title="Edit this message and re-run from here"
+                    className="mt-1.5 p-1 rounded text-slate-500 opacity-60 group-hover:opacity-100 hover:text-indigo-400 hover:bg-slate-900/70 transition disabled:opacity-30"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleRevertFromMessage(idx)}
@@ -1657,6 +1771,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   </button>
                   <div className="max-w-[85%] rounded-lg bg-indigo-600/25 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100 whitespace-pre-wrap">
                     {msg.content}
+                    {msg.edited && (
+                      <span className="ml-2 text-[10px] text-indigo-300/80 italic">(edited)</span>
+                    )}
                   </div>
                 </div>
               );

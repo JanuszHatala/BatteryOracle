@@ -47,6 +47,7 @@ export interface AgentMessage {
   provider?: string;
   model?: string;
   created_at?: string;
+  edited?: boolean;
   compacted?: boolean;
 }
 

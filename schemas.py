@@ -436,6 +436,11 @@ class AgentFollowupMessageRequest(BaseModel):
     request_new_report: bool = False
 
 
+class AgentEditMessageRequest(BaseModel):
+    content: str
+    request_new_report: bool = False
+
+
 class BrainMemoryCreateRequest(BaseModel):
     device_key: str
     category: str

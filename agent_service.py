@@ -508,6 +508,57 @@ def truncate_session_messages(session_id: int, from_index: int) -> Dict[str, Any
     }
 
 
+def edit_message_and_rerun_stream(
+    session_id: int,
+    message_index: int,
+    content: str,
+    request_new_report: bool = False,
+) -> Generator[str, None, None]:
+    """Edit a user message at `message_index`, truncate all following messages, and re-run the agent."""
+    session = db.get_agent_session(session_id)
+    if not session:
+        yield _sse_line({"type": "error", "message": "Agent session not found."})
+        return
+    report = db.get_report_by_id(session["report_id"])
+    if not report:
+        yield _sse_line({"type": "error", "message": "Report not found."})
+        return
+
+    messages = list(session.get("messages") or [])
+    if message_index < 0 or message_index >= len(messages):
+        yield _sse_line({"type": "error", "message": f"Invalid message index: {message_index}."})
+        return
+    if messages[message_index].get("role") != "user":
+        yield _sse_line({"type": "error", "message": "Only user messages can be edited."})
+        return
+
+    clean_text = (content or "").strip()
+    if not clean_text:
+        yield _sse_line({"type": "error", "message": "Edited message cannot be empty."})
+        return
+
+    kept = messages[:message_index]
+    kept.append({
+        "role": "user",
+        "type": "message",
+        "content": clean_text,
+        "created_at": datetime.now().isoformat(),
+        "edited": True,
+        "compacted": False,
+    })
+    db.update_agent_session(session_id, status="investigating", messages=kept, last_error={})
+    try:
+        yield from _run_agent_loop_stream(
+            session_id,
+            report,
+            conversation_mode=True,
+            request_new_report=request_new_report,
+        )
+    except Exception as e:
+        err_detail = _persist_session_error(session_id, e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
+
+
 def _apply_memory_updates(
     dev_key: str,
     report_id: int,

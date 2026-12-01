@@ -1669,6 +1669,35 @@ def truncate_agent_session_messages_endpoint(session_id: int, from_index: int):
         raise HTTPException(status_code=status_code, detail=msg)
 
 
+@app.put("/api/v1/agent/sessions/{session_id}/messages/{message_index}")
+def edit_agent_session_message_endpoint(
+    session_id: int,
+    message_index: int,
+    req: schemas.AgentEditMessageRequest,
+):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    messages = list(sess.get("messages") or [])
+    if message_index < 0 or message_index >= len(messages):
+        raise HTTPException(status_code=400, detail=f"Invalid message index: {message_index}.")
+    if messages[message_index].get("role") != "user":
+        raise HTTPException(status_code=400, detail="Only user messages can be edited.")
+    if not (req.content or "").strip():
+        raise HTTPException(status_code=400, detail="Edited message cannot be empty.")
+
+    return StreamingResponse(
+        agent_service.edit_message_and_rerun_stream(
+            session_id=session_id,
+            message_index=message_index,
+            content=req.content,
+            request_new_report=req.request_new_report,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
 # --- Versioned Report Artifacts & Export ---
 
 def _render_inline_md(text: str) -> str:

@@ -408,3 +408,47 @@ def test_truncate_session_messages_revert_to_point():
 
     with pytest.raises(ValueError):
         agent_service.truncate_session_messages(sid, from_index=10)
+
+
+def test_edit_message_and_rerun_truncates_following_and_reasons(monkeypatch):
+    rid = _seed_report()
+    db.create_report_artifact(rid, "night", "# v1\nInitial summary.", mode="interactive")
+    sess = db.create_agent_session(rid, scope="night")
+    sid = sess["id"]
+    db.update_agent_session(
+        sid,
+        status="completed",
+        final_report_md="# v1\nInitial summary.",
+        messages=[
+            {"role": "assistant", "type": "artifact", "artifact_id": 1, "version": 1, "title": "v1"},
+            {"role": "user", "type": "message", "content": "Old question"},
+            {"role": "assistant", "type": "reply", "content": "Old answer"},
+            {"role": "user", "type": "message", "content": "Later question"},
+            {"role": "assistant", "type": "reply", "content": "Later answer"},
+        ],
+    )
+
+    seen_prompts = []
+
+    def fake_llm(messages, **kwargs):
+        seen_prompts.append(messages[-1]["content"])
+        return json.dumps({
+            "action": "reply_user",
+            "thought": "Answering edited question",
+            "message_markdown": "New grounded answer for edited question.",
+            "memory_updates": [],
+        })
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+
+    ev = _parse_sse(list(agent_service.edit_message_and_rerun_stream(sid, 1, "Edited pivotal question")))
+    assert any(e["type"] == "assistant_message" for e in ev)
+    assert "Edited pivotal question" in seen_prompts[0]
+    assert "Old question" not in seen_prompts[0]
+    assert "Later question" not in seen_prompts[0]
+
+    updated = db.get_agent_session(sid)
+    assert len(updated["messages"]) == 3
+    assert updated["messages"][1]["content"] == "Edited pivotal question"
+    assert updated["messages"][1]["edited"] is True
+    assert updated["messages"][2]["content"] == "New grounded answer for edited question."

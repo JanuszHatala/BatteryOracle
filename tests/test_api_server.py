@@ -803,3 +803,25 @@ def test_session_models_update_and_retry_endpoints(client, monkeypatch):
     bad_del = client.delete(f"/api/v1/agent/sessions/{sid}/messages?from_index=99")
     assert bad_del.status_code == 400
 
+    # Add a user message, then edit it via PUT and verify re-run
+    sse4 = client.post(
+        f"/api/v1/agent/sessions/{sid}/message",
+        json={"message": "Original follow-up", "request_new_report": False},
+    )
+    assert sse4.status_code == 200
+
+    edit_res = client.put(
+        f"/api/v1/agent/sessions/{sid}/messages/1",
+        json={"content": "Edited follow-up", "request_new_report": False},
+    )
+    assert edit_res.status_code == 200
+    assert '"type": "completed"' in edit_res.text
+    assert '"Edited follow-up"' in edit_res.text
+
+    # Editing an assistant message (index 0 or 2) should return 400
+    bad_edit = client.put(
+        f"/api/v1/agent/sessions/{sid}/messages/2",
+        json={"content": "Cannot edit assistant", "request_new_report": False},
+    )
+    assert bad_edit.status_code == 400
+
