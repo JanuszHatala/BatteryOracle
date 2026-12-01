@@ -209,6 +209,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 }) => {
   const { showError, confirm, showNotice } = useDialog();
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const liveTurnRef = useRef<HTMLDivElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
   const [modelLabel, setModelLabel] = useState<string>('');
@@ -246,6 +247,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       followupTextareaRef.current.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
     }
   }, [followupInput]);
+
+  useEffect(() => {
+    if (status === 'awaiting_approval' || status === 'awaiting_user' || status === 'error') {
+      liveTurnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [status]);
 
   const effectiveEnterMode = chatEnterMode || localEnterMode;
 
@@ -1466,91 +1473,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 )}
               </div>
             )}
-
-            {status === 'running' && (
-              activeStep ? (
-                <div className="flex items-start gap-2 text-xs bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 rounded-lg text-indigo-200">
-                  <Loader2 className="w-4 h-4 mt-0.5 animate-spin text-indigo-400 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium">{activeStep.title}</div>
-                    {activeStep.detail && <div className="text-indigo-300/80 mt-0.5">{activeStep.detail}</div>}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-xs text-indigo-300 py-1.5 px-1">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Agent is inspecting telemetry, config history, and Brain...</span>
-                </div>
-              )
-            )}
           </div>
         );
       })()}
-
-      {/* Error Recovery Banner */}
-      {status === 'error' && (
-        <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/25 space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
-              <div className="space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-rose-200">
-                    {lastError?.title || 'Investigation Paused Due to Error'}
-                  </span>
-                  {lastError?.category && (
-                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                      {lastError.category.replace('_', ' ')}
-                    </span>
-                  )}
-                </div>
-                {lastError?.retry_delay_sec ? (
-                  <p className="text-xs text-amber-300">
-                    Upstream provider suggested waiting ~{Math.ceil(lastError.retry_delay_sec)}s before retrying, or switch to another model.
-                  </p>
-                ) : (
-                  <p className="text-xs text-slate-300">
-                    {lastError?.suggestions?.[0] || 'Your gathered tool results and Q&A context are preserved. You can retry from this exact step or switch models.'}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <Button variant="primary" size="sm" onClick={() => handleRetry(false)}>
-              <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-              Retry / Resume Step
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowModelConfig(true)}>
-              <Cpu className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
-              Switch Model
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleStart}>
-              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
-              Start Over (New Run)
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Tool Approval Prompt */}
-      {status === 'awaiting_approval' && pendingApproval && (
-        <div className="p-3.5 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-2.5">
-          <div className="flex items-center gap-2 text-amber-300 font-medium text-sm">
-            <ShieldAlert className="w-4 h-4" />
-            <span>Permission Required: Run `{pendingApproval.tool}`</span>
-          </div>
-          {pendingApproval.thought && <p className="text-xs text-slate-300">{pendingApproval.thought}</p>}
-          <pre className="text-[11px] bg-slate-950/80 p-2 rounded border border-slate-800 text-slate-300 overflow-x-auto">
-            {JSON.stringify(pendingApproval.args, null, 2)}
-          </pre>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" onClick={() => handleApproveTool('allow_once')}>Allow Once</Button>
-            <Button variant="outline" size="sm" onClick={() => handleApproveTool('always_allow')}>Always Allow {pendingApproval.tool}</Button>
-            <Button variant="outline" size="sm" onClick={() => handleApproveTool('deny')}>Deny / Skip</Button>
-          </div>
-        </div>
-      )}
 
       {/* Compact Q&A History Recap */}
       {qaHistory.length > 0 && status !== 'awaiting_user' && (
@@ -1566,92 +1491,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               ))}
             </div>
           ))}
-        </div>
-      )}
-
-      {/* Adaptive Questions */}
-      {status === 'awaiting_user' && questions.length > 0 && (
-        <div className="space-y-3">
-          {findingsSoFar && (
-            <div className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
-              <strong className="text-indigo-300">Findings so far: </strong>{findingsSoFar}
-            </div>
-          )}
-
-          {questions.map((q, idx) => (
-            <div key={q.id} className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                  Q{idx + 1}: {q.topic}
-                </span>
-              </div>
-              <p className="text-sm font-medium text-slate-100">{q.question}</p>
-              {q.why_asking && <p className="text-xs text-slate-400">{q.why_asking}</p>}
-
-              {q.options && q.options.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {q.options.map((opt) => {
-                    const selected = answers[q.id]?.selectedOption === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setAnswers((prev) => ({
-                          ...prev,
-                          [q.id]: {
-                            ...prev[q.id],
-                            selectedOption: prev[q.id]?.selectedOption === opt ? '' : opt
-                          }
-                        }))}
-                        className={`text-xs px-2.5 py-1 rounded-full border transition ${
-                          selected
-                            ? 'bg-indigo-600 text-white border-indigo-500'
-                            : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-indigo-500/60'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {(q.allow_free_text !== false) && (
-                <input
-                  type="text"
-                  placeholder="Optional details or custom answer..."
-                  value={answers[q.id]?.freeText || ''}
-                  onChange={(e) => setAnswers((prev) => ({
-                    ...prev,
-                    [q.id]: { ...prev[q.id], freeText: e.target.value }
-                  }))}
-                  className="w-full mt-1 px-2.5 py-1.5 text-xs rounded bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-indigo-500"
-                />
-              )}
-            </div>
-          ))}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <form onSubmit={handleSlashCommand} className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={slashInput}
-                onChange={(e) => setSlashInput(e.target.value)}
-                placeholder="/compact or /summarize"
-                className="px-2.5 py-1 text-xs rounded bg-slate-950 border border-slate-800 text-slate-300 w-44"
-              />
-            </form>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => handleSubmitAnswers(true)}>
-                <Sparkles className="w-3.5 h-3.5 mr-1" />
-                Generate Final Report Now
-              </Button>
-              <Button variant="primary" size="sm" onClick={() => handleSubmitAnswers(false)}>
-                <Send className="w-3.5 h-3.5 mr-1" />
-                Submit Answers
-              </Button>
-            </div>
-          </div>
         </div>
       )}
 
@@ -1863,6 +1702,178 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           })}
         </div>
       )}
+
+      {/* Live Turn Area (bottom of thread): Active Step, Tool Approval, Error Recovery, Adaptive Questions */}
+      <div ref={liveTurnRef} className="space-y-3">
+        {status === 'running' && (() => {
+          const activeStep = steps.find((s) => s.status === 'in_progress');
+          return activeStep ? (
+            <div className="flex items-start gap-2 text-xs bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 rounded-lg text-indigo-200">
+              <Loader2 className="w-4 h-4 mt-0.5 animate-spin text-indigo-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-medium">{activeStep.title}</div>
+                {activeStep.detail && <div className="text-indigo-300/80 mt-0.5">{activeStep.detail}</div>}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs text-indigo-300 py-1.5 px-1">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Agent is inspecting telemetry, config history, and Brain...</span>
+            </div>
+          );
+        })()}
+
+        {/* Error Recovery Banner */}
+        {status === 'error' && (
+          <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/25 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-rose-200">
+                      {lastError?.title || 'Investigation Paused Due to Error'}
+                    </span>
+                    {lastError?.category && (
+                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                        {lastError.category.replace('_', ' ')}
+                      </span>
+                    )}
+                  </div>
+                  {lastError?.retry_delay_sec ? (
+                    <p className="text-xs text-amber-300">
+                      Upstream provider suggested waiting ~{Math.ceil(lastError.retry_delay_sec)}s before retrying, or switch to another model.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-300">
+                      {lastError?.suggestions?.[0] || 'Your gathered tool results and Q&A context are preserved. You can retry from this exact step or switch models.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <Button variant="primary" size="sm" onClick={() => handleRetry(false)}>
+                <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                Retry / Resume Step
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setShowModelConfig(true)}>
+                <Cpu className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
+                Switch Model
+              </Button>
+              <Button variant="outline" size="sm" onClick={handleStart}>
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                Start Over (New Run)
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Tool Approval Prompt */}
+        {status === 'awaiting_approval' && pendingApproval && (
+          <div className="p-3.5 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-2.5">
+            <div className="flex items-center gap-2 text-amber-300 font-medium text-sm">
+              <ShieldAlert className="w-4 h-4" />
+              <span>Permission Required: Run `{pendingApproval.tool}`</span>
+            </div>
+            {pendingApproval.thought && <p className="text-xs text-slate-300">{pendingApproval.thought}</p>}
+            <pre className="text-[11px] bg-slate-950/80 p-2 rounded border border-slate-800 text-slate-300 overflow-x-auto">
+              {JSON.stringify(pendingApproval.args, null, 2)}
+            </pre>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => handleApproveTool('allow_once')}>Allow Once</Button>
+              <Button variant="outline" size="sm" onClick={() => handleApproveTool('always_allow')}>Always Allow {pendingApproval.tool}</Button>
+              <Button variant="outline" size="sm" onClick={() => handleApproveTool('deny')}>Deny / Skip</Button>
+            </div>
+          </div>
+        )}
+
+        {/* Adaptive Questions */}
+        {status === 'awaiting_user' && questions.length > 0 && (
+          <div className="space-y-3">
+            {findingsSoFar && (
+              <div className="p-3 rounded-lg bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
+                <strong className="text-indigo-300">Findings so far: </strong>{findingsSoFar}
+              </div>
+            )}
+
+            {questions.map((q, idx) => (
+              <div key={q.id} className="p-3.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                    Q{idx + 1}: {q.topic}
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-slate-100">{q.question}</p>
+                {q.why_asking && <p className="text-xs text-slate-400">{q.why_asking}</p>}
+
+                {q.options && q.options.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {q.options.map((opt) => {
+                      const selected = answers[q.id]?.selectedOption === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setAnswers((prev) => ({
+                            ...prev,
+                            [q.id]: {
+                              ...prev[q.id],
+                              selectedOption: prev[q.id]?.selectedOption === opt ? '' : opt
+                            }
+                          }))}
+                          className={`text-xs px-2.5 py-1 rounded-full border transition ${
+                            selected
+                              ? 'bg-indigo-600 text-white border-indigo-500'
+                              : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-indigo-500/60'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {(q.allow_free_text !== false) && (
+                  <input
+                    type="text"
+                    placeholder="Optional details or custom answer..."
+                    value={answers[q.id]?.freeText || ''}
+                    onChange={(e) => setAnswers((prev) => ({
+                      ...prev,
+                      [q.id]: { ...prev[q.id], freeText: e.target.value }
+                    }))}
+                    className="w-full mt-1 px-2.5 py-1.5 text-xs rounded bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-indigo-500"
+                  />
+                )}
+              </div>
+            ))}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <form onSubmit={handleSlashCommand} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={slashInput}
+                  onChange={(e) => setSlashInput(e.target.value)}
+                  placeholder="/compact or /summarize"
+                  className="px-2.5 py-1 text-xs rounded bg-slate-950 border border-slate-800 text-slate-300 w-44"
+                />
+              </form>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => handleSubmitAnswers(true)}>
+                  <Sparkles className="w-3.5 h-3.5 mr-1" />
+                  Generate Final Report Now
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => handleSubmitAnswers(false)}>
+                  <Send className="w-3.5 h-3.5 mr-1" />
+                  Submit Answers
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Autonomous Brain Updates Strip */}
       {status === 'completed' && memoryUpdates.length > 0 && (
