@@ -22,6 +22,8 @@ import {
   Wrench,
   Minimize2,
   FileText,
+  ChevronDown,
+  ChevronRight,
   X
 } from 'lucide-react';
 
@@ -36,11 +38,14 @@ interface InteractiveInvestigationPanelProps {
   onInspectBrain?: (deviceKey?: string) => void;
 }
 
-interface TraceItem {
+interface InvestigationStep {
   id: string;
-  kind: 'step' | 'tool_start' | 'tool_result' | 'compacted' | 'info';
+  kind: 'init' | 'reasoning' | 'tool' | 'compacted' | 'error';
   title: string;
   detail?: string;
+  resultPreview?: string;
+  toolName?: string;
+  status: 'in_progress' | 'done';
 }
 
 export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPanelProps> = ({
@@ -57,7 +62,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
   const [modelLabel, setModelLabel] = useState<string>('');
-  const [trace, setTrace] = useState<TraceItem[]>([]);
+  const [steps, setSteps] = useState<InvestigationStep[]>([]);
+  const [traceExpanded, setTraceExpanded] = useState<boolean>(false);
   const [questions, setQuestions] = useState<AgentQuestion[]>([]);
   const [findingsSoFar, setFindingsSoFar] = useState<string>('');
   const [answers, setAnswers] = useState<Record<string, { answer: string; notes: string }>>({});
@@ -83,8 +89,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       .catch(() => {});
   }, []);
 
-  const appendTrace = (kind: TraceItem['kind'], title: string, detail?: string) => {
-    setTrace((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, kind, title, detail }]);
+  const markAllStepsDone = () => {
+    setSteps((prev) => prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' } : s)));
+  };
+
+  const pushActiveStep = (step: Omit<InvestigationStep, 'id' | 'status'>, initialStatus: 'in_progress' | 'done' = 'in_progress') => {
+    setSteps((prev) => [
+      ...prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s)),
+      { ...step, id: `${Date.now()}-${Math.random()}`, status: initialStatus }
+    ]);
   };
 
   const handleStreamEvent = (ev: AgentStreamEvent) => {
@@ -94,19 +107,50 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     if (ev.type === 'session_created') {
       if (ev.session_id) setSessionId(ev.session_id);
       if (ev.model) setModelLabel(`${ev.provider ? ev.provider + ' · ' : ''}${ev.model}`);
-      appendTrace('info', 'Investigation started', ev.model ? `Model: ${ev.model}` : undefined);
+      pushActiveStep({ kind: 'init', title: 'Investigation initialized', detail: ev.model ? `Model: ${ev.model}` : undefined }, 'done');
     } else if (ev.type === 'step') {
-      appendTrace('step', ev.message || 'Agent reasoning...');
+      pushActiveStep({ kind: 'reasoning', title: ev.message || 'Agent reasoning...' }, 'in_progress');
     } else if (ev.type === 'tool_start') {
-      appendTrace('tool_start', `Running ${ev.tool}`, ev.thought || JSON.stringify(ev.args || {}));
+      pushActiveStep(
+        {
+          kind: 'tool',
+          toolName: ev.tool,
+          title: `Running ${ev.tool}`,
+          detail: ev.thought || JSON.stringify(ev.args || {})
+        },
+        'in_progress'
+      );
     } else if (ev.type === 'tool_result') {
-      appendTrace('tool_result', `Result from ${ev.tool}`, ev.preview);
+      setSteps((prev) => {
+        const idx = [...prev].reverse().findIndex((s) => s.kind === 'tool' && s.toolName === ev.tool && s.status === 'in_progress');
+        if (idx === -1) {
+          return [
+            ...prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s)),
+            {
+              id: `${Date.now()}-${Math.random()}`,
+              kind: 'tool',
+              toolName: ev.tool,
+              title: `Completed ${ev.tool}`,
+              resultPreview: ev.preview,
+              status: 'done'
+            }
+          ];
+        }
+        const realIdx = prev.length - 1 - idx;
+        return prev.map((s, i) =>
+          i === realIdx
+            ? { ...s, title: `Completed ${ev.tool}`, resultPreview: ev.preview, status: 'done' as const }
+            : s
+        );
+      });
     } else if (ev.type === 'context_compacted') {
-      appendTrace('compacted', `Context compacted (~${ev.before} -> ~${ev.after} tokens)`);
+      pushActiveStep({ kind: 'compacted', title: `Context compacted (~${ev.before} -> ~${ev.after} tokens)` }, 'done');
     } else if (ev.type === 'tool_approval_required') {
+      markAllStepsDone();
       setPendingApproval({ tool: ev.tool || '', args: ev.args || {}, thought: ev.thought });
       setStatus('awaiting_approval');
     } else if (ev.type === 'questions') {
+      markAllStepsDone();
       setQuestions(ev.questions || []);
       setFindingsSoFar(ev.findings_so_far || '');
       const initAns: Record<string, { answer: string; notes: string }> = {};
@@ -116,19 +160,22 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAnswers(initAns);
       setStatus('awaiting_user');
     } else if (ev.type === 'completed') {
+      markAllStepsDone();
+      setTraceExpanded(false);
       setMemoryUpdates(ev.memory_updates || []);
       setStatus('completed');
       onCompleted();
     } else if (ev.type === 'error') {
+      pushActiveStep({ kind: 'error', title: 'Investigation Error', detail: ev.message || 'Unknown error' }, 'done');
       setStatus('error');
-      appendTrace('info', 'Error', ev.message || 'Unknown error');
       showError(ev.detail || ev.message || 'Interactive investigation failed', 'Interactive Agent');
     }
   };
 
   const handleStart = async () => {
     setStatus('running');
-    setTrace([]);
+    setSteps([]);
+    setTraceExpanded(false);
     setQuestions([]);
     setPendingApproval(null);
     setMemoryUpdates([]);
@@ -192,10 +239,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       const res = await api.compactAgentSession(sessionId);
       if (res.compacted) {
-        appendTrace('compacted', `Manual /compact (~${res.before_tokens_est} -> ~${res.after_tokens_est} tokens)`);
+        pushActiveStep({ kind: 'compacted', title: `Manual /compact (~${res.before_tokens_est} -> ~${res.after_tokens_est} tokens)` }, 'done');
         if (res.context_stats) setContextStats(res.context_stats);
       } else {
-        appendTrace('info', res.reason || 'Context already compact');
+        pushActiveStep({ kind: 'compacted', title: res.reason || 'Context already compact' }, 'done');
       }
     } catch (err) {
       showError(err, 'Compacting Context');
@@ -332,28 +379,68 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Live Trace */}
-      {trace.length > 0 && (
-        <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1 text-xs">
-          {trace.map((item) => (
-            <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-900/50 px-2.5 py-1.5 rounded border border-slate-800/70">
-              <Wrench className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-medium text-slate-200">{item.title}</div>
-                {item.detail && <div className="text-slate-400 truncate">{item.detail}</div>}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Progressive Collapsible Agent Steps */}
+      {(() => {
+        const activeStep = steps.find((s) => s.status === 'in_progress');
+        const doneSteps = steps.filter((s) => s.status === 'done');
+        const toolsUsed = Array.from(new Set(doneSteps.filter((s) => s.kind === 'tool' && s.toolName).map((s) => s.toolName!)));
+        const summaryLabel = `${doneSteps.length} step${doneSteps.length === 1 ? '' : 's'} completed` +
+          (toolsUsed.length > 0 ? ` · ${toolsUsed.length} tool${toolsUsed.length === 1 ? '' : 's'} (${toolsUsed.join(', ')})` : '');
 
-      {/* Running indicator */}
-      {status === 'running' && (
-        <div className="flex items-center gap-2 text-sm text-indigo-300 py-2">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Agent is inspecting telemetry, config history, and Brain...</span>
-        </div>
-      )}
+        return (
+          <div className="space-y-2">
+            {doneSteps.length > 0 && (
+              <div className="rounded-lg border border-slate-800/80 bg-slate-900/50">
+                <button
+                  type="button"
+                  onClick={() => setTraceExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200 transition"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {traceExpanded ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+                    <span className="truncate font-medium">Agent Trace · {summaryLabel}</span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 shrink-0 ml-2">
+                    {traceExpanded ? 'Hide' : 'Details'}
+                  </span>
+                </button>
+                {traceExpanded && (
+                  <div className="border-t border-slate-800/80 p-2 space-y-1.5 max-h-56 overflow-y-auto text-xs">
+                    {doneSteps.map((item) => (
+                      <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-950/60 px-2.5 py-1.5 rounded border border-slate-800/60">
+                        <Wrench className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-slate-200">{item.title}</div>
+                          {item.detail && <div className="text-slate-400 break-words">{item.detail}</div>}
+                          {item.resultPreview && <div className="text-slate-500 text-[11px] mt-0.5 break-words">{item.resultPreview}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {status === 'running' && (
+              activeStep ? (
+                <div className="flex items-start gap-2 text-xs bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 rounded-lg text-indigo-200">
+                  <Loader2 className="w-4 h-4 mt-0.5 animate-spin text-indigo-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-medium">{activeStep.title}</div>
+                    {activeStep.detail && <div className="text-indigo-300/80 mt-0.5">{activeStep.detail}</div>}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-xs text-indigo-300 py-1.5 px-1">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Agent is inspecting telemetry, config history, and Brain...</span>
+                </div>
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {/* Tool Approval Prompt */}
       {status === 'awaiting_approval' && pendingApproval && (

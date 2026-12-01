@@ -200,3 +200,20 @@ def test_tool_autonomy_ask_and_always_allow_and_compact(monkeypatch):
     assert comp["compacted"] is True
     summ = agent_service.summarize_session_findings(sid)
     assert "Compact digest" in summ["summary_markdown"]
+
+
+def test_extract_json_action_with_nested_markdown_fences():
+    payload = {
+        "action": "synthesize_report",
+        "thought": "Ready",
+        "report_markdown": "### Summary\nRun this:\n```bash\nadb shell dumpsys deviceidle\n```\nDone.",
+        "memory_updates": [
+            {"category": "user_preference", "entity_key": "pkg:online.hatala.whereami", "summary": "Keep whitelisted", "pinned": True}
+        ],
+    }
+    wrapped = "```json\n" + json.dumps(payload, indent=2) + "\n```"
+    parsed = agent_service._extract_json_action(wrapped)
+    assert parsed is not None
+    assert parsed["action"] == "synthesize_report"
+    assert "```bash\nadb shell dumpsys deviceidle\n```" in parsed["report_markdown"]
+    assert len(parsed["memory_updates"]) == 1

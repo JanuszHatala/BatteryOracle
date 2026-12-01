@@ -56,21 +56,28 @@ def build_temporal_context(report: Dict[str, Any], device_tz: str = "Europe/Wars
 
 
 def _extract_json_action(raw_text: str) -> Optional[Dict[str, Any]]:
-    """Parse strict JSON action object from LLM response."""
+    """Parse strict JSON action object from LLM response, safely handling nested code fences inside report_markdown."""
     if not raw_text:
         return None
     cleaned = raw_text.strip()
-    fence_m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
-    if fence_m:
-        cleaned = fence_m.group(1).strip()
+
+    candidates = [cleaned]
+    if cleaned.startswith("```"):
+        stripped = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        stripped = re.sub(r"\s*```$", "", stripped).strip()
+        candidates.append(stripped)
+
     if "{" in cleaned and "}" in cleaned:
-        cleaned = cleaned[cleaned.find("{"):cleaned.rfind("}") + 1]
-    try:
-        obj = json.loads(cleaned)
-        if isinstance(obj, dict) and obj.get("action"):
-            return obj
-    except Exception:
-        pass
+        candidates.append(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
+
+    for cand in candidates:
+        for strict_mode in (True, False):
+            try:
+                obj = json.loads(cand, strict=strict_mode)
+                if isinstance(obj, dict) and obj.get("action"):
+                    return obj
+            except Exception:
+                pass
     return None
 
 
