@@ -33,7 +33,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend application source
-COPY db.py parser.py llm_manager.py web_search.py telemetry_service.py schemas.py api_server.py ./
+COPY db.py parser.py llm_manager.py web_search.py telemetry_service.py schemas.py api_server.py agent_brain.py agent_tools.py agent_service.py backfill_reports.py ./
 
 # Copy compiled frontend from builder into /app/static
 COPY --from=frontend-builder /build/dist ./static
