@@ -1659,6 +1659,16 @@ def retry_agent_session_endpoint(session_id: int, req: Optional[schemas.AgentRet
     )
 
 
+@app.delete("/api/v1/agent/sessions/{session_id}/messages")
+def truncate_agent_session_messages_endpoint(session_id: int, from_index: int):
+    try:
+        return agent_service.truncate_session_messages(session_id=session_id, from_index=from_index)
+    except ValueError as e:
+        msg = str(e)
+        status_code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=status_code, detail=msg)
+
+
 # --- Versioned Report Artifacts & Export ---
 
 def _render_inline_md(text: str) -> str:

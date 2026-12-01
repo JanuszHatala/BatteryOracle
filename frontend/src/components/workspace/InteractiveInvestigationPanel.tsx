@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../api/client';
 import {
   AgentQuestion,
@@ -38,6 +38,8 @@ import {
   Cpu,
   RotateCcw,
   Search,
+  CornerDownLeft,
+  Trash2,
   X
 } from 'lucide-react';
 
@@ -169,6 +171,8 @@ interface InteractiveInvestigationPanelProps {
   customEnd?: string;
   initialArtifactId?: number | null;
   onClearInitialArtifact?: () => void;
+  chatEnterMode?: 'newline' | 'send';
+  onChangeEnterMode?: (mode: 'newline' | 'send') => void;
   onCompleted: () => void;
   onClose: () => void;
   onInspectBrain?: (deviceKey?: string) => void;
@@ -196,11 +200,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   customEnd,
   initialArtifactId,
   onClearInitialArtifact,
+  chatEnterMode,
+  onChangeEnterMode,
   onCompleted,
   onClose,
   onInspectBrain
 }) => {
-  const { showError } = useDialog();
+  const { showError, confirm } = useDialog();
+  const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
   const [modelLabel, setModelLabel] = useState<string>('');
@@ -223,6 +230,36 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [libraryFilter, setLibraryFilter] = useState<'scope' | 'all'>('scope');
 
   const [followupInput, setFollowupInput] = useState('');
+  const [localEnterMode, setLocalEnterMode] = useState<'newline' | 'send'>(chatEnterMode || 'newline');
+
+  useEffect(() => {
+    if (chatEnterMode) setLocalEnterMode(chatEnterMode);
+  }, [chatEnterMode]);
+
+  useEffect(() => {
+    if (followupTextareaRef.current) {
+      followupTextareaRef.current.style.height = 'auto';
+      const maxHeight = window.innerHeight * 0.35;
+      const scrollHeight = followupTextareaRef.current.scrollHeight;
+      followupTextareaRef.current.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
+    }
+  }, [followupInput]);
+
+  const effectiveEnterMode = chatEnterMode || localEnterMode;
+
+  const handleToggleEnterMode = async () => {
+    const nextMode: 'newline' | 'send' = effectiveEnterMode === 'send' ? 'newline' : 'send';
+    setLocalEnterMode(nextMode);
+    if (onChangeEnterMode) {
+      onChangeEnterMode(nextMode);
+    } else {
+      try {
+        await api.updateSettings({ chat_enter_mode: nextMode });
+      } catch {
+        // ignore persistence error
+      }
+    }
+  };
   const [tools, setTools] = useState<AgentToolInfo[]>([]);
   const [toolOverrides, setToolOverrides] = useState<Record<string, 'auto' | 'ask' | 'disabled'>>({});
   const [showToolConfig, setShowToolConfig] = useState(false);
@@ -274,7 +311,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       })
       .catch(() => {});
     api.getSettings()
-      .then((s) => setGlobalSettings(s))
+      .then((s) => {
+        setGlobalSettings(s);
+        if (!chatEnterMode && (s.chat_enter_mode === 'send' || s.chat_enter_mode === 'newline')) {
+          setLocalEnterMode(s.chat_enter_mode);
+        }
+      })
       .catch(() => {});
   }, []);
 
@@ -885,6 +927,32 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       onCompleted();
     } catch (err) {
       showError(err, 'Deleting Report Artifact');
+    }
+  };
+
+  const handleRevertFromMessage = async (fromIndex: number) => {
+    if (!sessionId || status === 'running') return;
+    const countToRemove = messages.length - fromIndex;
+    const includesArtifact = messages.slice(fromIndex).some((m) => m.type === 'artifact');
+    const ok = await confirm({
+      title: 'Revert Conversation?',
+      message:
+        `Remove this message and ${countToRemove > 1 ? `all ${countToRemove - 1} following message(s)` : 'no following messages'} (${countToRemove} total)?` +
+        (includesArtifact ? ' Any saved report versions will remain available in the Artifacts Library.' : ''),
+      confirmLabel: 'Revert & Remove',
+      variant: 'danger'
+    });
+    if (!ok) return;
+    try {
+      const res = await api.truncateAgentSessionMessages(sessionId, fromIndex);
+      setMessages(res.session?.messages || messages.slice(0, fromIndex));
+      if (res.context_stats && Object.keys(res.context_stats).length > 0) {
+        setContextStats(res.context_stats);
+      }
+      setLastError(null);
+      if (status === 'error') setStatus('completed');
+    } catch (err) {
+      showError(err, 'Reverting Conversation');
     }
   };
 
@@ -1552,22 +1620,42 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       </p>
                     )}
                   </div>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => handleOpenArtifactById(msg.artifact_id)}
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                    Open in Canvas
-                  </Button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => handleOpenArtifactById(msg.artifact_id)}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+                      Open in Canvas
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => handleRevertFromMessage(idx)}
+                      disabled={status === 'running'}
+                      title="Remove this item and all following messages"
+                      className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-900/70 transition disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             }
 
             if (msg.role === 'user') {
               return (
-                <div key={`u-${idx}`} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-lg bg-indigo-600/25 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100">
+                <div key={`u-${idx}`} className="flex items-start justify-end gap-1.5 group">
+                  <button
+                    type="button"
+                    onClick={() => handleRevertFromMessage(idx)}
+                    disabled={status === 'running'}
+                    title="Remove this message and all following messages"
+                    className="mt-1.5 p-1 rounded text-slate-500 opacity-60 group-hover:opacity-100 hover:text-rose-400 hover:bg-slate-900/70 transition disabled:opacity-30"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="max-w-[85%] rounded-lg bg-indigo-600/25 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100 whitespace-pre-wrap">
                     {msg.content}
                   </div>
                 </div>
@@ -1575,17 +1663,29 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             }
 
             return (
-              <div key={`a-${idx}`} className="p-3 rounded-lg bg-slate-900/75 border border-slate-800 text-xs text-slate-200 space-y-1.5">
-                {msg.model && (
-                  <div className="flex items-center justify-end">
-                    <span
-                      title={msg.provider ? `${msg.provider}: ${msg.model}` : msg.model}
-                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800"
+              <div key={`a-${idx}`} className="p-3 rounded-lg bg-slate-900/75 border border-slate-800 text-xs text-slate-200 space-y-1.5 group">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Agent</span>
+                  <div className="flex items-center gap-1.5">
+                    {msg.model && (
+                      <span
+                        title={msg.provider ? `${msg.provider}: ${msg.model}` : msg.model}
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800"
+                      >
+                        {formatShortModel(msg.model)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRevertFromMessage(idx)}
+                      disabled={status === 'running'}
+                      title="Remove this message and all following messages"
+                      className="p-1 rounded text-slate-500 opacity-60 group-hover:opacity-100 hover:text-rose-400 hover:bg-slate-950/70 transition disabled:opacity-30"
                     >
-                      {formatShortModel(msg.model)}
-                    </span>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                )}
+                </div>
                 <div className="prose prose-invert prose-xs max-w-none">
                   <MarkdownView content={msg.content || ''} />
                 </div>
@@ -1626,40 +1726,71 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               </button>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={followupInput}
-              onChange={(e) => setFollowupInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendFollowup(false);
-                }
-              }}
-              placeholder="Ask a follow-up about the report, request tweaks, or type /compact..."
-              disabled={status === 'running'}
-              className="flex-1 min-w-[220px] px-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-700 text-slate-100 focus:outline-none focus:border-indigo-500"
-            />
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => handleSendFollowup(false)}
-              disabled={status === 'running' || !followupInput.trim()}
-            >
-              <Send className="w-3.5 h-3.5 mr-1" />
-              Send
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handleSendFollowup(true)}
-              disabled={status === 'running'}
-              title="Ask the agent to generate a new versioned report artifact"
-            >
-              <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-              Revise Report
-            </Button>
+          <div className="space-y-1.5">
+            <div className="relative bg-slate-900 border border-slate-700/80 rounded-xl focus-within:border-indigo-500 transition-colors shadow-inner">
+              <textarea
+                ref={followupTextareaRef}
+                value={followupInput}
+                onChange={(e) => setFollowupInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (effectiveEnterMode === 'send') {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      if (followupInput.trim() && status !== 'running') {
+                        handleSendFollowup(false);
+                      }
+                    }
+                  } else {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      if (followupInput.trim() && status !== 'running') {
+                        handleSendFollowup(false);
+                      }
+                    }
+                  }
+                }}
+                placeholder="Ask a follow-up about the report, request tweaks, or type /compact..."
+                rows={2}
+                disabled={status === 'running'}
+                className="w-full bg-transparent p-3 pr-24 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
+              />
+              <div className="absolute right-2 bottom-2 flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleSendFollowup(true)}
+                  disabled={status === 'running'}
+                  title="Ask the agent to generate a new versioned report artifact"
+                >
+                  <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+                  Revise
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleSendFollowup(false)}
+                  disabled={status === 'running' || !followupInput.trim()}
+                >
+                  <Send className="w-3.5 h-3.5 mr-1" />
+                  Send
+                </Button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
+              <button
+                type="button"
+                onClick={handleToggleEnterMode}
+                className="hover:text-slate-200 transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <CornerDownLeft className="w-3 h-3 text-slate-500" />
+                <span>
+                  {effectiveEnterMode === 'send'
+                    ? 'Enter: Send • Shift+Enter: New Line'
+                    : 'Enter: New Line • Ctrl+Enter: Send'}
+                </span>
+              </button>
+              <span className="text-slate-500">Markdown & /compact supported</span>
+            </div>
           </div>
         </div>
       )}

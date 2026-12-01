@@ -371,3 +371,40 @@ def test_session_model_override_retry_and_compactor_attribution(monkeypatch):
     assert comp_res["model"] == "gemini/gemini-3.5-flash-lite"
     compact_calls = [c for c in call_log if c[0] == "agent_context_compact"]
     assert compact_calls[-1][3] == "gemini/gemini-3.5-flash-lite"
+
+
+def test_truncate_session_messages_revert_to_point():
+    import pytest
+    rid = _seed_report()
+    sess = db.create_agent_session(rid, scope="night")
+    sid = sess["id"]
+    msgs = [
+        {"role": "assistant", "type": "artifact", "artifact_id": 1, "version": 1, "title": "v1"},
+        {"role": "user", "type": "message", "content": "Follow-up 1"},
+        {"role": "assistant", "type": "reply", "content": "Reply 1"},
+        {"role": "user", "type": "message", "content": "Follow-up 2"},
+        {"role": "assistant", "type": "reply", "content": "Reply 2"},
+    ]
+    db.update_agent_session(
+        sid,
+        status="completed",
+        messages=msgs,
+        context_stats={
+            "buckets": {"system_tools": 500, "telemetry_digest": 500, "agent_brain": 0, "working_digest": 0, "tool_outputs": 0, "qa_history": 200},
+            "total_used": 1200,
+            "soft_budget": 16000,
+            "model_context_limit": 128000,
+            "usage_pct_of_budget": 7.5,
+            "usage_pct_of_model": 0.94,
+        },
+    )
+
+    res = agent_service.truncate_session_messages(sid, from_index=2)
+    assert res["removed_count"] == 3
+    assert res["remaining_count"] == 2
+    assert len(res["session"]["messages"]) == 2
+    assert res["session"]["messages"][1]["content"] == "Follow-up 1"
+    assert res["context_stats"]["buckets"]["qa_history"] < 200
+
+    with pytest.raises(ValueError):
+        agent_service.truncate_session_messages(sid, from_index=10)

@@ -317,6 +317,8 @@ function AppContent({
                       nightEndHour={settings?.night_end_hour}
                       activeScope={reportScope}
                       onScopeChange={setReportScope}
+                      chatEnterMode={settings?.chat_enter_mode || 'newline'}
+                      onChangeEnterMode={handleChangeEnterMode}
                       initialOpenArtifactId={initialArtifactId}
                       onClearInitialArtifact={() => setInitialArtifactId(null)}
                       onRefreshReport={() => {
@@ -353,6 +355,8 @@ function AppContent({
                       nightEndHour={settings?.night_end_hour}
                       activeScope={reportScope}
                       onScopeChange={setReportScope}
+                      chatEnterMode={settings?.chat_enter_mode || 'newline'}
+                      onChangeEnterMode={handleChangeEnterMode}
                       initialOpenArtifactId={initialArtifactId}
                       onClearInitialArtifact={() => setInitialArtifactId(null)}
                       onRefreshReport={() => {
@@ -383,6 +387,8 @@ function AppContent({
                   nightEndHour={settings?.night_end_hour}
                   activeScope={reportScope}
                   onScopeChange={setReportScope}
+                  chatEnterMode={settings?.chat_enter_mode || 'newline'}
+                  onChangeEnterMode={handleChangeEnterMode}
                   initialOpenArtifactId={initialArtifactId}
                   onClearInitialArtifact={() => setInitialArtifactId(null)}
                   onRefreshReport={() => {

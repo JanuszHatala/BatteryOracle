@@ -789,3 +789,17 @@ def test_session_models_update_and_retry_endpoints(client, monkeypatch):
     assert '"type": "completed"' in sse2.text
     assert '"model": "openrouter/openai/gpt-4o"' in sse2.text
 
+    # Add follow-up reply then truncate from index 1 (removing user + assistant messages)
+    sse3 = client.post(
+        f"/api/v1/agent/sessions/{sid}/message",
+        json={"message": "Follow-up to remove", "request_new_report": False},
+    )
+    assert sse3.status_code == 200
+    del_msg = client.delete(f"/api/v1/agent/sessions/{sid}/messages?from_index=1")
+    assert del_msg.status_code == 200
+    assert del_msg.json()["removed_count"] == 2
+    assert del_msg.json()["remaining_count"] == 1
+
+    bad_del = client.delete(f"/api/v1/agent/sessions/{sid}/messages?from_index=99")
+    assert bad_del.status_code == 400
+

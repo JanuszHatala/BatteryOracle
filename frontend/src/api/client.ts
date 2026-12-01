@@ -724,5 +724,15 @@ export const api = {
     } finally {
       reader.releaseLock();
     }
-  }
+  },
+
+  truncateAgentSessionMessages: (sessionId: number, fromIndex: number) =>
+    request<{
+      session: AgentSession;
+      removed_count: number;
+      remaining_count: number;
+      context_stats?: any;
+    }>(`/agent/sessions/${sessionId}/messages?from_index=${fromIndex}`, {
+      method: 'DELETE'
+    })
 };

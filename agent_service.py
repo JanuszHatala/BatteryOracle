@@ -461,6 +461,53 @@ def update_session_models(
     }
 
 
+def truncate_session_messages(session_id: int, from_index: int) -> Dict[str, Any]:
+    """Remove the message at `from_index` and all following messages from the session conversation."""
+    session = db.get_agent_session(session_id)
+    if not session:
+        raise ValueError("Agent session not found.")
+
+    messages = list(session.get("messages") or [])
+    if from_index < 0 or from_index >= len(messages):
+        raise ValueError(f"Invalid message index: {from_index}.")
+
+    kept = messages[:from_index]
+    removed_count = len(messages) - from_index
+
+    updated = db.update_agent_session(
+        session_id,
+        messages=kept,
+        last_error={},
+        status="completed",
+    )
+
+    ctx = dict(updated.get("context_stats") or {})
+    if ctx and isinstance(ctx.get("buckets"), dict):
+        qa = updated.get("qa_history") or []
+        active_qa_txt = "\n".join(json.dumps(item) for item in qa if not item.get("compacted"))
+        active_msg_txt = "\n".join(json.dumps(m) for m in kept if not m.get("compacted"))
+        new_qa_tok = llm_manager.estimate_tokens(active_qa_txt + ("\n" + active_msg_txt if active_msg_txt else ""))
+
+        buckets = dict(ctx["buckets"])
+        buckets["qa_history"] = new_qa_tok
+        total_used = sum(int(v or 0) for v in buckets.values())
+        soft_budget = int(ctx.get("soft_budget") or _get_soft_budget())
+        model_limit = int(ctx.get("model_context_limit") or 128000)
+
+        ctx["buckets"] = buckets
+        ctx["total_used"] = total_used
+        ctx["usage_pct_of_budget"] = round((total_used / soft_budget) * 100, 1) if soft_budget else 0.0
+        ctx["usage_pct_of_model"] = round((total_used / model_limit) * 100, 2) if model_limit else 0.0
+        updated = db.update_agent_session(session_id, context_stats=ctx)
+
+    return {
+        "session": updated,
+        "removed_count": removed_count,
+        "remaining_count": len(kept),
+        "context_stats": updated.get("context_stats", {}),
+    }
+
+
 def _apply_memory_updates(
     dev_key: str,
     report_id: int,

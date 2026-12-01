@@ -18,6 +18,8 @@ interface ReportWorkspaceProps {
   nightEndHour?: number;
   activeScope?: AnalysisScope;
   onScopeChange?: (scope: AnalysisScope) => void;
+  chatEnterMode?: 'newline' | 'send';
+  onChangeEnterMode?: (mode: 'newline' | 'send') => void;
   initialOpenArtifactId?: number | null;
   onClearInitialArtifact?: () => void;
 }
@@ -29,6 +31,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   nightEndHour = 7,
   activeScope,
   onScopeChange,
+  chatEnterMode,
+  onChangeEnterMode,
   initialOpenArtifactId,
   onClearInitialArtifact
 }) => {
@@ -277,6 +281,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         artifactVersion={report.analyses?.[scope]?.version}
         initialOpenArtifactId={initialOpenArtifactId}
         onClearInitialArtifact={onClearInitialArtifact}
+        chatEnterMode={chatEnterMode}
+        onChangeEnterMode={onChangeEnterMode}
         isDiagnosing={isDiagnosing}
         onDiagnose={handleDiagnose}
         onExportMarkdown={handleExportMarkdown}

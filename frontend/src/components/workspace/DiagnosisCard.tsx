@@ -21,6 +21,8 @@ interface DiagnosisCardProps {
   scope?: string;
   customStart?: string;
   customEnd?: string;
+  chatEnterMode?: 'newline' | 'send';
+  onChangeEnterMode?: (mode: 'newline' | 'send') => void;
 }
 
 const SCOPE_LABELS: Record<string, string> = {
@@ -45,7 +47,9 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
   onInvestigationCompleted,
   scope = 'all',
   customStart,
-  customEnd
+  customEnd,
+  chatEnterMode,
+  onChangeEnterMode
 }) => {
   const scopeLabel = SCOPE_LABELS[scope] || scope;
   const [showInteractive, setShowInteractive] = useState(Boolean(initialOpenArtifactId));
@@ -131,6 +135,8 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
           scope={scope}
           customStart={customStart}
           customEnd={customEnd}
+          chatEnterMode={chatEnterMode}
+          onChangeEnterMode={onChangeEnterMode}
           initialArtifactId={requestedArtifactId}
           onClearInitialArtifact={() => {
             setRequestedArtifactId(null);
