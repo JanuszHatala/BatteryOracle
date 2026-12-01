@@ -37,6 +37,7 @@ import {
   AlertTriangle,
   Cpu,
   RotateCcw,
+  Search,
   X
 } from 'lucide-react';
 
@@ -54,6 +55,110 @@ const SESSION_PROVIDERS = [
 function formatShortModel(model?: string): string {
   if (!model) return '';
   return model.replace(/^gemini\//, '').replace(/^openrouter\//, '');
+}
+
+const TOOL_FRIENDLY_META: Record<string, { label: string; running: string; done: string }> = {
+  inspect_package_details: {
+    label: 'App power & restrictions',
+    running: 'Inspecting app power & restrictions',
+    done: 'Inspected app power & restrictions'
+  },
+  inspect_system_settings: {
+    label: 'System settings & Doze',
+    running: 'Checking system settings & Doze',
+    done: 'Checked system settings & Doze'
+  },
+  query_timeline_window: {
+    label: 'Battery timeline',
+    running: 'Scanning battery timeline events',
+    done: 'Scanned battery timeline events'
+  },
+  compare_with_previous_reports: {
+    label: 'Previous reports',
+    running: 'Comparing with previous reports',
+    done: 'Compared with previous reports'
+  },
+  search_brain: {
+    label: 'Agent Brain memory',
+    running: 'Searching Agent Brain memory',
+    done: 'Searched Agent Brain memory'
+  },
+  inspect_saved_diagnoses: {
+    label: 'Saved AI reports',
+    running: 'Reviewing saved AI reports',
+    done: 'Reviewed saved AI reports'
+  },
+  web_search: {
+    label: 'Web knowledge',
+    running: 'Searching web knowledge',
+    done: 'Searched web knowledge'
+  }
+};
+
+const ACTION_FRIENDLY_LABEL: Record<string, string> = {
+  tool_call: 'Investigating further',
+  ask_user: 'Prepared clarifying questions',
+  reply_user: 'Answered follow-up question',
+  synthesize_report: 'Drafted diagnostic report'
+};
+
+function getToolMeta(toolName?: string) {
+  if (!toolName) {
+    return { label: 'Diagnostic check', running: 'Running diagnostic check', done: 'Completed diagnostic check' };
+  }
+  return TOOL_FRIENDLY_META[toolName] || {
+    label: toolName.replace(/_/g, ' '),
+    running: `Running ${toolName.replace(/_/g, ' ')}`,
+    done: `Completed ${toolName.replace(/_/g, ' ')}`
+  };
+}
+
+function formatToolArgsFriendly(_toolName?: string, args?: Record<string, any>): string {
+  if (!args || Object.keys(args).length === 0) return '';
+  if (args.package_or_uid) return `Target: ${args.package_or_uid}`;
+  if (Array.isArray(args.keys)) {
+    return args.keys.length > 0 ? `Settings: ${args.keys.join(', ')}` : 'Key power settings';
+  }
+  if (args.filter_text) {
+    return `Filter: "${args.filter_text}"${args.limit ? ` (up to ${args.limit} events)` : ''}`;
+  }
+  if (args.count !== undefined) return `Last ${args.count} reports`;
+  if (args.query) return `Query: "${args.query}"`;
+  if (args.report_id || args.scope || args.version) {
+    const parts = [];
+    if (args.report_id) parts.push(`Report #${args.report_id}`);
+    if (args.scope) parts.push(String(args.scope));
+    if (args.version) parts.push(`v${args.version}`);
+    return parts.join(' · ');
+  }
+  return Object.entries(args)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+    .join(' · ');
+}
+
+function summarizeToolOutputFriendly(rawOutput?: string): string {
+  if (!rawOutput) return '';
+  let text = rawOutput.trim();
+  // Strip leading [Bracketed Header] prefix
+  text = text.replace(/^\[[^\]]+\]\s*/g, '');
+  text = text.replace(/\s*\|\s*/g, ' · ').replace(/\s+/g, ' ').trim();
+  if (text.length <= 180) return text;
+  const cut = text.slice(0, 180);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > 100 ? cut.slice(0, lastSpace) : cut).trim() + '...';
+}
+
+function summarizeErrorFriendly(errDetail?: AiErrorDetail | null, rawMsg?: string): string {
+  if (errDetail?.title) {
+    if (errDetail.retry_delay_sec) {
+      return `${errDetail.title} - retry in ~${Math.ceil(errDetail.retry_delay_sec)}s or switch model.`;
+    }
+    return errDetail.suggestions?.[0] ? `${errDetail.title} - ${errDetail.suggestions[0]}` : errDetail.title;
+  }
+  const firstLine = (rawMsg || 'An error occurred during reasoning.').split('\n')[0].trim();
+  const withoutJson = firstLine.replace(/\{.*$/, '').trim();
+  return withoutJson.length > 160 ? `${withoutJson.slice(0, 157)}...` : (withoutJson || 'Upstream model error.');
 }
 
 interface InteractiveInvestigationPanelProps {
@@ -75,6 +180,8 @@ interface InvestigationStep {
   title: string;
   detail?: string;
   resultPreview?: string;
+  rawArgs?: Record<string, any>;
+  rawOutput?: string;
   toolName?: string;
   provider?: string;
   model?: string;
@@ -99,6 +206,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [modelLabel, setModelLabel] = useState<string>('');
   const [steps, setSteps] = useState<InvestigationStep[]>([]);
   const [traceExpanded, setTraceExpanded] = useState<boolean>(false);
+  const [expandedRawSteps, setExpandedRawSteps] = useState<Record<string, boolean>>({});
   const [questions, setQuestions] = useState<AgentQuestion[]>([]);
   const [findingsSoFar, setFindingsSoFar] = useState<string>('');
   const [answers, setAnswers] = useState<Record<string, { selectedOption?: string; freeText?: string }>>({});
@@ -179,12 +287,18 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }, [showModelConfig, agentProviderOv, compactorProviderOv, globalSettings, loadProviderModels]);
 
   const markAllStepsDone = () => {
-    setSteps((prev) => prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' } : s)));
+    setSteps((prev) =>
+      prev
+        .filter((s) => !(s.status === 'in_progress' && s.kind === 'reasoning' && !s.detail))
+        .map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s))
+    );
   };
 
   const pushActiveStep = (step: Omit<InvestigationStep, 'id' | 'status'>, initialStatus: 'in_progress' | 'done' = 'in_progress') => {
     setSteps((prev) => [
-      ...prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s)),
+      ...prev
+        .filter((s) => !(s.status === 'in_progress' && s.kind === 'reasoning' && !s.detail))
+        .map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s)),
       { ...step, id: `${Date.now()}-${Math.random()}`, status: initialStatus }
     ]);
   };
@@ -198,11 +312,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setAgentModelOv(sess.model_used || '');
     setCompactorProviderOv(sess.compactor_provider_used || '');
     setCompactorModelOv(sess.compactor_model_used || '');
-    if (sess.last_error && typeof sess.last_error === 'object' && 'title' in sess.last_error) {
-      setLastError(sess.last_error as AiErrorDetail);
-    } else {
-      setLastError(null);
-    }
+    const restoredErr = (sess.last_error && typeof sess.last_error === 'object' && 'title' in sess.last_error)
+      ? (sess.last_error as AiErrorDetail)
+      : null;
+    setLastError(restoredErr);
     if (sess.context_stats && Object.keys(sess.context_stats).length > 0) {
       setContextStats(sess.context_stats);
     }
@@ -217,7 +330,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           return {
             id: `restored-${sess.id}-${i}`,
             kind: 'compacted' as const,
-            title: `Context compacted (~${t.before || '?'} -> ~${t.after || '?'} tokens)`,
+            title: `Compacted context (~${t.before || '?'} -> ~${t.after || '?'} tokens)`,
             provider: t.provider,
             model: t.model,
             status: 'done' as const
@@ -227,25 +340,39 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           return {
             id: `restored-${sess.id}-${i}`,
             kind: 'reasoning' as const,
-            title: `Agent step (${t.action || 'reason'})`,
+            title: ACTION_FRIENDLY_LABEL[t.action] || 'Analyzed evidence',
             detail: t.thought || undefined,
             provider: t.provider,
             model: t.model,
             status: 'done' as const
           };
         }
+        const tMeta = getToolMeta(t.tool);
+        const rawOut = typeof t.output === 'string' ? t.output : undefined;
         return {
           id: `restored-${sess.id}-${i}`,
           kind: 'tool' as const,
           toolName: t.tool,
-          title: `Completed ${t.tool}`,
-          detail: t.args ? JSON.stringify(t.args) : undefined,
-          resultPreview: typeof t.output === 'string' ? t.output.slice(0, 240) : undefined,
+          title: tMeta.done,
+          detail: formatToolArgsFriendly(t.tool, t.args) || undefined,
+          resultPreview: summarizeToolOutputFriendly(rawOut) || undefined,
+          rawArgs: t.args,
+          rawOutput: rawOut,
           provider: t.provider,
           model: t.model,
           status: 'done' as const
         };
       });
+    if (sess.status === 'error' && restoredErr) {
+      restoredSteps.push({
+        id: `restored-${sess.id}-err`,
+        kind: 'error',
+        title: restoredErr.title || 'Investigation paused',
+        detail: summarizeErrorFriendly(restoredErr),
+        rawOutput: restoredErr.raw_error,
+        status: 'done'
+      });
+    }
     setSteps(restoredSteps);
     setTraceExpanded(false);
 
@@ -322,29 +449,36 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         'in_progress'
       );
     } else if (ev.type === 'tool_start') {
+      const tMeta = getToolMeta(ev.tool);
       pushActiveStep(
         {
           kind: 'tool',
           toolName: ev.tool,
-          title: `Running ${ev.tool}`,
-          detail: ev.thought || JSON.stringify(ev.args || {}),
+          title: tMeta.running,
+          detail: ev.thought || formatToolArgsFriendly(ev.tool, ev.args) || undefined,
+          rawArgs: ev.args,
           provider: ev.provider,
           model: ev.model
         },
         'in_progress'
       );
     } else if (ev.type === 'tool_result') {
+      const tMeta = getToolMeta(ev.tool);
+      const friendlyPreview = summarizeToolOutputFriendly(ev.preview);
       setSteps((prev) => {
         const idx = [...prev].reverse().findIndex((s) => s.kind === 'tool' && s.toolName === ev.tool && s.status === 'in_progress');
         if (idx === -1) {
           return [
-            ...prev.map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s)),
+            ...prev
+              .filter((s) => !(s.status === 'in_progress' && s.kind === 'reasoning' && !s.detail))
+              .map((s) => (s.status === 'in_progress' ? { ...s, status: 'done' as const } : s)),
             {
               id: `${Date.now()}-${Math.random()}`,
               kind: 'tool',
               toolName: ev.tool,
-              title: `Completed ${ev.tool}`,
-              resultPreview: ev.preview,
+              title: tMeta.done,
+              resultPreview: friendlyPreview || undefined,
+              rawOutput: ev.preview,
               provider: ev.provider,
               model: ev.model,
               status: 'done'
@@ -356,8 +490,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           i === realIdx
             ? {
                 ...s,
-                title: `Completed ${ev.tool}`,
-                resultPreview: ev.preview,
+                title: tMeta.done,
+                resultPreview: friendlyPreview || undefined,
+                rawOutput: ev.preview,
                 provider: ev.provider || s.provider,
                 model: ev.model || s.model,
                 status: 'done' as const
@@ -427,8 +562,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       onCompleted();
     } else if (ev.type === 'error') {
       const errText = typeof ev.message === 'string' ? ev.message : 'Unknown error';
-      pushActiveStep({ kind: 'error', title: 'Investigation Error', detail: errText }, 'done');
-      setStatus('error');
       const detailObj: AiErrorDetail = (ev.detail && typeof ev.detail === 'object' && 'title' in ev.detail)
         ? (ev.detail as AiErrorDetail)
         : {
@@ -440,6 +573,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             retry_delay_sec: null,
             rate_limit_meta: {}
           };
+      pushActiveStep(
+        {
+          kind: 'error',
+          title: detailObj.title || 'Investigation Error',
+          detail: summarizeErrorFriendly(detailObj, errText),
+          rawOutput: detailObj.raw_error || errText
+        },
+        'done'
+      );
+      setStatus('error');
       setLastError(detailObj);
       showError(ev.detail || errText || 'Interactive investigation failed', 'Interactive Agent');
     }
@@ -1092,9 +1235,19 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       {(() => {
         const activeStep = steps.find((s) => s.status === 'in_progress');
         const doneSteps = steps.filter((s) => s.status === 'done');
-        const toolsUsed = Array.from(new Set(doneSteps.filter((s) => s.kind === 'tool' && s.toolName).map((s) => s.toolName!)));
+        const toolLabels = Array.from(
+          new Set(doneSteps.filter((s) => s.kind === 'tool' && s.toolName).map((s) => getToolMeta(s.toolName).label))
+        );
         const summaryLabel = `${doneSteps.length} step${doneSteps.length === 1 ? '' : 's'} completed` +
-          (toolsUsed.length > 0 ? ` · ${toolsUsed.length} tool${toolsUsed.length === 1 ? '' : 's'} (${toolsUsed.join(', ')})` : '');
+          (toolLabels.length > 0 ? ` · Checked ${toolLabels.join(', ')}` : '');
+
+        const renderStepIcon = (kind: InvestigationStep['kind']) => {
+          if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
+          if (kind === 'tool') return <Search className="w-3.5 h-3.5 mt-0.5 text-cyan-400 shrink-0" />;
+          if (kind === 'compacted') return <Minimize2 className="w-3.5 h-3.5 mt-0.5 text-emerald-400 shrink-0" />;
+          if (kind === 'error') return <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-rose-400 shrink-0" />;
+          return <Bot className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />;
+        };
 
         return (
           <div className="space-y-2">
@@ -1108,34 +1261,57 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div className="flex items-center gap-1.5 min-w-0">
                     {traceExpanded ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
-                    <span className="truncate font-medium">Agent Trace · {summaryLabel}</span>
+                    <span className="truncate font-medium">Agent Activity · {summaryLabel}</span>
                   </div>
                   <span className="text-[11px] text-slate-500 shrink-0 ml-2">
                     {traceExpanded ? 'Hide' : 'Details'}
                   </span>
                 </button>
                 {traceExpanded && (
-                  <div className="border-t border-slate-800/80 p-2 space-y-1.5 max-h-56 overflow-y-auto text-xs">
-                    {doneSteps.map((item) => (
-                      <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-950/60 px-2.5 py-1.5 rounded border border-slate-800/60">
-                        <Wrench className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-slate-200">{item.title}</span>
-                            {item.model && (
-                              <span
-                                title={item.provider ? `${item.provider}: ${item.model}` : item.model}
-                                className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800"
-                              >
-                                {formatShortModel(item.model)}
-                              </span>
+                  <div className="border-t border-slate-800/80 p-2 space-y-1.5 max-h-72 overflow-y-auto text-xs">
+                    {doneSteps.map((item) => {
+                      const hasRaw = Boolean(item.rawArgs || item.rawOutput);
+                      const isRawOpen = Boolean(expandedRawSteps[item.id]);
+                      return (
+                        <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-950/60 px-2.5 py-2 rounded border border-slate-800/60">
+                          {renderStepIcon(item.kind)}
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className={`font-medium ${item.kind === 'error' ? 'text-rose-300' : 'text-slate-200'}`}>
+                                  {item.title}
+                                </span>
+                                {item.model && (
+                                  <span
+                                    title={item.provider ? `${item.provider}: ${item.model}` : item.model}
+                                    className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800"
+                                  >
+                                    {formatShortModel(item.model)}
+                                  </span>
+                                )}
+                              </div>
+                              {hasRaw && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedRawSteps((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                                  className="text-[10px] text-slate-500 hover:text-slate-300 underline shrink-0"
+                                >
+                                  {isRawOpen ? 'Hide raw' : 'Technical'}
+                                </button>
+                              )}
+                            </div>
+                            {item.detail && <div className="text-slate-400 break-words">{item.detail}</div>}
+                            {item.resultPreview && <div className="text-slate-400/90 text-[11px] break-words">{item.resultPreview}</div>}
+                            {hasRaw && isRawOpen && (
+                              <pre className="mt-1.5 p-2 rounded bg-slate-900/90 border border-slate-800 text-[10px] text-slate-400 overflow-x-auto max-h-40 whitespace-pre-wrap break-words">
+                                {item.rawArgs ? `Args: ${JSON.stringify(item.rawArgs, null, 2)}\n` : ''}
+                                {item.rawOutput ? item.rawOutput : ''}
+                              </pre>
                             )}
                           </div>
-                          {item.detail && <div className="text-slate-400 break-words">{item.detail}</div>}
-                          {item.resultPreview && <div className="text-slate-500 text-[11px] mt-0.5 break-words">{item.resultPreview}</div>}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
