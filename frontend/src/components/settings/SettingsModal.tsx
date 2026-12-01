@@ -11,7 +11,8 @@ import {
   ModelsResponse,
   ModelItemDetail,
   ProviderPresetInfo,
-  PromptsMap
+  PromptsMap,
+  AgentToolInfo
 } from '../../types/api';
 import {
   Sliders,
@@ -84,7 +85,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSettingsUpdated
 }) => {
   const { showError, confirm } = useDialog();
-  const [activeTab, setActiveTab] = useState<'llm' | 'prompts' | 'preferences'>('llm');
+  const [activeTab, setActiveTab] = useState<'llm' | 'agent' | 'prompts' | 'preferences'>('llm');
 
   // Tab 1: LLM Provider & Credentials state
   const [provider, setProvider] = useState('Google Gemini');
@@ -115,6 +116,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nightEnd, setNightEnd] = useState(7);
   const [enterMode, setEnterMode] = useState<'newline' | 'send'>('newline');
 
+  // Tab 4: Agentic Routing, Autonomy, Tools & Backfill state
+  const [agentProvider, setAgentProvider] = useState('');
+  const [agentModel, setAgentModel] = useState('');
+  const [compactorProvider, setCompactorProvider] = useState('');
+  const [compactorModel, setCompactorModel] = useState('');
+  const [openrouterKey, setOpenrouterKey] = useState('');
+  const [openaiKey, setOpenaiKey] = useState('');
+  const [anthropicKey, setAnthropicKey] = useState('');
+  const [groqKey, setGroqKey] = useState('');
+  const [autonomyMode, setAutonomyMode] = useState<'supervised' | 'balanced' | 'full_auto'>('balanced');
+  const [toolPolicies, setToolPolicies] = useState<Record<string, 'auto' | 'ask' | 'disabled'>>({});
+  const [agentToolsList, setAgentToolsList] = useState<AgentToolInfo[]>([]);
+  const [softBudget, setSoftBudget] = useState(16000);
+  const [backfilling, setBackfilling] = useState(false);
+  const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
+
   // Action states
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -144,11 +161,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNightStart(currentSettings.night_start_hour ?? 23);
       setNightEnd(currentSettings.night_end_hour ?? 7);
       setEnterMode(currentSettings.chat_enter_mode || 'newline');
+      setAgentProvider(currentSettings.agent_llm_provider || '');
+      setAgentModel(currentSettings.agent_llm_model || '');
+      setCompactorProvider(currentSettings.compactor_llm_provider || '');
+      setCompactorModel(currentSettings.compactor_llm_model || '');
+      setAutonomyMode(currentSettings.agent_autonomy_mode || 'balanced');
+      setToolPolicies(currentSettings.agent_tool_policies || {});
+      setSoftBudget(currentSettings.agent_context_soft_budget ?? 16000);
+      setOpenrouterKey('');
+      setOpenaiKey('');
+      setAnthropicKey('');
+      setGroqKey('');
+      setBackfillMsg(null);
       setApiKey('');
       setTestResult(null);
       setLiveFetchMsg(null);
     }
   }, [currentSettings, isOpen]);
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'agent' && agentToolsList.length === 0) {
+      api.getAgentTools()
+        .then((res) => setAgentToolsList(res.tools || []))
+        .catch(() => {});
+    }
+  }, [isOpen, activeTab, agentToolsList.length]);
 
   // Load models when provider changes or modal opens
   const loadProviderModels = async (prov: string, preferredModel?: string) => {
@@ -382,11 +419,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         device_timezone: timezone.trim() || 'Europe/Warsaw',
         night_start_hour: Number(nightStart),
         night_end_hour: Number(nightEnd),
-        chat_enter_mode: enterMode
+        chat_enter_mode: enterMode,
+        agent_llm_provider: agentProvider,
+        agent_llm_model: agentModel.trim(),
+        compactor_llm_provider: compactorProvider,
+        compactor_llm_model: compactorModel.trim(),
+        agent_autonomy_mode: autonomyMode,
+        agent_tool_policies: toolPolicies,
+        agent_context_soft_budget: Number(softBudget) || 16000
       };
       if (apiKey.trim()) {
         payload.llm_api_key = apiKey.trim();
       }
+      if (openrouterKey.trim()) payload.openrouter_api_key = openrouterKey.trim();
+      if (openaiKey.trim()) payload.openai_api_key = openaiKey.trim();
+      if (anthropicKey.trim()) payload.anthropic_api_key = anthropicKey.trim();
+      if (groqKey.trim()) payload.groq_api_key = groqKey.trim();
 
       const updated = await api.updateSettings(payload);
       onSettingsUpdated(updated);
@@ -430,6 +478,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Key className="w-3.5 h-3.5" />
             <span>🤖 LLM Provider & Credentials</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('agent')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              activeTab === 'agent'
+                ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>🧠 Agentic & Routing</span>
           </button>
 
           <button
@@ -751,6 +812,185 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="truncate max-w-md">{testResult.message}</span>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'agent' && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 space-y-3">
+              <div className="text-xs font-semibold text-slate-200">Multi-Provider Role Routing (Optional Overrides)</div>
+              <p className="text-[11px] text-slate-400">
+                Leave blank to inherit the Primary LLM Provider & Model. You can route Agent Reasoning to a frontier model (e.g. OpenRouter/Claude) and Context Compaction to a cheap fast model (e.g. Gemini Flash-Lite or Ollama).
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-medium text-slate-300 block">Agent Reasoning Provider</label>
+                  <select
+                    value={agentProvider}
+                    onChange={(e) => setAgentProvider(e.target.value)}
+                    className="w-full bg-slate-950 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Inherit Primary ({provider})</option>
+                    {providersList.map((p) => (
+                      <option key={p.name} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-medium text-slate-300 block">Agent Reasoning Model ID</label>
+                  <Input
+                    value={agentModel}
+                    onChange={(e) => setAgentModel(e.target.value)}
+                    placeholder="Inherit Primary model"
+                    className="text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-medium text-slate-300 block">Compactor / Summary Provider</label>
+                  <select
+                    value={compactorProvider}
+                    onChange={(e) => setCompactorProvider(e.target.value)}
+                    className="w-full bg-slate-950 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Inherit Primary ({provider})</option>
+                    {providersList.map((p) => (
+                      <option key={p.name} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-medium text-slate-300 block">Compactor Model ID</label>
+                  <Input
+                    value={compactorModel}
+                    onChange={(e) => setCompactorModel(e.target.value)}
+                    placeholder="e.g. gemini/gemini-3.5-flash-lite"
+                    className="text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800">
+                <Input
+                  type="password"
+                  value={openrouterKey}
+                  onChange={(e) => setOpenrouterKey(e.target.value)}
+                  placeholder={currentSettings?.openrouter_key_set ? 'OpenRouter Key (Saved — leave blank to keep)' : 'OpenRouter API Key (sk-or-...)'}
+                  className="text-xs"
+                />
+                <Input
+                  type="password"
+                  value={openaiKey}
+                  onChange={(e) => setOpenaiKey(e.target.value)}
+                  placeholder={currentSettings?.openai_key_set ? 'OpenAI Key (Saved — leave blank to keep)' : 'OpenAI API Key'}
+                  className="text-xs"
+                />
+                <Input
+                  type="password"
+                  value={anthropicKey}
+                  onChange={(e) => setAnthropicKey(e.target.value)}
+                  placeholder={currentSettings?.anthropic_key_set ? 'Anthropic Key (Saved — leave blank to keep)' : 'Anthropic API Key'}
+                  className="text-xs"
+                />
+                <Input
+                  type="password"
+                  value={groqKey}
+                  onChange={(e) => setGroqKey(e.target.value)}
+                  placeholder={currentSettings?.groq_key_set ? 'Groq Key (Saved — leave blank to keep)' : 'Groq API Key'}
+                  className="text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-200">Agent Autonomy & Tool Policies</div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-400">Soft Context Budget (tokens):</span>
+                  <Input
+                    type="number"
+                    min={4000}
+                    max={200000}
+                    step={1000}
+                    value={softBudget}
+                    onChange={(e) => setSoftBudget(Number(e.target.value))}
+                    className="w-24 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'supervised', label: 'Supervised', desc: 'Confirm every tool' },
+                  { id: 'balanced', label: 'Balanced', desc: 'Per-tool policy' },
+                  { id: 'full_auto', label: 'Full Autonomy', desc: 'Run all enabled' }
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setAutonomyMode(m.id as any)}
+                    className={`p-2 rounded-lg border text-left transition ${
+                      autonomyMode === m.id
+                        ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{m.label}</div>
+                    <div className="text-[10px] opacity-80">{m.desc}</div>
+                  </button>
+                ))}
+              </div>
+
+              {agentToolsList.length > 0 && (
+                <div className="space-y-1.5">
+                  {agentToolsList.map((t) => (
+                    <div key={t.id} className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
+                      <div className="min-w-0">
+                        <div className="text-slate-200 font-medium">{t.name}</div>
+                        <div className="text-[10px] text-slate-500 truncate">{t.description}</div>
+                      </div>
+                      <select
+                        value={toolPolicies[t.id] || t.policy}
+                        onChange={(e) => setToolPolicies((prev) => ({ ...prev, [t.id]: e.target.value as any }))}
+                        className="bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-[11px] shrink-0"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="ask">Ask</option>
+                        <option value="disabled">Disabled</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-200">Database Maintenance: Bugreport Backfill</div>
+                <div className="text-[11px] text-slate-400">
+                  Re-parse existing DB reports from local .zip archives (1x charts, UID 1000 fix, point-in-time config & timeline events).
+                </div>
+                {backfillMsg && <div className="text-[11px] text-emerald-400 mt-1">{backfillMsg}</div>}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={backfilling}
+                onClick={async () => {
+                  setBackfilling(true);
+                  setBackfillMsg(null);
+                  try {
+                    const res = await api.backfillReports('.', undefined, true);
+                    setBackfillMsg(`Scanned ${res.scanned}: updated ${res.updated}, skipped ${res.skipped}, profiles fixed ${res.profiles_updated}.`);
+                  } catch (err) {
+                    showError(err, 'Backfilling Bugreports');
+                  } finally {
+                    setBackfilling(false);
+                  }
+                }}
+              >
+                {backfilling ? 'Backfilling...' : 'Backfill Local Bugreports'}
+              </Button>
             </div>
           </div>
         )}

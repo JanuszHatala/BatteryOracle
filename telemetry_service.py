@@ -63,25 +63,32 @@ def process_bugreport_upload(
 
         # Extract UIDs
         if progress_callback:
-            progress_callback("telemetry", 40, "Extracting system UIDs & batterystats...")
+            progress_callback("telemetry", 40, "Extracting system UIDs, batterystats & device config...")
         uid_map = parser.extract_uid_mapping(target_txt)
 
-        # Extract Batterystats
+        # Extract Batterystats & Point-in-Time Config
         power_lines, wake_lines, device_info_str = parser.extract_batterystats(target_txt)
+        wakeup_reason_lines = parser.extract_wakeup_reasons(target_txt)
+        structured_telemetry = parser.parse_structured_telemetry(
+            power_lines, wake_lines, wakeup_reason_lines=wakeup_reason_lines, uid_map=uid_map
+        )
+        config_snapshot = parser.extract_bugreport_config_snapshot(target_txt)
 
         power_lines = parser.replace_uids_safely(power_lines, uid_map)
         wake_lines = parser.replace_uids_safely(wake_lines, uid_map)
 
         summary_text = "Estimated Power Use:\n" + "".join(power_lines)
         summary_text += "\n\nPartial Wakelocks:\n" + "".join(wake_lines)
-        chart_df = parser.extract_chart_data(power_lines, uid_map)
+        chart_df = parser.extract_chart_data(power_lines, uid_map, structured_telemetry=structured_telemetry)
 
         if progress_callback:
-            progress_callback("history", 65, "Extracting battery discharge history...")
+            progress_callback("history", 65, "Extracting battery discharge & timeline history...")
 
         year_match = re.search(r"(\d{4})", file_timestamp or "")
         base_year = year_match.group(1) if year_match else "2026"
         history_df = parser.extract_battery_history(target_txt, base_year=base_year)
+        raw_timeline_events = parser.extract_timeline_events(target_txt, base_year=base_year)
+        timeline_events = parser.compact_timeline_events(raw_timeline_events)
 
         initial_analysis = ""
         reasoning_trace = ""
@@ -89,14 +96,20 @@ def process_bugreport_upload(
         if auto_diagnose:
             if progress_callback:
                 progress_callback("ai_diagnose", 85, "Generating AI diagnostic plan with LLM...")
-            active_llm_cfg = llm_manager.get_active_config()
             diag_prompt_tmpl = llm_manager.get_prompt_template("single_diagnosis")
 
             kpis = parser.compute_window_kpis(history_df)
-            combined_telemetry = parser.get_filtered_telemetry_for_llm(summary_text, "all", kpis)
+            combined_telemetry = parser.get_filtered_telemetry_for_llm(
+                summary_text, "all", kpis, structured_telemetry=structured_telemetry
+            )
 
             active_inv_profile = db.get_latest_device_profile()
-            profile_summary = parser.get_inventory_summary_for_llm(active_inv_profile.get("parsed_data", {})) if active_inv_profile else ""
+            profile_summary = parser.format_bugreport_config_for_llm(
+                config_snapshot,
+                fallback_profile=active_inv_profile.get("parsed_data", {}) if active_inv_profile else None,
+                report_timestamp=file_timestamp,
+                fallback_profile_timestamp=active_inv_profile.get("updated_at") if active_inv_profile else None,
+            )
             if profile_summary:
                 combined_telemetry = f"{profile_summary}\n\n{combined_telemetry}"
 
@@ -139,6 +152,9 @@ def process_bugreport_upload(
             "summary_text": summary_text,
             "chart_df": chart_df,
             "history_df": history_df,
+            "config_snapshot": config_snapshot,
+            "structured_telemetry": structured_telemetry,
+            "timeline_events": timeline_events,
             "initial_analysis": initial_analysis,
             "reasoning_trace": reasoning_trace
         }
@@ -267,8 +283,10 @@ def build_telemetry_payload(
     # In screen_off scope, calculate specific idle loss metrics
     if scope == "screen_off":
         kpis = parser.compute_screen_off_kpis(df_h)
+    elif scope in ["night", "custom"]:
+        kpis = parser.compute_window_kpis(sliced_df, window_start=s_dt, window_end=e_dt, full_history_df=df_h)
     else:
-        kpis = parser.compute_window_kpis(sliced_df)
+        kpis = parser.compute_window_kpis(sliced_df, full_history_df=df_h)
 
     # Format timeline points
     timeline = []
@@ -286,11 +304,22 @@ def build_telemetry_payload(
 
     # Format components: for screen_off and night scopes, prioritize standby energy drain
     components = []
+    structured_tel = report.get("structured_telemetry") or {}
     df_c = report.get("chart_data")
     if scope in ["screen_off", "night"]:
-        standby_df = parser.extract_screen_off_chart_data(report.get("summary_text", ""))
+        standby_df = parser.extract_screen_off_chart_data(
+            report.get("summary_text", ""), structured_telemetry=structured_tel
+        )
         if standby_df is not None and not standby_df.empty:
             df_c = standby_df
+    elif structured_tel:
+        full_df = parser.extract_chart_data(
+            report.get("summary_text", "").splitlines(),
+            parser.extract_uid_mapping_from_text(report.get("summary_text", "")),
+            structured_telemetry=structured_tel,
+        )
+        if full_df is not None and not full_df.empty:
+            df_c = full_df
 
     if df_c is not None and not df_c.empty:
         clean_df = parser.clean_chart_dataframe(df_c, report.get("summary_text", ""))
@@ -434,8 +463,10 @@ def build_compact_summary(
     )
     if filter_mode == "screen_off":
         kpis = parser.compute_screen_off_kpis(rep.get("history_data"))
+    elif filter_mode in ["night", "custom"]:
+        kpis = parser.compute_window_kpis(sl_df, window_start=s_dt, window_end=e_dt, full_history_df=rep.get("history_data"))
     else:
-        kpis = parser.compute_window_kpis(sl_df)
+        kpis = parser.compute_window_kpis(sl_df, full_history_df=rep.get("history_data"))
 
     lines = [
         f"• Active Time Window: {kpis['start_time']} to {kpis['end_time']}",
@@ -443,9 +474,10 @@ def build_compact_summary(
         f"• Duration: {kpis['duration_hrs']:.1f} hours | Discharge Rate: {kpis['rate_per_hr']:.2f}%/hr ({kpis['status']})"
     ]
 
+    structured_tel = rep.get("structured_telemetry") or {}
     df_c = rep.get("chart_data")
     if filter_mode in ["screen_off", "night"]:
-        standby_df = parser.extract_screen_off_chart_data(rep.get("summary_text", ""))
+        standby_df = parser.extract_screen_off_chart_data(rep.get("summary_text", ""), structured_telemetry=structured_tel)
         if standby_df is not None and not standby_df.empty:
             df_c = standby_df
 
@@ -456,14 +488,112 @@ def build_compact_summary(
         drain_label = "Top Screen-Off Standby Drainers" if filter_mode in ["screen_off", "night"] else "Top Drainers (Full Timeline)"
         lines.append(f"• {drain_label}: " + ", ".join(c_lines))
 
-    summary_text = rep.get("summary_text", "")
-    if summary_text:
-        uid_map = parser.extract_uid_mapping_from_text(summary_text)
-        text_lines = parser.replace_uids_safely([l for l in summary_text.splitlines() if l.strip()], uid_map)
-        lines.append("• Key Telemetry & Wakelock Excerpt:")
-        lines.extend([f"    {l}" for l in text_lines[:35]])
+    if structured_tel and (structured_tel.get("apps") or structured_tel.get("partial_wakelocks")):
+        top_apps = structured_tel.get("apps") or []
+        if filter_mode in ["night", "screen_off"]:
+            top_apps = sorted(top_apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
+        lines.append("• Top Apps (mAh):")
+        for a in top_apps[:8]:
+            lines.append(f"    - {a['friendly']} ({a['uid']}): {a['total_mah']} mAh (fgs={a['fgs_mah']}, screen_off={a.get('screen_off_mah', 0)} mAh)")
+        wls = structured_tel.get("partial_wakelocks") or []
+        if wls:
+            lines.append("• Top Partial Wakelocks:")
+            for w in wls[:6]:
+                lines.append(f"    - {w['friendly']} [{w['tag']}]: {w['duration_str']} ({w['count']} times)")
+    else:
+        summary_text = rep.get("summary_text", "")
+        if summary_text:
+            uid_map = parser.extract_uid_mapping_from_text(summary_text)
+            text_lines = parser.replace_uids_safely([l for l in summary_text.splitlines() if l.strip()], uid_map)
+            lines.append("• Key Telemetry & Wakelock Excerpt:")
+            lines.extend([f"    {l}" for l in text_lines[:35]])
 
     return "\n".join(lines)
+
+
+def build_executive_digest_for_agent(
+    report: Dict[str, Any],
+    scope: str = "night",
+    custom_start: Optional[str] = None,
+    custom_end: Optional[str] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Build a token-economical (~1,200-1,600 token) executive digest for Interactive Agent Progressive Disclosure."""
+    s_dt, e_dt, sl_df = get_effective_telemetry_bounds(
+        report=report, scope=scope, custom_start_str=custom_start, custom_end_str=custom_end
+    )
+    df_h = report.get("history_data")
+    if scope == "screen_off":
+        kpis = parser.compute_screen_off_kpis(df_h)
+    elif scope in ["night", "custom"]:
+        kpis = parser.compute_window_kpis(sl_df, window_start=s_dt, window_end=e_dt, full_history_df=df_h)
+    else:
+        kpis = parser.compute_window_kpis(sl_df, full_history_df=df_h)
+
+    st = report.get("structured_telemetry") or {}
+    cfg = report.get("config_snapshot") or {}
+    tl_events = report.get("timeline_events") or []
+    uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
+
+    lines = [
+        f"=== EXECUTIVE TELEMETRY DIGEST (Scope: {scope.upper()}) ===",
+        f"• Report ID: #{report.get('id')} | Name: {report.get('custom_name')} | Device: {report.get('device_info')}",
+        f"• Window: {kpis.get('start_time')} -> {kpis.get('end_time')} ({kpis.get('duration_hrs', 0):.2f}h)",
+        f"• Battery: {kpis.get('start_level')}% -> {kpis.get('end_level')}% | Drop: {kpis.get('drop_pct')}% | Rate: {kpis.get('rate_per_hr', 0):.2f}%/hr | {kpis.get('status')}",
+    ]
+    if kpis.get("charging_detected"):
+        lines.append(f"• Charging Detected: YES (Cumulative discharge: {kpis.get('cumulative_discharge_pct')}%)")
+    if kpis.get("screen_on_minutes", 0) > 0 and scope in ["night", "custom"]:
+        lines.append(f"• Screen-On in Window: {kpis.get('screen_on_minutes')}m | Screen-Off Rate: {kpis.get('screen_off_rate_per_hr')}%/hr ({kpis.get('screen_off_drop_pct')}% drop)")
+
+    hw = st.get("screen_off_hardware") if scope in ["night", "screen_off"] else st.get("global_hardware")
+    if hw:
+        hw_top = sorted(hw.items(), key=lambda x: x[1], reverse=True)[:8]
+        lines.append("• Hardware (mAh): " + ", ".join(f"{parser.get_friendly_label(k)}={v}" for k, v in hw_top))
+
+    apps = st.get("apps") or []
+    if scope in ["night", "screen_off"]:
+        apps = sorted(apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
+    if apps:
+        lines.append("• Top 10 Apps (mAh):")
+        for a in apps[:10]:
+            pkg_id = a.get("package") or a.get("uid")
+            lines.append(
+                f"  - {a['friendly']} ({pkg_id}): total={a['total_mah']}mAh, fgs={a['fgs_mah']}, screen_off={a.get('screen_off_mah', 0)}"
+            )
+
+    wls = st.get("partial_wakelocks") or []
+    if wls:
+        lines.append("• Top 8 Partial Wakelocks: " + "; ".join(f"{w['friendly']}[{w['tag']}]={w['duration_str']}({w['count']}x)" for w in wls[:8]))
+
+    wrs = st.get("wakeup_reasons") or []
+    if wrs:
+        lines.append("• Top 6 Wakeup Reasons: " + "; ".join(f"{r['reason']}={r['duration_str']}({r['count']}x)" for r in wrs[:6]))
+
+    if tl_events and scope in ["night", "screen_off", "custom"]:
+        agg = parser.aggregate_timeline_events_in_window(tl_events, s_dt, e_dt, uid_map)
+        tl_str = parser.format_timeline_activity_for_llm(agg, uid_map)
+        if tl_str:
+            lines.append(tl_str)
+
+    if cfg and cfg.get("source") == "bugreport":
+        s_glob = (cfg.get("settings") or {}).get("global") or {}
+        s_sec = (cfg.get("settings") or {}).get("secure") or {}
+        doze = cfg.get("doze") or {}
+        appops = cfg.get("appops") or {}
+        lines.append(
+            f"• Point-in-Time Config: DozeDeep={doze.get('deep_enabled')}, UserWL={doze.get('whitelist_user_apps')}, "
+            f"mobile_data_always_on={s_glob.get('mobile_data_always_on', '?')}, "
+            f"wifi_scan={s_glob.get('wifi_scan_always_enabled', '?')}, ble_scan={s_glob.get('ble_scan_always_enabled', '?')}, "
+            f"aod={s_sec.get('doze_always_on', '?')}, "
+            f"AppOpsIgnoreCount={len(set(appops.get('run_in_background_ignore', []) + appops.get('run_any_in_background_ignore', [])))}"
+        )
+
+    routers = db.get_active_wifi_routers()
+    if routers:
+        r_strs = [f"{r['router_name']} ({r['brand']} {r['model']}, DTIM={r.get('specs', {}).get('dtim_support', '?')[:45]})" for r in routers[:2]]
+        lines.append("• Active Wi-Fi Routers: " + "; ".join(r_strs))
+
+    return "\n".join(lines), kpis
 
 
 def run_single_diagnosis(
@@ -483,31 +613,45 @@ def run_single_diagnosis(
     )
     if scope == "screen_off":
         kpis = parser.compute_screen_off_kpis(report.get("history_data"))
+    elif scope in ["night", "custom"]:
+        kpis = parser.compute_window_kpis(sl_df, window_start=s_dt, window_end=e_dt, full_history_df=report.get("history_data"))
     else:
-        kpis = parser.compute_window_kpis(sl_df)
+        kpis = parser.compute_window_kpis(sl_df, full_history_df=report.get("history_data"))
 
-    # Extract timeline activity in window if bugreport file exists on disk
+    # Extract timeline activity in window (prefer DB-persisted timeline_events; fallback to disk file)
     timeline_activity_str = ""
-    fname = report.get("filename")
-    if fname and os.path.exists(fname) and scope in ["night", "screen_off", "custom"]:
-        try:
-            raw_events = parser.extract_timeline_events(fname)
-            if raw_events:
-                uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
+    if scope in ["night", "screen_off", "custom"]:
+        uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
+        raw_events = report.get("timeline_events") or []
+        if not raw_events:
+            fname = report.get("filename")
+            if fname and os.path.exists(fname):
+                try:
+                    raw_events = parser.extract_timeline_events(fname)
+                except Exception:
+                    raw_events = []
+        if raw_events:
+            try:
                 activity_agg = parser.aggregate_timeline_events_in_window(raw_events, s_dt, e_dt, uid_map)
                 timeline_activity_str = parser.format_timeline_activity_for_llm(activity_agg, uid_map)
-        except Exception:
-            pass
+            except Exception:
+                pass
 
     filtered_telemetry = parser.get_filtered_telemetry_for_llm(
         report.get("summary_text", ""),
         scope,
         kpis,
-        timeline_activity=timeline_activity_str
+        timeline_activity=timeline_activity_str,
+        structured_telemetry=report.get("structured_telemetry"),
     )
 
     active_inv_profile = db.get_latest_device_profile()
-    profile_summary = parser.get_inventory_summary_for_llm(active_inv_profile.get("parsed_data", {})) if active_inv_profile else ""
+    profile_summary = parser.format_bugreport_config_for_llm(
+        report.get("config_snapshot"),
+        fallback_profile=active_inv_profile.get("parsed_data", {}) if active_inv_profile else None,
+        report_timestamp=report.get("timestamp_str"),
+        fallback_profile_timestamp=active_inv_profile.get("updated_at") if active_inv_profile else None,
+    )
     if profile_summary:
         filtered_telemetry = f"{profile_summary}\n\n{filtered_telemetry}"
 

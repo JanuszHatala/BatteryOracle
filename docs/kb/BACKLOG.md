@@ -2,7 +2,7 @@
 
 ## Planned / Postponed Features
 
-_No deferred feature items currently queued._
+- **OpenRouter Jev System-One Decision Gate Adapter:** Optional non-generative HTTP adapter for TypeSafe AI's `Jev` decision model on OpenRouter to perform ultra-cheap binary triage (e.g., deciding whether an anomaly requires user clarification or Brain archival) alongside the generative 3-role routing.
 
 ## Known Technical Debt
 

@@ -20,6 +20,9 @@ class ScopeAnalysisDetail(BaseModel):
     text: str = ""
     trace: Optional[str] = ""
     updated_at: Optional[str] = ""
+    mode: Optional[str] = "one_shot"
+    session_id: Optional[int] = None
+    qa_rounds: Optional[int] = None
 
 
 class ReportDetail(BaseModel):
@@ -71,6 +74,11 @@ class KpiMetrics(BaseModel):
     duration_hrs: float
     rate_per_hr: float
     status: str
+    charging_detected: Optional[bool] = False
+    cumulative_discharge_pct: Optional[int] = None
+    screen_on_minutes: Optional[float] = None
+    screen_off_drop_pct: Optional[int] = None
+    screen_off_rate_per_hr: Optional[float] = None
 
 
 class TelemetryResponse(BaseModel):
@@ -173,6 +181,16 @@ class SettingsResponse(BaseModel):
     llm_api_base: str = ""
     gemini_key_set: bool = False
     openrouter_key_set: bool = False
+    openai_key_set: bool = False
+    anthropic_key_set: bool = False
+    groq_key_set: bool = False
+    agent_llm_provider: str = ""
+    agent_llm_model: str = ""
+    compactor_llm_provider: str = ""
+    compactor_llm_model: str = ""
+    agent_autonomy_mode: str = "balanced"
+    agent_tool_policies: Dict[str, str] = Field(default_factory=dict)
+    agent_context_soft_budget: int = 16000
     sidebar_collapsed: bool = False
     sidebar_width: int = 320
     providers: List[ProviderPresetInfo] = Field(default_factory=list)
@@ -192,6 +210,16 @@ class SettingsUpdateRequest(BaseModel):
     llm_api_base: Optional[str] = None
     gemini_api_key: Optional[str] = None
     openrouter_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = None
+    agent_llm_provider: Optional[str] = None
+    agent_llm_model: Optional[str] = None
+    compactor_llm_provider: Optional[str] = None
+    compactor_llm_model: Optional[str] = None
+    agent_autonomy_mode: Optional[str] = None
+    agent_tool_policies: Optional[Dict[str, str]] = None
+    agent_context_soft_budget: Optional[int] = None
 
 
 class ModelItemDetail(BaseModel):
@@ -348,3 +376,54 @@ class AccountingDashboardResponse(BaseModel):
     by_report: List[Dict[str, Any]]
     by_thread: List[Dict[str, Any]]
     over_time: List[Dict[str, Any]]
+
+
+# --- Backfill, Interactive Agent & Agent Brain Schemas ---
+
+class BackfillRequest(BaseModel):
+    search_dir: str = "."
+    limit: Optional[int] = None
+    backup: bool = True
+
+
+class AgentStartRequest(BaseModel):
+    scope: str = "night"
+    custom_start: Optional[str] = None
+    custom_end: Optional[str] = None
+    tool_policy_overrides: Optional[Dict[str, str]] = None
+
+
+class AgentAnswerItem(BaseModel):
+    question_id: str
+    question: Optional[str] = None
+    answer: str
+    notes: Optional[str] = ""
+
+
+class AgentAnswerRequest(BaseModel):
+    answers: List[AgentAnswerItem] = Field(default_factory=list)
+    force_finalize: bool = False
+
+
+class AgentApproveToolRequest(BaseModel):
+    decision: str  # 'allow_once' | 'always_allow' | 'deny'
+
+
+class BrainMemoryCreateRequest(BaseModel):
+    device_key: str
+    category: str
+    entity_key: str
+    summary: str
+    pinned: bool = False
+    confidence: float = 0.9
+
+
+class BrainMemoryUpdateRequest(BaseModel):
+    summary: Optional[str] = None
+    status: Optional[str] = None
+    pinned: Optional[bool] = None
+
+
+class BrainCompactRequest(BaseModel):
+    device_key: str
+    force: bool = False

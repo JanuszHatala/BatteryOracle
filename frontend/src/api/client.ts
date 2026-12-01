@@ -18,7 +18,14 @@ import {
   MasterSynthesisResponse,
   AccountingDashboardResponse,
   AiErrorDetail,
-  UploadProgressEvent
+  UploadProgressEvent,
+  AgentToolInfo,
+  AgentAnswerItem,
+  AgentSession,
+  AgentStreamEvent,
+  AgentBrainResponse,
+  AgentMemoryItem,
+  BackfillResponse
 } from '../types/api';
 
 const BASE_URL = '/api/v1';
@@ -276,7 +283,15 @@ export const api = {
   // Settings, Models & Prompts
   getSettings: () => request<Settings>('/settings'),
 
-  updateSettings: (data: Partial<Settings> & { gemini_api_key?: string; openrouter_api_key?: string }) =>
+  updateSettings: (
+    data: Partial<Settings> & {
+      gemini_api_key?: string;
+      openrouter_api_key?: string;
+      openai_api_key?: string;
+      anthropic_api_key?: string;
+      groq_api_key?: string;
+    }
+  ) =>
     request<Settings>('/settings', {
       method: 'POST',
       body: JSON.stringify(data)
@@ -414,5 +429,180 @@ export const api = {
     }),
 
   // Token & Cost Accounting
-  getAccounting: () => request<AccountingDashboardResponse>('/accounting')
+  getAccounting: () => request<AccountingDashboardResponse>('/accounting'),
+
+  // Backfill
+  backfillReports: (search_dir = '.', limit?: number, backup = true) =>
+    request<BackfillResponse>('/reports/backfill', {
+      method: 'POST',
+      body: JSON.stringify({ search_dir, limit, backup })
+    }),
+
+  // Interactive Agentic Investigation & Agent Brain
+  getAgentTools: () =>
+    request<{ autonomy_mode: string; tools: AgentToolInfo[] }>('/agent/tools'),
+
+  getReportAgentSessions: (reportId: number) =>
+    request<AgentSession[]>(`/reports/${reportId}/agent/sessions`),
+
+  getAgentSession: (sessionId: number) =>
+    request<AgentSession>(`/agent/sessions/${sessionId}`),
+
+  deleteAgentSession: (sessionId: number) =>
+    request<{ deleted: boolean; id: number }>(`/agent/sessions/${sessionId}`, {
+      method: 'DELETE'
+    }),
+
+  compactAgentSession: (sessionId: number) =>
+    request<{ compacted: boolean; before_tokens_est?: number; after_tokens_est?: number; working_digest?: string; context_stats?: any; reason?: string }>(
+      `/agent/sessions/${sessionId}/compact`,
+      { method: 'POST' }
+    ),
+
+  summarizeAgentSession: (sessionId: number) =>
+    request<{ session_id: number; summary_markdown: string }>(
+      `/agent/sessions/${sessionId}/summarize`,
+      { method: 'POST' }
+    ),
+
+  startAgentInvestigationStream: async (
+    reportId: number,
+    payload: { scope: string; custom_start?: string; custom_end?: string; tool_policy_overrides?: Record<string, string> },
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/reports/${reportId}/agent/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Agent start failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  submitAgentAnswersStream: async (
+    sessionId: number,
+    answers: AgentAnswerItem[],
+    force_finalize: boolean,
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answers, force_finalize })
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Agent answer failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  approveAgentToolStream: async (
+    sessionId: number,
+    decision: 'allow_once' | 'always_allow' | 'deny',
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/approve-tool`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision })
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Tool approval failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  getAgentBrain: (params?: { device_key?: string; category?: string; status?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.device_key) qs.set('device_key', params.device_key);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.q) qs.set('q', params.q);
+    return request<AgentBrainResponse>(`/agent/brain?${qs.toString()}`);
+  },
+
+  createBrainMemory: (data: { device_key: string; category: string; entity_key: string; summary: string; pinned?: boolean }) =>
+    request<AgentMemoryItem>('/agent/brain', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    }),
+
+  updateBrainMemory: (memoryId: number, data: { summary?: string; status?: string; pinned?: boolean }) =>
+    request<AgentMemoryItem>(`/agent/brain/${memoryId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    }),
+
+  deleteBrainMemory: (memoryId: number) =>
+    request<{ deleted: boolean; id: number }>(`/agent/brain/${memoryId}`, {
+      method: 'DELETE'
+    }),
+
+  compactAgentBrain: (device_key: string, force = false) =>
+    request<{ device_key: string; before_count: number; after_count: number; archived_count: number; consolidated_count: number; card: any }>(
+      '/agent/brain/compact',
+      {
+        method: 'POST',
+        body: JSON.stringify({ device_key, force })
+      }
+    )
 };

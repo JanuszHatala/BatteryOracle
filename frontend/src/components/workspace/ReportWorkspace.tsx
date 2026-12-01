@@ -262,14 +262,23 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
 
       {/* AI Diagnostic Summary Card */}
       <DiagnosisCard
+        reportId={report.id}
+        deviceInfo={report.device_info}
         diagnosisMarkdown={
           report.analyses?.[scope]?.text ||
           (scope === 'all' ? report.initial_analysis : undefined)
         }
+        analysisMode={report.analyses?.[scope]?.mode}
         isDiagnosing={isDiagnosing}
         onDiagnose={handleDiagnose}
         onExportMarkdown={handleExportMarkdown}
+        onInvestigationCompleted={() => {
+          onRefreshReport();
+          fetchTelemetry(scope, customStart, customEnd);
+        }}
         scope={scope}
+        customStart={customStart}
+        customEnd={customEnd}
       />
 
       {/* Edit Report Name & Description Modal */}

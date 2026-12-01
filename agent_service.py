@@ -1,0 +1,682 @@
+import json
+import re
+from datetime import datetime
+from typing import Any, Dict, Generator, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+import db
+import parser
+import llm_manager
+import telemetry_service
+import agent_brain
+import agent_tools
+
+
+MAX_TOOL_CALLS_PER_TURN = 6
+MAX_SAFETY_ROUNDS = 12
+DEFAULT_SOFT_CONTEXT_BUDGET = 16000
+
+
+def _get_soft_budget() -> int:
+    try:
+        val = int(db.get_setting("agent_context_soft_budget", str(DEFAULT_SOFT_CONTEXT_BUDGET)))
+        return max(4000, min(200000, val))
+    except Exception:
+        return DEFAULT_SOFT_CONTEXT_BUDGET
+
+
+def build_temporal_context(report: Dict[str, Any], device_tz: str = "Europe/Warsaw") -> str:
+    """Build explicit temporal awareness block for the agent."""
+    try:
+        tz = ZoneInfo(device_tz or "UTC")
+        now_dt = datetime.now(tz)
+        now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S %Z")
+    except Exception:
+        now_dt = datetime.now()
+        now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    rep_ts_str = report.get("timestamp_str") or "Unknown"
+    imported_at = report.get("created_at") or "Unknown"
+    rep_dt = agent_brain._parse_report_ts(rep_ts_str)
+    age_str = "Unknown"
+    if rep_dt:
+        now_naive = now_dt.replace(tzinfo=None)
+        delta_hrs = round((now_naive - rep_dt).total_seconds() / 3600.0, 1)
+        if delta_hrs >= 24:
+            age_str = f"{round(delta_hrs / 24.0, 1)} days ({delta_hrs}h)"
+        else:
+            age_str = f"{delta_hrs} hours"
+
+    return (
+        "=== 🕒 TEMPORAL CONTEXT ===\n"
+        f"• Current Wall-Clock Time: {now_str} (Timezone: {device_tz})\n"
+        f"• Bugreport Captured At: {rep_ts_str} (Age: {age_str} ago)\n"
+        f"• Bugreport Imported At: {imported_at}"
+    )
+
+
+def _extract_json_action(raw_text: str) -> Optional[Dict[str, Any]]:
+    """Parse strict JSON action object from LLM response."""
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    fence_m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
+    if fence_m:
+        cleaned = fence_m.group(1).strip()
+    if "{" in cleaned and "}" in cleaned:
+        cleaned = cleaned[cleaned.find("{"):cleaned.rfind("}") + 1]
+    try:
+        obj = json.loads(cleaned)
+        if isinstance(obj, dict) and obj.get("action"):
+            return obj
+    except Exception:
+        pass
+    return None
+
+
+def _build_system_prompt(
+    report: Dict[str, Any],
+    scope: str,
+    digest_text: str,
+    temporal_ctx: str,
+    drift_info: Dict[str, Any],
+    brain_card: Dict[str, Any],
+    tool_policies: Dict[str, str],
+) -> str:
+    autonomy = agent_tools.get_autonomy_mode()
+    tool_lines = []
+    for tid, meta in agent_tools.TOOL_REGISTRY.items():
+        eff_pol = agent_tools.resolve_tool_policy(tid, autonomy_mode=autonomy, session_overrides=tool_policies)
+        if eff_pol == "disabled":
+            continue
+        tool_lines.append(
+            f"- {tid} [policy={eff_pol}]: {meta['description']} Args: {json.dumps(meta['args_schema'])}"
+        )
+
+    drift_lines = []
+    if drift_info.get("suspected_reverts"):
+        drift_lines.append("SUSPECTED OS REVERTS DETECTED vs EXECUTED ADB MEMORY:")
+        for rev in drift_info["suspected_reverts"]:
+            drift_lines.append(
+                f"  * {rev['entity_key']}: expected '{rev['expected']}', observed '{rev['observed']}' (prior occurrences: {rev['prior_occurrences']})"
+            )
+    if drift_info.get("fgs_bypasses"):
+        drift_lines.append("APPOPS IGNORE ALREADY ACTIVE YET DRAINING VIA FGS:")
+        for fb in drift_info["fgs_bypasses"]:
+            drift_lines.append(
+                f"  * {fb['friendly']} ({fb['package']}): fgs={fb['fgs_mah']} mAh, screen_off={fb['screen_off_mah']} mAh, AppOps={json.dumps(fb['active_appops'])}"
+            )
+    if drift_info.get("config_changes_since_prev"):
+        drift_lines.append("CONFIG CHANGES SINCE PREVIOUS REPORT:")
+        for chg in drift_info["config_changes_since_prev"][:8]:
+            drift_lines.append(f"  * [{chg['type']}] {chg['key']}: {chg['previous']} -> {chg['current']}")
+    drift_block = ("\n=== ⚠️ AUTOMATED DRIFT & REVERT PRE-CHECK ===\n" + "\n".join(drift_lines)) if drift_lines else ""
+
+    return f"""You are BatteryOracle's Principal Android Telemetry & Battery Investigation Agent.
+Your goal is to conduct a rigorous, token-economical diagnostic investigation BEFORE writing the final report.
+You can inspect deeper evidence with tools, compare against prior reports/timestamps, search the Agent Brain, search the web (if enabled), and ask the user targeted clarifying questions whenever real-world context (executed ADB commands, hardware/router changes, intentional app usage, or OS reverts) is needed.
+
+{temporal_ctx}
+
+{brain_card.get('card_markdown', '')}
+
+{digest_text}
+{drift_block}
+
+AVAILABLE TOOLS:
+{chr(10).join(tool_lines) if tool_lines else '(No tools enabled)'}
+
+RULES:
+1. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice.
+2. CLARIFY BEFORE CONCLUDING: Ask the user if you see suspected OS reverts (e.g. did you run `settings put global mobile_data_always_on 0` earlier?), unexplained culprits, or ambiguous usage. You may ask 1 question or multiple related questions in a round, and after receiving answers you decide whether further clarification is needed or you are ready to synthesize.
+3. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
+4. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
+5. STRICT JSON OUTPUT ONLY — respond with ONE of these exact JSON structures:
+   Option A (call a tool):
+   {{"action": "tool_call", "tool": "<tool_id>", "args": {{...}}, "thought": "<short reason>"}}
+   Option B (ask user 1..N clarifying questions):
+   {{"action": "ask_user", "thought": "<short reason>", "findings_so_far": "<2-3 sentence interim summary>", "questions": [{{"id": "q1", "topic": "<short topic>", "question": "<clear question>", "why_asking": "<why this affects diagnosis>", "options": ["Yes", "No", "Not sure"], "allow_free_text": true}}]}}
+   Option C (write final report & update Agent Brain):
+   {{"action": "synthesize_report", "thought": "<short reason>", "report_markdown": "<complete structured Markdown report>", "memory_updates": [{{"category": "executed_adb|os_revert_indicator|ineffective_mitigation|user_preference|environment_fact|recurring_culprit", "entity_key": "<e.g. setting:global:mobile_data_always_on or pkg:online.hatala.whereami>", "summary": "<concise <=180 char learned fact>", "confidence": 0.9, "pinned": false, "evidence": {{"expected_value": "<optional>"}}}}]}}
+"""
+
+
+def compute_context_stats(
+    session: Dict[str, Any],
+    system_prompt: str,
+    model_id: str,
+) -> Dict[str, Any]:
+    """Compute segmented token occupancy across prompt buckets."""
+    # Split system_prompt roughly into system_tools, telemetry_digest, agent_brain
+    sys_tok = llm_manager.estimate_tokens(system_prompt)
+    brain_tok = 0
+    if "=== TIER-1 CORE DEVICE CARD" in system_prompt and "=== EXECUTIVE TELEMETRY DIGEST" in system_prompt:
+        b_part = system_prompt.split("=== TIER-1 CORE DEVICE CARD", 1)[1].split("=== EXECUTIVE TELEMETRY DIGEST", 1)[0]
+        brain_tok = llm_manager.estimate_tokens(b_part)
+    tel_tok = 0
+    if "=== EXECUTIVE TELEMETRY DIGEST" in system_prompt and "AVAILABLE TOOLS:" in system_prompt:
+        t_part = system_prompt.split("=== EXECUTIVE TELEMETRY DIGEST", 1)[1].split("AVAILABLE TOOLS:", 1)[0]
+        tel_tok = llm_manager.estimate_tokens(t_part)
+    base_sys_tok = max(0, sys_tok - brain_tok - tel_tok)
+
+    working_tok = llm_manager.estimate_tokens(session.get("working_digest") or "")
+
+    trace = session.get("trace") or []
+    active_tool_txt = "\n".join(
+        str(item.get("output", ""))
+        for item in trace
+        if item.get("type") == "tool_result" and not item.get("compacted")
+    )
+    tool_tok = llm_manager.estimate_tokens(active_tool_txt)
+
+    qa = session.get("qa_history") or []
+    active_qa_txt = "\n".join(
+        json.dumps(item) for item in qa if not item.get("compacted")
+    )
+    qa_tok = llm_manager.estimate_tokens(active_qa_txt)
+
+    total_used = base_sys_tok + tel_tok + brain_tok + working_tok + tool_tok + qa_tok
+    soft_budget = _get_soft_budget()
+    model_limit = llm_manager.get_model_context_limit(model_id)
+
+    return {
+        "buckets": {
+            "system_tools": base_sys_tok,
+            "telemetry_digest": tel_tok,
+            "agent_brain": brain_tok,
+            "working_digest": working_tok,
+            "tool_outputs": tool_tok,
+            "qa_history": qa_tok,
+        },
+        "total_used": total_used,
+        "soft_budget": soft_budget,
+        "model_context_limit": model_limit,
+        "usage_pct_of_budget": round((total_used / soft_budget) * 100, 1) if soft_budget else 0.0,
+        "usage_pct_of_model": round((total_used / model_limit) * 100, 2) if model_limit else 0.0,
+    }
+
+
+def _build_conversation_context(session: Dict[str, Any]) -> str:
+    parts = []
+    if session.get("working_digest"):
+        parts.append(f"=== COMPACTED WORKING DIGEST ===\n{session['working_digest']}")
+
+    active_qa = [q for q in (session.get("qa_history") or []) if not q.get("compacted")]
+    if active_qa:
+        qa_lines = ["=== USER CLARIFICATIONS (Q&A) ==="]
+        for rnd in active_qa:
+            qa_lines.append(f"Round {rnd.get('round', '?')}:")
+            for ans in rnd.get("answers", []):
+                qa_lines.append(f"  Q: {ans.get('question', ans.get('question_id'))} -> A: {ans.get('answer')} {ans.get('notes', '')}".strip())
+        parts.append("\n".join(qa_lines))
+
+    active_tools = [t for t in (session.get("trace") or []) if t.get("type") == "tool_result" and not t.get("compacted")]
+    if active_tools:
+        t_lines = ["=== TOOL OBSERVATIONS ==="]
+        for t in active_tools:
+            t_lines.append(f"[{t.get('tool')}({json.dumps(t.get('args', {}))})]:\n{t.get('output', '')}")
+        parts.append("\n".join(t_lines))
+
+    return "\n\n".join(parts) if parts else "No prior tool observations or user answers yet. Begin investigating."
+
+
+def compact_session_context(session_id: int) -> Dict[str, Any]:
+    """Compact active raw tool outputs and Q&A history into working_digest using the Compactor role."""
+    session = db.get_agent_session(session_id)
+    if not session:
+        raise ValueError("Agent session not found.")
+
+    trace = list(session.get("trace") or [])
+    qa = list(session.get("qa_history") or [])
+    uncompacted_tools = [t for t in trace if t.get("type") == "tool_result" and not t.get("compacted")]
+    uncompacted_qa = [q for q in qa if not q.get("compacted")]
+
+    if not uncompacted_tools and not uncompacted_qa:
+        return {"compacted": False, "reason": "Nothing uncompacted to shrink.", "context_stats": session.get("context_stats", {})}
+
+    before_chars = len(session.get("working_digest") or "") + sum(len(str(t.get("output", ""))) for t in uncompacted_tools) + sum(len(json.dumps(q)) for q in uncompacted_qa)
+
+    payload_text = _build_conversation_context(session)
+    prompt = (
+        "Compress the following battery investigation tool outputs and user Q&A into a dense, factual Working Digest (<= 350 words).\n"
+        "Preserve ALL exact package names, mAh numbers, setting values, timestamps, and user-confirmed facts (e.g. executed ADB commands or intentional preferences).\n"
+        "Drop verbose formatting and redundant lines.\n\n"
+        f"{payload_text}"
+    )
+
+    try:
+        new_digest = llm_manager.call_llm_tracked(
+            messages=[{"role": "user", "content": prompt}],
+            report_id=session["report_id"],
+            action_type="agent_context_compact",
+            role="compactor",
+        ).strip()
+    except Exception:
+        # Deterministic fallback compression
+        bullets = []
+        if session.get("working_digest"):
+            bullets.append(session["working_digest"][:800])
+        for t in uncompacted_tools:
+            bullets.append(f"- {t.get('tool')}: {str(t.get('output', ''))[:220]}")
+        for q in uncompacted_qa:
+            for a in q.get("answers", []):
+                bullets.append(f"- User answered '{a.get('question', a.get('question_id'))}': {a.get('answer')} {a.get('notes', '')}")
+        new_digest = "\n".join(bullets)[:1800]
+
+    for t in trace:
+        if t.get("type") == "tool_result":
+            t["compacted"] = True
+    for q in qa:
+        q["compacted"] = True
+
+    updated = db.update_agent_session(session_id, working_digest=new_digest, trace=trace, qa_history=qa)
+    after_chars = len(new_digest)
+    return {
+        "compacted": True,
+        "before_tokens_est": max(1, before_chars // 4),
+        "after_tokens_est": max(1, after_chars // 4),
+        "working_digest": new_digest,
+        "context_stats": updated.get("context_stats", {}),
+    }
+
+
+def summarize_session_findings(session_id: int) -> Dict[str, Any]:
+    """Generate a concise interim findings summary without finalizing the report."""
+    session = db.get_agent_session(session_id)
+    if not session:
+        raise ValueError("Agent session not found.")
+    ctx_text = _build_conversation_context(session)
+    prompt = (
+        "Summarize the verified battery investigation findings so far in 4-6 concise Markdown bullet points.\n"
+        "Cite exact packages, mAh, settings, and any open questions remaining. Plain text metrics only (no LaTeX).\n\n"
+        f"{ctx_text}"
+    )
+    summary_md = llm_manager.call_llm_tracked(
+        messages=[{"role": "user", "content": prompt}],
+        report_id=session["report_id"],
+        action_type="agent_interim_summary",
+        role="compactor",
+    )
+    db.update_agent_session(session_id, working_digest=session.get("working_digest") or "")
+    return {"session_id": session_id, "summary_markdown": summary_md}
+
+
+def _sse_line(payload: Dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, default=str)}\n\n"
+
+
+def _run_agent_loop_stream(
+    session_id: int,
+    report: Dict[str, Any],
+    force_finalize: bool = False,
+    resume_approved_tool: Optional[Dict[str, Any]] = None,
+) -> Generator[str, None, None]:
+    session = db.get_agent_session(session_id)
+    if not session:
+        yield _sse_line({"type": "error", "message": "Agent session not found."})
+        return
+
+    scope = session["scope"]
+    custom_start = session.get("custom_start")
+    custom_end = session.get("custom_end")
+    tool_policies = session.get("tool_policies") or {}
+    trace = list(session.get("trace") or [])
+    qa_history = list(session.get("qa_history") or [])
+
+    agent_cfg = llm_manager.get_role_config(role="agent")
+    model_id = agent_cfg["model"]
+    dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+    tz = db.get_setting("device_timezone", "Europe/Warsaw")
+
+    digest_text, _ = telemetry_service.build_executive_digest_for_agent(
+        report, scope=scope, custom_start=custom_start, custom_end=custom_end
+    )
+    temporal_ctx = build_temporal_context(report, device_tz=tz)
+    brain_card = agent_brain.get_core_device_card(dev_key)
+
+    # Fetch immediate previous report for drift check
+    summaries = db.get_all_reports_summary()
+    prev_ids = [s["id"] for s in summaries if s["id"] < report["id"] and agent_brain.normalize_device_key(s.get("device_info", "")) == dev_key][:1]
+    prev_reports = [db.get_report_by_id(pid) for pid in prev_ids]
+    drift_info = agent_brain.detect_config_drift_and_reverts(report, [r for r in prev_reports if r])
+
+    system_prompt = _build_system_prompt(report, scope, digest_text, temporal_ctx, drift_info, brain_card, tool_policies)
+
+    # If resuming from an approved tool call, execute it first
+    if resume_approved_tool:
+        t_name = resume_approved_tool.get("tool", "")
+        t_args = resume_approved_tool.get("args") or {}
+        yield _sse_line({"type": "tool_start", "tool": t_name, "args": t_args, "thought": "Executing user-approved tool"})
+        out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
+        trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": out, "compacted": False})
+        session = db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
+        ctx_stats = compute_context_stats(session, system_prompt, model_id)
+        db.update_agent_session(session_id, context_stats=ctx_stats)
+        yield _sse_line({"type": "tool_result", "tool": t_name, "preview": out[:240], "context_stats": ctx_stats})
+
+    tool_calls_this_turn = 0
+    qa_rounds = len(qa_history)
+
+    while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
+        session = db.get_agent_session(session_id)
+        ctx_stats = compute_context_stats(session, system_prompt, model_id)
+
+        # Auto-compact if context exceeds 60% of soft budget and raw items exist
+        uncompacted_tools = [t for t in (session.get("trace") or []) if t.get("type") == "tool_result" and not t.get("compacted")]
+        if ctx_stats["usage_pct_of_budget"] >= 60.0 and len(uncompacted_tools) >= 3:
+            comp_res = compact_session_context(session_id)
+            if comp_res.get("compacted"):
+                session = db.get_agent_session(session_id)
+                trace = list(session.get("trace") or [])
+                ctx_stats = compute_context_stats(session, system_prompt, model_id)
+                db.update_agent_session(session_id, context_stats=ctx_stats)
+                yield _sse_line({"type": "context_compacted", "before": comp_res["before_tokens_est"], "after": comp_res["after_tokens_est"], "context_stats": ctx_stats})
+
+        db.update_agent_session(session_id, context_stats=ctx_stats)
+        conv_ctx = _build_conversation_context(session)
+
+        directive = ""
+        if force_finalize or qa_rounds >= MAX_SAFETY_ROUNDS:
+            directive = "\n\nDIRECTIVE: You MUST now output action 'synthesize_report' with a complete, grounded final report and memory_updates."
+        elif tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
+            directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output either 'ask_user' or 'synthesize_report' now."
+
+        yield _sse_line({"type": "step", "message": "Agent reasoning...", "context_stats": ctx_stats})
+
+        raw_resp = llm_manager.call_llm_tracked(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": conv_ctx + directive},
+            ],
+            report_id=report["id"],
+            action_type="agent_step",
+            role="agent",
+        )
+
+        action_obj = _extract_json_action(raw_resp)
+        if not action_obj:
+            # 1-shot format repair
+            repair_resp = llm_manager.call_llm_tracked(
+                messages=[
+                    {"role": "system", "content": "Convert the following text into valid JSON matching one of the 3 agent actions (tool_call, ask_user, synthesize_report). Return JSON ONLY."},
+                    {"role": "user", "content": raw_resp[:4000]},
+                ],
+                report_id=report["id"],
+                action_type="agent_step_repair",
+                role="agent",
+            )
+            action_obj = _extract_json_action(repair_resp)
+
+        if not action_obj:
+            # Safe fallback: treat raw response as final report
+            action_obj = {"action": "synthesize_report", "report_markdown": raw_resp, "memory_updates": []}
+
+        act = action_obj.get("action")
+
+        if act == "tool_call" and not force_finalize and tool_calls_this_turn < MAX_TOOL_CALLS_PER_TURN:
+            t_name = str(action_obj.get("tool") or "").strip()
+            t_args = action_obj.get("args") or {}
+            thought = action_obj.get("thought") or ""
+            eff_pol = agent_tools.resolve_tool_policy(t_name, session_overrides=tool_policies)
+
+            if eff_pol == "disabled":
+                out = f"Tool '{t_name}' is disabled by user configuration. Proceed without it."
+                trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": out, "compacted": False})
+                db.update_agent_session(session_id, trace=trace)
+                tool_calls_this_turn += 1
+                continue
+
+            if eff_pol == "ask":
+                pending = {"tool": t_name, "args": t_args, "thought": thought}
+                db.update_agent_session(
+                    session_id,
+                    status="awaiting_approval",
+                    pending_tool_approval=pending,
+                    context_stats=ctx_stats,
+                )
+                yield _sse_line({
+                    "type": "tool_approval_required",
+                    "session_id": session_id,
+                    "tool": t_name,
+                    "args": t_args,
+                    "thought": thought,
+                    "context_stats": ctx_stats,
+                })
+                return
+
+            yield _sse_line({"type": "tool_start", "tool": t_name, "args": t_args, "thought": thought})
+            out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
+            trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": out, "compacted": False})
+            db.update_agent_session(session_id, trace=trace)
+            ctx_stats = compute_context_stats(db.get_agent_session(session_id), system_prompt, model_id)
+            db.update_agent_session(session_id, context_stats=ctx_stats)
+            yield _sse_line({"type": "tool_result", "tool": t_name, "preview": out[:240], "context_stats": ctx_stats})
+            tool_calls_this_turn += 1
+            continue
+
+        elif act == "ask_user" and not force_finalize and qa_rounds < MAX_SAFETY_ROUNDS:
+            questions = action_obj.get("questions") or []
+            if not questions:
+                # No questions supplied; force synthesis on next loop
+                force_finalize = True
+                continue
+            findings = action_obj.get("findings_so_far") or ""
+            db.update_agent_session(
+                session_id,
+                status="awaiting_user",
+                pending_questions=questions,
+                findings_summary=findings,
+                context_stats=ctx_stats,
+            )
+            yield _sse_line({
+                "type": "questions",
+                "session_id": session_id,
+                "questions": questions,
+                "findings_so_far": findings,
+                "round": qa_rounds + 1,
+                "context_stats": ctx_stats,
+            })
+            return
+
+        else:
+            # Synthesize final report
+            raw_md = action_obj.get("report_markdown") or raw_resp
+            clean_md = parser.sanitize_ai_output(llm_manager.clean_latex_math(raw_md), report.get("summary_text", ""))
+
+            # Autonomous Agent Brain updates
+            applied_memories = []
+            for mu in (action_obj.get("memory_updates") or []):
+                if not isinstance(mu, dict) or not mu.get("entity_key") or not mu.get("summary"):
+                    continue
+                saved_m = agent_brain.upsert_memory(
+                    device_key=dev_key,
+                    category=mu.get("category", "environment_fact"),
+                    entity_key=mu["entity_key"],
+                    summary=mu["summary"],
+                    evidence=mu.get("evidence") or {},
+                    confidence=float(mu.get("confidence", 0.85)),
+                    report_id=report["id"],
+                    pinned=mu.get("pinned"),
+                )
+                applied_memories.append({
+                    "id": saved_m["id"],
+                    "category": saved_m["category"],
+                    "entity_key": saved_m["entity_key"],
+                    "summary": saved_m["summary"],
+                    "occurrence_count": saved_m["occurrence_count"],
+                })
+
+            # Auto-record any confirmed OS reverts from pre-check if not already emitted by LLM
+            existing_keys = {(m["category"], m["entity_key"]) for m in applied_memories}
+            for rev in drift_info.get("suspected_reverts") or []:
+                if ("os_revert_indicator", rev["entity_key"]) not in existing_keys:
+                    saved_rev = agent_brain.upsert_memory(
+                        device_key=dev_key,
+                        category="os_revert_indicator",
+                        entity_key=rev["entity_key"],
+                        summary=f"OS reverted {rev['entity_key']} from '{rev['expected']}' back to '{rev['observed']}'",
+                        evidence={"expected": rev["expected"], "observed": rev["observed"]},
+                        confidence=0.95,
+                        report_id=report["id"],
+                    )
+                    applied_memories.append({
+                        "id": saved_rev["id"],
+                        "category": saved_rev["category"],
+                        "entity_key": saved_rev["entity_key"],
+                        "summary": saved_rev["summary"],
+                        "occurrence_count": saved_rev["occurrence_count"],
+                    })
+
+            # Auto-compact Brain if active count exceeds threshold
+            active_mems = db.list_agent_memory(device_key=dev_key, status="active")
+            if len(active_mems) > agent_brain.MAX_ACTIVE_MEMORIES_BEFORE_COMPACT:
+                agent_brain.compact_brain(dev_key, latest_report_id=report["id"])
+
+            now_iso = datetime.now().isoformat()
+            trace_str = f"Interactive Investigation #{session_id} ({qa_rounds} Q&A rounds, {len(applied_memories)} Brain updates)."
+            db.update_report_analysis(
+                report["id"],
+                clean_md,
+                trace_str,
+                now_iso,
+                scope=scope,
+                meta={"mode": "interactive", "session_id": session_id, "qa_rounds": qa_rounds},
+            )
+            final_session = db.update_agent_session(
+                session_id,
+                status="completed",
+                pending_questions=[],
+                pending_tool_approval={},
+                final_report_md=clean_md,
+                memory_updates=applied_memories,
+                context_stats=ctx_stats,
+            )
+            yield _sse_line({
+                "type": "completed",
+                "session_id": session_id,
+                "report_markdown": clean_md,
+                "memory_updates": applied_memories,
+                "context_stats": ctx_stats,
+                "session": final_session,
+            })
+            return
+
+
+def start_investigation_stream(
+    report_id: int,
+    scope: str = "night",
+    custom_start: Optional[str] = None,
+    custom_end: Optional[str] = None,
+    tool_policy_overrides: Optional[Dict[str, str]] = None,
+) -> Generator[str, None, None]:
+    report = db.get_report_by_id(report_id)
+    if not report:
+        yield _sse_line({"type": "error", "message": "Report not found."})
+        return
+
+    cfg = llm_manager.get_role_config(role="agent")
+    merged_policies = agent_tools.get_saved_tool_policies()
+    if tool_policy_overrides:
+        for k, v in tool_policy_overrides.items():
+            if k in agent_tools.TOOL_REGISTRY and v in ("auto", "ask", "disabled"):
+                merged_policies[k] = v
+
+    session = db.create_agent_session(
+        report_id=report_id,
+        scope=scope,
+        custom_start=custom_start,
+        custom_end=custom_end,
+        provider_used=cfg["provider"],
+        model_used=cfg["model"],
+        tool_policies=merged_policies,
+    )
+    yield _sse_line({"type": "session_created", "session_id": session["id"], "provider": cfg["provider"], "model": cfg["model"]})
+    try:
+        yield from _run_agent_loop_stream(session["id"], report)
+    except Exception as e:
+        db.update_agent_session(session["id"], status="error")
+        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+
+
+def submit_answers_stream(
+    session_id: int,
+    answers: List[Dict[str, Any]],
+    force_finalize: bool = False,
+) -> Generator[str, None, None]:
+    session = db.get_agent_session(session_id)
+    if not session:
+        yield _sse_line({"type": "error", "message": "Agent session not found."})
+        return
+    report = db.get_report_by_id(session["report_id"])
+    if not report:
+        yield _sse_line({"type": "error", "message": "Report not found."})
+        return
+
+    pending_q = {q.get("id"): q.get("question") for q in (session.get("pending_questions") or [])}
+    enriched_answers = []
+    for a in answers or []:
+        qid = a.get("question_id", "")
+        enriched_answers.append({
+            "question_id": qid,
+            "question": pending_q.get(qid, a.get("question", qid)),
+            "answer": a.get("answer", ""),
+            "notes": a.get("notes", ""),
+        })
+
+    qa_history = list(session.get("qa_history") or [])
+    if enriched_answers:
+        qa_history.append({"round": len(qa_history) + 1, "answers": enriched_answers, "compacted": False})
+
+    db.update_agent_session(session_id, status="investigating", qa_history=qa_history, pending_questions=[])
+    try:
+        yield from _run_agent_loop_stream(session_id, report, force_finalize=force_finalize)
+    except Exception as e:
+        db.update_agent_session(session_id, status="error")
+        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+
+
+def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, None]:
+    session = db.get_agent_session(session_id)
+    if not session:
+        yield _sse_line({"type": "error", "message": "Agent session not found."})
+        return
+    report = db.get_report_by_id(session["report_id"])
+    if not report:
+        yield _sse_line({"type": "error", "message": "Report not found."})
+        return
+
+    pending = session.get("pending_tool_approval") or {}
+    t_name = pending.get("tool", "")
+    t_args = pending.get("args") or {}
+
+    if decision == "always_allow" and t_name in agent_tools.TOOL_REGISTRY:
+        saved = agent_tools.get_saved_tool_policies()
+        saved[t_name] = "auto"
+        db.set_setting("agent_tool_policies", json.dumps(saved))
+        sess_pol = dict(session.get("tool_policies") or {})
+        sess_pol[t_name] = "auto"
+        db.update_agent_session(session_id, tool_policies=sess_pol)
+
+    if decision == "deny":
+        trace = list(session.get("trace") or [])
+        trace.append({
+            "type": "tool_result",
+            "tool": t_name,
+            "args": t_args,
+            "output": f"User denied permission to run '{t_name}'. Proceed without calling this tool.",
+            "compacted": False,
+        })
+        db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
+        try:
+            yield from _run_agent_loop_stream(session_id, report)
+        except Exception as e:
+            db.update_agent_session(session_id, status="error")
+            yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+        return
+
+    # allow_once or always_allow
+    try:
+        yield from _run_agent_loop_stream(session_id, report, resume_approved_tool=pending)
+    except Exception as e:
+        db.update_agent_session(session_id, status="error")
+        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})

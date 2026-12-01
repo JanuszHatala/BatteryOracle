@@ -35,3 +35,15 @@
 - **Context:** Frequent intermediate pushes trigger unnecessary GitHub Actions builds and GHCR churn.
 - **Decision:** Enforce zero direct commits to `main`, semantic branches (`feat/...`, `fix/...`, `chore/...`, `docs/...`), mandatory git identity (`Janusz Hatala <janusz.hatala@gmail.com>`), and local verification (`pytest -v`, `compileall`, `npm run build`) prior to pushing PRs.
 - **Consequences:** Documented in [AGENTS.md](../../AGENTS.md) and [.agents/rules/git-workflow.md](../../.agents/rules/git-workflow.md); lowers CI burn and keeps `main` clean.
+
+## ADR-007: Bugreport-Native Point-in-Time Config & Structured 1x Telemetry Persistence
+- **Status:** Accepted
+- **Context:** Relying on manual Device Profiles caused stale ground truth and inverted AppOps classifications, while naive line-scanning double-counted hardware mAh and truncated Partial Wakelocks.
+- **Decision:** Extract point-in-time `appops`, `deviceidle`, `usagestats`, `settings`, and `netpolicy` plus structured 1x power/wakelock/wakeup data and compact `Battery History` timeline events directly into SQLite (`reports.config_snapshot_json`, `structured_telemetry_json`, `timeline_events_json`), with an idempotent backfill utility (`backfill_reports.py`).
+- **Consequences:** Eliminates redundant ADB recommendations and 2x chart inflation; decouples scoped timeline analysis from raw `.zip` disk availability.
+
+## ADR-008: Provider-Agnostic Interactive Agent, 3-Role Routing, & Bounded Two-Tier Agent Brain
+- **Status:** Accepted
+- **Context:** One-shot diagnoses lacked real-world user context (executed ADB commands, OS reverts, intentional exemptions) and dumped oversized telemetry blocks into prompts.
+- **Decision:** Implement an SSE-streamed JSON-action agent loop (`agent_service.py`) with Progressive Disclosure, configurable tool autonomy (`agent_tools.py`), 3-role multi-provider routing (`Primary`, `Agent`, `Compactor`), live context occupancy + `/compact`/`/summarize`, and a two-tier Agent Brain (`agent_brain.py`: `<= 450`-token Tier-1 Core Device Card + searchable/auto-compacting Tier-2 `agent_memory`).
+- **Consequences:** Works uniformly across Gemini, OpenRouter, OpenAI, Anthropic, Groq, and local Ollama/LM Studio while keeping token usage tightly bounded.

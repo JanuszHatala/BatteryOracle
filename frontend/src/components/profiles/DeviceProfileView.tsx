@@ -14,10 +14,12 @@ import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
 import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { MarkdownView } from '../ui/MarkdownView';
+import { AgentBrainPanel } from './AgentBrainPanel';
 import {
   Shield,
   Wifi,
   MessageSquare,
+  Brain,
   Upload,
   Terminal,
   Sparkles,
@@ -49,9 +51,12 @@ echo "=== SETTINGS_GLOBAL ==="; settings list global;
 echo "=== SETTINGS_SECURE ==="; settings list secure;
 echo "=== SETTINGS_SYSTEM ==="; settings list system;
 echo "=== DEVICEIDLE ==="; dumpsys deviceidle;
-echo "=== APPOPS_RUN_IN_BG ==="; cmd appops query-op RUN_IN_BACKGROUND allow; cmd appops query-op RUN_IN_BACKGROUND ignore;
-echo "=== APPOPS_RUN_ANY_IN_BG ==="; cmd appops query-op RUN_ANY_IN_BACKGROUND allow; cmd appops query-op RUN_ANY_IN_BACKGROUND ignore;
-echo "=== APPOPS_WAKE_LOCK ==="; cmd appops query-op WAKE_LOCK allow; cmd appops query-op WAKE_LOCK ignore;
+echo "=== APPOPS_RUN_IN_BG_ALLOW ==="; cmd appops query-op RUN_IN_BACKGROUND allow;
+echo "=== APPOPS_RUN_IN_BG_IGNORE ==="; cmd appops query-op RUN_IN_BACKGROUND ignore;
+echo "=== APPOPS_RUN_ANY_IN_BG_ALLOW ==="; cmd appops query-op RUN_ANY_IN_BACKGROUND allow;
+echo "=== APPOPS_RUN_ANY_IN_BG_IGNORE ==="; cmd appops query-op RUN_ANY_IN_BACKGROUND ignore;
+echo "=== APPOPS_WAKE_LOCK_ALLOW ==="; cmd appops query-op WAKE_LOCK allow;
+echo "=== APPOPS_WAKE_LOCK_IGNORE ==="; cmd appops query-op WAKE_LOCK ignore;
 echo "=== POWER_MANAGER ==="; dumpsys power;
 echo "=== WIFI_STATUS ==="; cmd wifi status;
 echo "=== PACKAGES_ENABLED ==="; pm list packages -e;
@@ -68,7 +73,7 @@ export const DeviceProfileView: React.FC = () => {
 
   // Mode: 'single' | 'compare'
   const [viewMode, setViewMode] = useState<'single' | 'compare'>('single');
-  const [activeSubTab, setActiveSubTab] = useState<'audit' | 'wifi' | 'chat'>('audit');
+  const [activeSubTab, setActiveSubTab] = useState<'audit' | 'wifi' | 'chat' | 'brain'>('audit');
 
   // ADB instructions & Upload modal
   const [showAdbScript, setShowAdbScript] = useState(false);
@@ -1018,6 +1023,18 @@ export const DeviceProfileView: React.FC = () => {
                   <MessageSquare className="w-3.5 h-3.5" />
                   <span>💬 Configuration & Doze Consultation Chat</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('brain')}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    activeSubTab === 'brain'
+                      ? 'bg-amber-600/20 text-amber-300 border border-amber-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Brain className="w-3.5 h-3.5" />
+                  <span>🧠 Agent Brain</span>
+                </button>
               </div>
 
               {/* SUB-TAB 1: CONFIGURATION AUDIT & SYSTEM ENVIRONMENT */}
@@ -1629,6 +1646,11 @@ export const DeviceProfileView: React.FC = () => {
                 <div className="h-[620px] bg-slate-900/40 border border-slate-800 rounded-xl p-4">
                   <ChatWorkspace reportId={-activeProfile.id} />
                 </div>
+              )}
+
+              {/* SUB-TAB 4: AGENT BRAIN */}
+              {activeSubTab === 'brain' && (
+                <AgentBrainPanel />
               )}
             </div>
           )}

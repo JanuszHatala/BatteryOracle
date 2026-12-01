@@ -15,6 +15,10 @@ import parser
 import llm_manager
 import telemetry_service
 import schemas
+import backfill_reports
+import agent_brain
+import agent_tools
+import agent_service
 
 
 @asynccontextmanager
@@ -92,7 +96,10 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
             formatted_analyses[scope_key] = schemas.ScopeAnalysisDetail(
                 text=parser.sanitize_ai_output(data.get("text", ""), summary_text),
                 trace=data.get("trace", ""),
-                updated_at=_to_iso(data.get("updated_at"))
+                updated_at=_to_iso(data.get("updated_at")),
+                mode=data.get("mode", "one_shot"),
+                session_id=data.get("session_id"),
+                qa_rounds=data.get("qa_rounds"),
             )
     return schemas.ReportDetail(
         id=rep["id"],
@@ -172,7 +179,10 @@ async def upload_report(
         chart_df=processed["chart_df"],
         history_df=processed["history_df"],
         initial_analysis=processed["initial_analysis"],
-        reasoning_trace=processed["reasoning_trace"]
+        reasoning_trace=processed["reasoning_trace"],
+        config_snapshot=processed.get("config_snapshot"),
+        structured_telemetry=processed.get("structured_telemetry"),
+        timeline_events=processed.get("timeline_events"),
     )
 
     created = db.get_report_by_id(report_id)
@@ -232,7 +242,10 @@ async def upload_report_stream(
                         chart_df=processed["chart_df"],
                         history_df=processed["history_df"],
                         initial_analysis=processed["initial_analysis"],
-                        reasoning_trace=processed["reasoning_trace"]
+                        reasoning_trace=processed["reasoning_trace"],
+                        config_snapshot=processed.get("config_snapshot"),
+                        structured_telemetry=processed.get("structured_telemetry"),
+                        timeline_events=processed.get("timeline_events"),
                     )
                     created = db.get_report_by_id(report_id)
                     if not created:
@@ -406,7 +419,10 @@ def diagnose_report(report_id: int, req: schemas.DiagnosisRequest):
         k: schemas.ScopeAnalysisDetail(
             text=v.get("text", ""),
             trace=v.get("trace", ""),
-            updated_at=_to_iso(v.get("updated_at"))
+            updated_at=_to_iso(v.get("updated_at")),
+            mode=v.get("mode", "one_shot"),
+            session_id=v.get("session_id"),
+            qa_rounds=v.get("qa_rounds"),
         )
         for k, v in raw_analyses.items() if isinstance(v, dict)
     }
@@ -674,7 +690,12 @@ def post_thread_message(thread_id: int, req: schemas.MessageCreateRequest):
                 n_end=n_e
             )
             active_inv = db.get_latest_device_profile()
-            inv_sum = parser.get_inventory_summary_for_llm(active_inv.get("parsed_data", {})) if active_inv else ""
+            inv_sum = parser.format_bugreport_config_for_llm(
+                rep.get("config_snapshot"),
+                fallback_profile=active_inv.get("parsed_data", {}) if active_inv else None,
+                report_timestamp=rep.get("timestamp_str"),
+                fallback_profile_timestamp=active_inv.get("updated_at") if active_inv else None,
+            )
             active_routers = db.get_active_wifi_routers()
             r_sum = parser.format_router_context_for_llm(active_routers)
             full_tel = summary_compact
@@ -857,6 +878,16 @@ def get_settings():
         llm_api_base=api_base,
         gemini_key_set=bool(os.getenv("GEMINI_API_KEY") or db.get_setting("gemini_api_key") or (prov == "Google Gemini" and api_key)),
         openrouter_key_set=bool(os.getenv("OPENROUTER_API_KEY") or db.get_setting("openrouter_api_key") or (prov == "OpenRouter" and api_key)),
+        openai_key_set=bool(os.getenv("OPENAI_API_KEY") or db.get_setting("openai_api_key") or (prov == "OpenAI" and api_key)),
+        anthropic_key_set=bool(os.getenv("ANTHROPIC_API_KEY") or db.get_setting("anthropic_api_key") or (prov == "Anthropic" and api_key)),
+        groq_key_set=bool(os.getenv("GROQ_API_KEY") or db.get_setting("groq_api_key") or (prov == "Groq" and api_key)),
+        agent_llm_provider=db.get_setting("agent_llm_provider", ""),
+        agent_llm_model=db.get_setting("agent_llm_model", ""),
+        compactor_llm_provider=db.get_setting("compactor_llm_provider", ""),
+        compactor_llm_model=db.get_setting("compactor_llm_model", ""),
+        agent_autonomy_mode=agent_tools.get_autonomy_mode(),
+        agent_tool_policies=agent_tools.get_saved_tool_policies(),
+        agent_context_soft_budget=int(db.get_setting("agent_context_soft_budget", "16000")),
         sidebar_collapsed=db.get_setting("sidebar_collapsed", "false").lower() == "true",
         sidebar_width=int(db.get_setting("sidebar_width", "320")),
         providers=providers_list
@@ -899,6 +930,41 @@ def update_settings(req: schemas.SettingsUpdateRequest):
         db.set_setting("openrouter_api_key", req.openrouter_api_key)
         if (req.active_llm_provider or db.get_setting("llm_provider")) == "OpenRouter":
             db.set_setting("llm_api_key", req.openrouter_api_key)
+    if req.openai_api_key is not None:
+        db.set_setting("openai_api_key", req.openai_api_key)
+        if (req.active_llm_provider or db.get_setting("llm_provider")) == "OpenAI":
+            db.set_setting("llm_api_key", req.openai_api_key)
+    if req.anthropic_api_key is not None:
+        db.set_setting("anthropic_api_key", req.anthropic_api_key)
+        if (req.active_llm_provider or db.get_setting("llm_provider")) == "Anthropic":
+            db.set_setting("llm_api_key", req.anthropic_api_key)
+    if req.groq_api_key is not None:
+        db.set_setting("groq_api_key", req.groq_api_key)
+        if (req.active_llm_provider or db.get_setting("llm_provider")) == "Groq":
+            db.set_setting("llm_api_key", req.groq_api_key)
+
+    if req.agent_llm_provider is not None:
+        db.set_setting("agent_llm_provider", req.agent_llm_provider)
+    if req.agent_llm_model is not None:
+        a_prov = req.agent_llm_provider if req.agent_llm_provider is not None else (db.get_setting("agent_llm_provider", "") or db.get_setting("llm_provider", "Google Gemini"))
+        norm_a = llm_manager.save_custom_model(a_prov, req.agent_llm_model) if req.agent_llm_model.strip() else ""
+        db.set_setting("agent_llm_model", norm_a)
+    if req.compactor_llm_provider is not None:
+        db.set_setting("compactor_llm_provider", req.compactor_llm_provider)
+    if req.compactor_llm_model is not None:
+        c_prov = req.compactor_llm_provider if req.compactor_llm_provider is not None else (db.get_setting("compactor_llm_provider", "") or db.get_setting("llm_provider", "Google Gemini"))
+        norm_c = llm_manager.save_custom_model(c_prov, req.compactor_llm_model) if req.compactor_llm_model.strip() else ""
+        db.set_setting("compactor_llm_model", norm_c)
+    if req.agent_autonomy_mode is not None and req.agent_autonomy_mode in ("supervised", "balanced", "full_auto"):
+        db.set_setting("agent_autonomy_mode", req.agent_autonomy_mode)
+    if req.agent_tool_policies is not None:
+        cur = agent_tools.get_saved_tool_policies()
+        for k, v in req.agent_tool_policies.items():
+            if k in agent_tools.TOOL_REGISTRY and v in ("auto", "ask", "disabled"):
+                cur[k] = v
+        db.set_setting("agent_tool_policies", json.dumps(cur))
+    if req.agent_context_soft_budget is not None:
+        db.set_setting("agent_context_soft_budget", str(max(4000, min(200000, req.agent_context_soft_budget))))
 
     return get_settings()
 
@@ -1408,6 +1474,186 @@ def get_accounting_dashboard():
         by_thread=db.get_token_summary_by_thread(),
         over_time=db.get_token_summary_over_time()
     )
+
+
+# --- Backfill, Interactive Agentic Investigation & Agent Brain ---
+
+@app.post("/api/v1/reports/backfill")
+def backfill_reports_endpoint(req: schemas.BackfillRequest):
+    return backfill_reports.backfill_existing_reports(
+        search_dir=req.search_dir,
+        limit=req.limit,
+        backup=req.backup,
+    )
+
+
+@app.get("/api/v1/agent/tools")
+def get_agent_tools_endpoint():
+    return {
+        "autonomy_mode": agent_tools.get_autonomy_mode(),
+        "tools": agent_tools.list_tools_with_policies(),
+    }
+
+
+@app.post("/api/v1/reports/{report_id}/agent/start")
+def start_agent_investigation_endpoint(report_id: int, req: schemas.AgentStartRequest):
+    rep = db.get_report_by_id(report_id)
+    if not rep:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return StreamingResponse(
+        agent_service.start_investigation_stream(
+            report_id=report_id,
+            scope=req.scope,
+            custom_start=req.custom_start,
+            custom_end=req.custom_end,
+            tool_policy_overrides=req.tool_policy_overrides,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/v1/agent/sessions/{session_id}/answer")
+def answer_agent_session_endpoint(session_id: int, req: schemas.AgentAnswerRequest):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    answers = [a.model_dump() for a in req.answers]
+    return StreamingResponse(
+        agent_service.submit_answers_stream(
+            session_id=session_id,
+            answers=answers,
+            force_finalize=req.force_finalize,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/v1/agent/sessions/{session_id}/approve-tool")
+def approve_agent_tool_endpoint(session_id: int, req: schemas.AgentApproveToolRequest):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    if req.decision not in ("allow_once", "always_allow", "deny"):
+        raise HTTPException(status_code=400, detail="Invalid decision.")
+    return StreamingResponse(
+        agent_service.approve_tool_stream(session_id=session_id, decision=req.decision),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/v1/agent/sessions/{session_id}/compact")
+def compact_agent_session_endpoint(session_id: int):
+    try:
+        return agent_service.compact_session_context(session_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/v1/agent/sessions/{session_id}/summarize")
+def summarize_agent_session_endpoint(session_id: int):
+    try:
+        return agent_service.summarize_session_findings(session_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=llm_manager.parse_llm_error(e))
+
+
+@app.get("/api/v1/reports/{report_id}/agent/sessions")
+def list_report_agent_sessions(report_id: int):
+    return db.get_agent_sessions_for_report(report_id)
+
+
+@app.get("/api/v1/agent/sessions/{session_id}")
+def get_agent_session_endpoint(session_id: int):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    return sess
+
+
+@app.delete("/api/v1/agent/sessions/{session_id}")
+def delete_agent_session_endpoint(session_id: int):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    db.delete_agent_session(session_id)
+    return {"deleted": True, "id": session_id}
+
+
+@app.get("/api/v1/agent/brain")
+def get_agent_brain_endpoint(
+    device_key: Optional[str] = None,
+    category: Optional[str] = None,
+    status: str = "active",
+    q: str = "",
+):
+    if q.strip() and device_key:
+        memories = agent_brain.search_brain(
+            device_key=device_key,
+            query=q.strip(),
+            category=category or None,
+            include_archived=(status in ("all", "archived")),
+            limit=50,
+        )
+    else:
+        memories = db.list_agent_memory(device_key=device_key or None, category=category or None, status=status)
+        if q.strip():
+            ql = q.strip().lower()
+            memories = [m for m in memories if ql in (m.get("entity_key", "").lower() + " " + m.get("summary", "").lower())]
+
+    cards = [db.get_device_brain_card(device_key)] if device_key else db.get_device_brain_card()
+    cards = [c for c in cards if c]
+    return {
+        "cards": cards,
+        "memories": memories,
+        "total_count": len(memories),
+    }
+
+
+@app.post("/api/v1/agent/brain")
+def create_agent_brain_memory(req: schemas.BrainMemoryCreateRequest):
+    return agent_brain.upsert_memory(
+        device_key=req.device_key,
+        category=req.category,
+        entity_key=req.entity_key,
+        summary=req.summary,
+        confidence=req.confidence,
+        pinned=req.pinned,
+    )
+
+
+@app.put("/api/v1/agent/brain/{memory_id}")
+def update_agent_brain_memory(memory_id: int, req: schemas.BrainMemoryUpdateRequest):
+    existing = db.get_agent_memory_by_id(memory_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Brain memory entry not found.")
+    updated = db.update_agent_memory_row(
+        memory_id=memory_id,
+        summary=req.summary,
+        status=req.status,
+        pinned=req.pinned,
+    )
+    agent_brain.rebuild_core_device_card(existing["device_key"])
+    return updated
+
+
+@app.delete("/api/v1/agent/brain/{memory_id}")
+def delete_agent_brain_memory(memory_id: int):
+    existing = db.get_agent_memory_by_id(memory_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Brain memory entry not found.")
+    db.delete_agent_memory_row(memory_id)
+    agent_brain.rebuild_core_device_card(existing["device_key"])
+    return {"deleted": True, "id": memory_id}
+
+
+@app.post("/api/v1/agent/brain/compact")
+def compact_agent_brain_endpoint(req: schemas.BrainCompactRequest):
+    return agent_brain.compact_brain(device_key=req.device_key, force=req.force)
 
 
 # --- Static Files & SPA Catch-All Route ---

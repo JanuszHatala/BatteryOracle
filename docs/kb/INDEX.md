@@ -22,7 +22,8 @@
 
 - **Backend API & SPA Host:** [`api_server.py`](../../api_server.py) serves REST/streaming endpoints under `/api/v1/*` and compiled React static assets from `static/` on port `8088`, validated by [`schemas.py`](../../schemas.py).
 - **Parsing & Telemetry Slicing:** [`parser.py`](../../parser.py) and [`telemetry_service.py`](../../telemetry_service.py) extract UID maps, `batterystats` power/wakelock data, discharge timelines, and scope-bounded KPIs.
-- **Persistence:** [`db.py`](../../db.py) manages 8 SQLite tables (`BATTERY_ORACLE_DB_PATH`, defaulting to `data/battery_oracle.db` or `battery_oracle.db`) with non-destructive startup column checks.
-- **AI & Web Intelligence:** [`llm_manager.py`](../../llm_manager.py) orchestrates LiteLLM providers, prompt templates, live model probing, and token/cost accounting; [`web_search.py`](../../web_search.py) runs DuckDuckGo (`ddgs`) package lookups.
+- **Persistence:** [`db.py`](../../db.py) manages 11 SQLite tables (`BATTERY_ORACLE_DB_PATH`, defaulting to `data/battery_oracle.db` or `battery_oracle.db`) with non-destructive startup column checks.
+- **AI & Web Intelligence:** [`llm_manager.py`](../../llm_manager.py) orchestrates 3-role multi-provider LiteLLM routing (`primary`, `agent`, `compactor`), prompt templates, live model probing, and token/cost accounting; [`web_search.py`](../../web_search.py) runs DuckDuckGo (`ddgs`) package & battery-knowledge lookups.
+- **Interactive Agent & Brain:** [`agent_service.py`](../../agent_service.py), [`agent_tools.py`](../../agent_tools.py), and [`agent_brain.py`](../../agent_brain.py) power SSE multi-round investigations, configurable tool autonomy, context compaction, and two-tier OS-revert memory.
 - **Frontend SPA:** [`frontend/src/App.tsx`](../../frontend/src/App.tsx) hosts 5 workspace views (`single`, `compare`, `profile`, `master`, `accounting`) and a 3-state AI chat layout (`split`, `stacked`, `floating`).
 - **Legacy Archive:** [`legacy/`](../../legacy/) preserves the retired Streamlit 1.0 app (`app.py`, `run_legacy.sh`) for reference only.

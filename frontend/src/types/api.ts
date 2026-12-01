@@ -14,6 +14,9 @@ export interface ScopeAnalysisDetail {
   text: string;
   trace?: string;
   updated_at?: string;
+  mode?: 'one_shot' | 'interactive';
+  session_id?: number | null;
+  qa_rounds?: number | null;
 }
 
 export interface ReportDetail {
@@ -55,6 +58,11 @@ export interface KpiMetrics {
   duration_hrs: number;
   rate_per_hr: number;
   status: string;
+  charging_detected?: boolean;
+  cumulative_discharge_pct?: number;
+  screen_on_minutes?: number;
+  screen_off_drop_pct?: number;
+  screen_off_rate_per_hr?: number;
 }
 
 export interface TelemetryResponse {
@@ -147,6 +155,16 @@ export interface Settings {
   llm_api_base?: string;
   gemini_key_set: boolean;
   openrouter_key_set: boolean;
+  openai_key_set?: boolean;
+  anthropic_key_set?: boolean;
+  groq_key_set?: boolean;
+  agent_llm_provider?: string;
+  agent_llm_model?: string;
+  compactor_llm_provider?: string;
+  compactor_llm_model?: string;
+  agent_autonomy_mode?: 'supervised' | 'balanced' | 'full_auto';
+  agent_tool_policies?: Record<string, 'auto' | 'ask' | 'disabled'>;
+  agent_context_soft_budget?: number;
   sidebar_collapsed?: boolean;
   sidebar_width?: number;
   providers?: ProviderPresetInfo[];
@@ -306,4 +324,138 @@ export interface UploadProgressEvent {
   progress?: number;
   message?: string;
   report?: ReportDetail;
+}
+
+export interface AgentToolInfo {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  requires_network: boolean;
+  default_policy: 'auto' | 'ask' | 'disabled';
+  policy: 'auto' | 'ask' | 'disabled';
+}
+
+export interface AgentQuestion {
+  id: string;
+  topic: string;
+  question: string;
+  why_asking?: string;
+  options?: string[];
+  allow_free_text?: boolean;
+}
+
+export interface AgentAnswerItem {
+  question_id: string;
+  question?: string;
+  answer: string;
+  notes?: string;
+}
+
+export interface ContextStats {
+  buckets: {
+    system_tools: number;
+    telemetry_digest: number;
+    agent_brain: number;
+    working_digest: number;
+    tool_outputs: number;
+    qa_history: number;
+  };
+  total_used: number;
+  soft_budget: number;
+  model_context_limit: number;
+  usage_pct_of_budget: number;
+  usage_pct_of_model: number;
+}
+
+export interface AgentSession {
+  id: number;
+  report_id: number;
+  scope: string;
+  status: string;
+  provider_used?: string;
+  model_used?: string;
+  tool_policies?: Record<string, 'auto' | 'ask' | 'disabled'>;
+  trace: Array<Record<string, any>>;
+  qa_history: Array<{ round: number; answers: AgentAnswerItem[]; compacted?: boolean }>;
+  pending_questions: AgentQuestion[];
+  pending_tool_approval?: { tool?: string; args?: Record<string, any>; thought?: string };
+  working_digest?: string;
+  findings_summary?: string;
+  context_stats?: ContextStats;
+  final_report_md?: string;
+  memory_updates?: Array<Record<string, any>>;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AgentStreamEvent {
+  type:
+    | 'session_created'
+    | 'step'
+    | 'tool_start'
+    | 'tool_result'
+    | 'tool_approval_required'
+    | 'questions'
+    | 'context_compacted'
+    | 'completed'
+    | 'error';
+  session_id?: number;
+  provider?: string;
+  model?: string;
+  message?: string;
+  tool?: string;
+  args?: Record<string, any>;
+  thought?: string;
+  preview?: string;
+  questions?: AgentQuestion[];
+  findings_so_far?: string;
+  round?: number;
+  before?: number;
+  after?: number;
+  report_markdown?: string;
+  memory_updates?: Array<Record<string, any>>;
+  context_stats?: ContextStats;
+  session?: AgentSession;
+  detail?: any;
+}
+
+export interface AgentMemoryItem {
+  id: number;
+  device_key: string;
+  category: string;
+  entity_key: string;
+  summary: string;
+  evidence: Record<string, any>;
+  status: 'active' | 'resolved' | 'archived';
+  confidence: number;
+  occurrence_count: number;
+  pinned: number;
+  first_seen_report_id?: number | null;
+  last_seen_report_id?: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DeviceBrainCard {
+  device_key: string;
+  card_markdown: string;
+  token_estimate: number;
+  active_memory_count: number;
+  updated_at?: string;
+}
+
+export interface AgentBrainResponse {
+  cards: DeviceBrainCard[];
+  memories: AgentMemoryItem[];
+  total_count: number;
+}
+
+export interface BackfillResponse {
+  backup_path?: string | null;
+  scanned: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+  profiles_updated: number;
 }

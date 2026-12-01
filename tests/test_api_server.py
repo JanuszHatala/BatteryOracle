@@ -608,3 +608,61 @@ All partial wake locks:
     assert "Night Scope Specific AI Diagnosis" in content_md
     assert "Isolated overnight drain assessment." in content_md
 
+
+def test_agent_tools_brain_and_multi_role_settings_endpoints(client):
+    # 1. Tools endpoint
+    res_t = client.get("/api/v1/agent/tools")
+    assert res_t.status_code == 200
+    t_data = res_t.json()
+    assert t_data["autonomy_mode"] == "balanced"
+    assert any(t["id"] == "web_search" for t in t_data["tools"])
+
+    # 2. Multi-role settings update
+    res_s = client.post("/api/v1/settings", json={
+        "agent_llm_provider": "OpenRouter",
+        "agent_llm_model": "anthropic/claude-3.5-sonnet",
+        "compactor_llm_provider": "Google Gemini",
+        "compactor_llm_model": "gemini-3.5-flash-lite",
+        "agent_autonomy_mode": "full_auto",
+        "agent_tool_policies": {"web_search": "auto"},
+        "agent_context_soft_budget": 20000,
+    })
+    assert res_s.status_code == 200
+    s_data = res_s.json()
+    assert s_data["agent_llm_provider"] == "OpenRouter"
+    assert s_data["agent_autonomy_mode"] == "full_auto"
+    assert s_data["agent_context_soft_budget"] == 20000
+
+    # 3. Brain CRUD + Compact
+    res_c = client.post("/api/v1/agent/brain", json={
+        "device_key": "Google Blazer",
+        "category": "user_preference",
+        "entity_key": "pkg:online.hatala.whereami",
+        "summary": "Keep Whereami whitelisted",
+        "pinned": True,
+    })
+    assert res_c.status_code == 200
+    mem_id = res_c.json()["id"]
+
+    res_g = client.get("/api/v1/agent/brain?device_key=Google+Blazer")
+    assert res_g.status_code == 200
+    assert res_g.json()["total_count"] == 1
+    assert len(res_g.json()["cards"]) == 1
+
+    res_u = client.put(f"/api/v1/agent/brain/{mem_id}", json={"summary": "Keep Whereami whitelisted (pinned)"})
+    assert res_u.status_code == 200
+    assert "pinned" in res_u.json()["summary"]
+
+    res_cmp = client.post("/api/v1/agent/brain/compact", json={"device_key": "Google Blazer", "force": True})
+    assert res_cmp.status_code == 200
+    assert res_cmp.json()["after_count"] == 1
+
+    res_del = client.delete(f"/api/v1/agent/brain/{mem_id}")
+    assert res_del.status_code == 200
+    assert res_del.json()["deleted"] is True
+
+    # 4. Backfill endpoint on empty DB
+    res_bf = client.post("/api/v1/reports/backfill", json={"search_dir": ".", "limit": 1, "backup": False})
+    assert res_bf.status_code == 200
+    assert res_bf.json()["scanned"] == 0
+

@@ -1,11 +1,12 @@
 # Implemented Features
 
 ## 1. Bugreport Ingestion & Telemetry Parsing
-- **What it does:** Accepts Android bugreport `.zip` archives or `.txt` dumps, extracts UID-to-package mappings, `Estimated Power Use`, `Partial Wakelocks`, device info, and battery discharge history, and optionally triggers an initial AI diagnosis.
-- **Key files:** [`telemetry_service.py`](../../telemetry_service.py), [`parser.py`](../../parser.py), [`api_server.py`](../../api_server.py), [`frontend/src/components/reports/UploadModal.tsx`](../../frontend/src/components/reports/UploadModal.tsx)
+- **What it does:** Accepts Android bugreport `.zip` archives or `.txt` dumps, extracts protected system UID mappings, exact 1x `Estimated Power Use` (`global_hardware`, `screen_off_hardware`, per-app `fg`/`bg`/`fgs`/`cached` breakdowns), `Partial Wakelocks`, `All wakeup reasons`, point-in-time device configuration (`appops`, `deviceidle`, `usagestats` standby buckets, `settings`, `netpolicy`), compact `Battery History` timeline events, and charging-aware KPIs.
+- **Key files:** [`telemetry_service.py`](../../telemetry_service.py), [`parser.py`](../../parser.py), [`backfill_reports.py`](../../backfill_reports.py), [`api_server.py`](../../api_server.py), [`frontend/src/components/reports/UploadModal.tsx`](../../frontend/src/components/reports/UploadModal.tsx)
 - **Behavior / Edge cases:**
-  - Supports standard upload (`/api/v1/reports/upload`) and streaming progress upload (`/api/v1/reports/upload-stream`).
-  - Users can preview and edit the report display name during import.
+  - Supports standard upload (`/api/v1/reports/upload`), streaming progress upload (`/api/v1/reports/upload-stream`), and idempotent local archive backfill (`POST /api/v1/reports/backfill` / `backfill_reports.py`).
+  - System shared UIDs (`0`, `1000`, `1001`, etc.) are protected from being overwritten by shared packages like `com.android.location.fused`.
+  - Bugreport-native `config_snapshot` is primary ground truth for AppOps/Doze/Settings; manual Device Profiles serve as fallback with staleness warning when >7 days apart.
   - Deduplicates/identifies files by SHA-256 hash (`file_hash` in `reports`); empty files or zip archives without `.txt` dumps fail cleanly instead of crashing.
 
 ## 2. Multi-Scope Telemetry Workspace & Charts
@@ -58,3 +59,10 @@
 - **Behavior / Edge cases:**
   - Exposes port `8088` with healthcheck on `/api/v1/health` and SQLite persistence at `/app/data/battery_oracle.db`.
   - `.github/workflows/docker-publish.yml` publishes images to `ghcr.io/januszhatala/batteryoracle` on `main` pushes and `v*.*.*` tags.
+
+## 9. Interactive Agentic Investigation, Autonomy & Two-Tier Agent Brain
+- **What it does:** Adds an adaptive multi-round Interactive Investigation workflow inside `DiagnosisCard` alongside One-Shot Diagnosis, powered by temporal awareness, progressive-disclosure telemetry, a configurable DB/Web tool registry with 3-level autonomy (`supervised` / `balanced` / `full_auto`), live context occupancy tracking (`/compact`, `/summarize`, auto-compaction), 3-role multi-provider routing (`Primary`, `Agent`, `Compactor`), and a self-optimizing two-tier Agent Brain that detects Android OS setting reverts across bugreports.
+- **Key files:** [`agent_service.py`](../../agent_service.py), [`agent_tools.py`](../../agent_tools.py), [`agent_brain.py`](../../agent_brain.py), [`web_search.py`](../../web_search.py), [`frontend/src/components/workspace/InteractiveInvestigationPanel.tsx`](../../frontend/src/components/workspace/InteractiveInvestigationPanel.tsx), [`frontend/src/components/profiles/AgentBrainPanel.tsx`](../../frontend/src/components/profiles/AgentBrainPanel.tsx)
+- **Behavior / Edge cases:**
+  - Tier-1 Core Device Card is capped at `<= 450` estimated tokens; Tier-2 `agent_memory` is queried lazily via `search_brain` and auto-compacts when active rows exceed 40.
+  - Final interactive reports are persisted to `reports.analyses_json[scope]` with `mode: "interactive"`.

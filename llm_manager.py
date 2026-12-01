@@ -162,8 +162,13 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * State that commands require ADB installed on the computer and the Android device connected with USB Debugging enabled in Developer Options.
      * Explain that commands can be executed directly from their desktop terminal (Terminal / PowerShell) with the provided `adb shell <command>` syntax, OR they can enter `adb shell` once for an interactive shell and paste commands without the prefix.
    - CODE FORMATTING MANDATE: NEVER format executable ADB commands, shell scripts, or JSON configurations as inline code backticks (`...`). ALWAYS format all CLI / ADB commands inside dedicated fenced code blocks with explicit language tags (```bash). Place related commands on separate lines within the code block for easy 1-click copying.
+   - VALID SHELL QUOTING: NEVER nest `adb shell` inside an already-quoted `adb shell "..."` command (e.g. `adb shell "pm path pkg && cmd appops set pkg ..."` is valid; `adb shell "pm path pkg && adb shell cmd appops ..."` is INVALID).
 
-7. MANDATORY TRADE-OFF & USABILITY WARNINGS:
+7. UNIT INTEGRITY (NEVER CONFLATE mAh WITH WAKEUP COUNTS):
+   - All figures in Estimated Power Use (e.g. `mobile_radio: 95.0 mAh`, `wifi: 58.6 mAh`, `gnss: 1.74 mAh`) are **energy in mAh (milliampere-hours)**, NEVER wakeup counts or session counts.
+   - Only report wakeup/execution counts from `VERIFIED TIMELINE ACTIVITY` or `Partial Wakelocks` (`N times` / `N wakeups` / `N executions`).
+
+8. MANDATORY TRADE-OFF & USABILITY WARNINGS:
    - For EVERY proposed optimization, you MUST explicitly state the comfort/usability trade-off:
      * Format: `⚠️ Usability & Comfort Impact: [Specific consequence, e.g. delayed smartwatch sync, photo backup paused until app launch, missed instant notifications]`.
    - Acknowledge when hardware realities (e.g. dual SIMs, weak cellular reception, active Bluetooth peripherals) make the ideal `< 0.6%/hr` standby rate physically unachievable, and estimate the lowest realistic baseline.
@@ -243,7 +248,10 @@ CRITICAL INSTRUCTIONS:
 - Ground all answers strictly in the provided bugreport telemetry, component mAh figures, active device configuration, and known WiFi router environment.
 - NEVER refer to an application solely by a raw UID code ('u0a...'), and NEVER invent generic placeholder names like 'Social App' or 'Sync App'. Always state the real human-readable app name and package (e.g. 'Instagram (com.instagram.android)').
 - Only blame apps that show proven battery drain or wakelock activity in the active telemetry.
-- If an app or system setting is already restricted/disabled in the audited device profile, NEVER tell the user to restrict or disable it again. Instead, explain why it still consumed energy (FGS, FCM, network keep-alives) and propose alternative avenues.
+- If an app or system setting is already restricted/disabled in the audited device profile or point-in-time bugreport config, NEVER tell the user to restrict or disable it again. Instead, explain why it still consumed energy (FGS, high-priority FCM, network keep-alives, or `mobile_data_always_on=1`) and propose alternative avenues.
+- EPISTEMIC HONESTY: Be transparent about what is directly observed in the extracted bugreport config/telemetry vs what was not extracted. Never invent explanations or claim a setting is off if the bugreport config shows it is on.
+- UNIT INTEGRITY: Never confuse `mAh` energy values with wakeup counts or session counts.
+- VALID SHELL QUOTING: Never nest `adb shell` inside `adb shell "..."`.
 - If the user has active WiFi router profiles registered, reference their router model and firmware settings when Wi-Fi sleep or DTIM is discussed.
 - Dynamically adapt settings navigation and advice to the specific device model and OS version detected in the context. Do not make generic or hardcoded brand assumptions.
 - For every proposed change, explicitly highlight the `⚠️ Usability & Comfort Impact`.
@@ -537,7 +545,7 @@ def resolve_api_base(provider=None, explicit_base=None):
     return preset.get("default_base")
 
 def get_active_config():
-    """Retrieve active LLM configuration from database with fallback to environment."""
+    """Retrieve active Primary LLM configuration from database with fallback to environment."""
     provider = db.get_setting("llm_provider", "Google Gemini")
     
     preset = PROVIDER_PRESETS.get(provider, PROVIDER_PRESETS["Google Gemini"])
@@ -553,6 +561,79 @@ def get_active_config():
         "api_key": api_key or "",
         "api_base": api_base or None
     }
+
+
+def get_role_config(role: str = "primary", provider_override: str = None, model_override: str = None):
+    """Resolve provider, model, API key, and API base for 'primary', 'agent', or 'compactor' role."""
+    primary = get_active_config()
+    norm_role = (role or "primary").lower().strip()
+
+    if norm_role == "agent":
+        r_prov = (provider_override or db.get_setting("agent_llm_provider", "") or "").strip() or primary["provider"]
+        r_model = (model_override or db.get_setting("agent_llm_model", "") or "").strip()
+    elif norm_role == "compactor":
+        r_prov = (provider_override or db.get_setting("compactor_llm_provider", "") or "").strip() or primary["provider"]
+        r_model = (model_override or db.get_setting("compactor_llm_model", "") or "").strip()
+    else:
+        r_prov = (provider_override or "").strip() or primary["provider"]
+        r_model = (model_override or "").strip() or primary["model"]
+
+    if not r_model:
+        if r_prov == primary["provider"]:
+            r_model = primary["model"]
+        else:
+            r_model = PROVIDER_PRESETS.get(r_prov, {}).get("default_model", primary["model"])
+
+    r_model = normalize_model_name(r_prov, r_model)
+    api_key = resolve_api_key(r_prov)
+    api_base = resolve_api_base(r_prov)
+    return {
+        "role": norm_role,
+        "provider": r_prov,
+        "model": r_model,
+        "api_key": api_key or "",
+        "api_base": api_base or None,
+    }
+
+
+def estimate_tokens(text_or_messages) -> int:
+    """Fast deterministic token estimator (~4 chars per token) for live context occupancy tracking."""
+    if not text_or_messages:
+        return 0
+    if isinstance(text_or_messages, str):
+        return max(1, len(text_or_messages) // 4)
+    if isinstance(text_or_messages, list):
+        total_chars = 0
+        for item in text_or_messages:
+            if isinstance(item, dict):
+                total_chars += len(str(item.get("content", ""))) + 16
+            else:
+                total_chars += len(str(item))
+        return max(1, total_chars // 4)
+    return max(1, len(str(text_or_messages)) // 4)
+
+
+def get_model_context_limit(model_id: str) -> int:
+    """Resolve max input context window for a model via LiteLLM with safe fallbacks."""
+    if not model_id:
+        return 128000
+    try:
+        info = litellm.get_model_info(model_id)
+        max_in = info.get("max_input_tokens") or info.get("max_tokens")
+        if isinstance(max_in, int) and max_in > 0:
+            return max_in
+    except Exception:
+        pass
+    low = model_id.lower()
+    if "gemini" in low:
+        return 1000000
+    if "claude" in low:
+        return 200000
+    if "gpt-4o" in low or "gpt-4.1" in low:
+        return 128000
+    if "llama-3.3" in low or "deepseek" in low:
+        return 128000
+    return 128000
 
 def test_connection(model, api_key=None, api_base=None, provider=None):
     """Send a lightweight test ping to verify credentials and model connectivity."""
@@ -867,9 +948,17 @@ def _should_retry_llm_error(exc: BaseException) -> bool:
     retry=lambda retry_state: _should_retry_llm_error(retry_state.outcome.exception()) if retry_state.outcome and retry_state.outcome.failed else False,
     reraise=True
 )
-def call_llm_tracked(messages, report_id=None, thread_id=None, action_type="chat"):
-    """Execute LLM completion with automatic token and cost accounting saved to SQLite."""
-    cfg = get_active_config()
+def call_llm_tracked(
+    messages,
+    report_id=None,
+    thread_id=None,
+    action_type="chat",
+    role="primary",
+    model_override=None,
+    provider_override=None,
+):
+    """Execute LLM completion with role-based multi-provider routing and automatic token/cost accounting."""
+    cfg = get_role_config(role=role, provider_override=provider_override, model_override=model_override)
     model = cfg["model"]
     provider = cfg["provider"]
     api_key = cfg["api_key"]

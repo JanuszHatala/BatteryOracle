@@ -59,6 +59,12 @@ def init_db():
         cursor.execute("ALTER TABLE reports ADD COLUMN analysis_updated_at TEXT DEFAULT NULL")
     if "analyses_json" not in r_cols:
         cursor.execute("ALTER TABLE reports ADD COLUMN analyses_json TEXT DEFAULT '{}'")
+    if "config_snapshot_json" not in r_cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN config_snapshot_json TEXT DEFAULT '{}'")
+    if "structured_telemetry_json" not in r_cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN structured_telemetry_json TEXT DEFAULT '{}'")
+    if "timeline_events_json" not in r_cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN timeline_events_json TEXT DEFAULT '[]'")
     
     # 2. Chat Threads table
     cursor.execute("""
@@ -172,6 +178,69 @@ def init_db():
         )
     """)
 
+    # 9. Interactive Agent Sessions table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS agent_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            report_id INTEGER NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'night',
+            custom_start TEXT DEFAULT NULL,
+            custom_end TEXT DEFAULT NULL,
+            status TEXT NOT NULL DEFAULT 'investigating',
+            provider_used TEXT DEFAULT '',
+            model_used TEXT DEFAULT '',
+            tool_policies_json TEXT DEFAULT '{}',
+            trace_json TEXT DEFAULT '[]',
+            qa_history_json TEXT DEFAULT '[]',
+            pending_questions_json TEXT DEFAULT '[]',
+            pending_tool_approval_json TEXT DEFAULT '{}',
+            working_digest TEXT DEFAULT '',
+            findings_summary TEXT DEFAULT '',
+            context_stats_json TEXT DEFAULT '{}',
+            final_report_md TEXT DEFAULT '',
+            memory_updates_json TEXT DEFAULT '[]',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(report_id) REFERENCES reports(id) ON DELETE CASCADE
+        )
+    """)
+    cursor.execute("PRAGMA table_info(agent_sessions)")
+    as_cols = [col["name"] for col in cursor.fetchall()]
+    if "findings_summary" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN findings_summary TEXT DEFAULT ''")
+
+    # 10. Tier-2 Long-Term Agent Brain Memory table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS agent_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_key TEXT NOT NULL,
+            category TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            evidence_json TEXT DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'active',
+            confidence REAL DEFAULT 0.85,
+            occurrence_count INTEGER DEFAULT 1,
+            pinned INTEGER DEFAULT 0,
+            first_seen_report_id INTEGER DEFAULT NULL,
+            last_seen_report_id INTEGER DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(device_key, category, entity_key)
+        )
+    """)
+
+    # 11. Tier-1 Compact Core Device Brain Cards table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS device_brain_cards (
+            device_key TEXT PRIMARY KEY,
+            card_markdown TEXT NOT NULL DEFAULT '',
+            token_estimate INTEGER DEFAULT 0,
+            active_memory_count INTEGER DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -179,13 +248,16 @@ def init_db():
 
 def save_report(file_hash, filename, custom_name, description, timestamp_str, device_info,
                 summary_text, chart_df, history_df, initial_analysis, reasoning_trace="", analysis_updated_at=None,
-                analyses_json=None):
+                analyses_json=None, config_snapshot=None, structured_telemetry=None, timeline_events=None):
     conn = get_connection()
     cursor = conn.cursor()
     
     chart_json = chart_df.to_json(orient='split') if chart_df is not None and not chart_df.empty else "{}"
     hist_json = history_df.to_json(orient='split', date_format='iso') if history_df is not None and not history_df.empty else "{}"
     now_str = analysis_updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cfg_json = json.dumps(config_snapshot or {}, default=str)
+    st_json = json.dumps(structured_telemetry or {}, default=str)
+    tl_json = json.dumps(timeline_events or [], default=str)
 
     if not analyses_json:
         init_map = {
@@ -202,11 +274,13 @@ def save_report(file_hash, filename, custom_name, description, timestamp_str, de
     cursor.execute("""
         INSERT INTO reports (
             file_hash, filename, custom_name, description, timestamp_str, device_info,
-            summary_text, chart_data_json, history_data_json, initial_analysis, reasoning_trace, analysis_updated_at, analyses_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            summary_text, chart_data_json, history_data_json, initial_analysis, reasoning_trace,
+            analysis_updated_at, analyses_json, config_snapshot_json, structured_telemetry_json, timeline_events_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         file_hash, filename, custom_name, description, timestamp_str, device_info,
-        summary_text, chart_json, hist_json, initial_analysis, reasoning_trace, now_str, analyses_json_str
+        summary_text, chart_json, hist_json, initial_analysis, reasoning_trace,
+        now_str, analyses_json_str, cfg_json, st_json, tl_json
     ))
     
     report_id = cursor.lastrowid
@@ -217,6 +291,38 @@ def save_report(file_hash, filename, custom_name, description, timestamp_str, de
     # Create default initial thread for this report
     create_thread(report_id, "General Diagnostics")
     return report_id
+
+
+def update_report_parsed_data(report_id, summary_text, chart_df, history_df,
+                              config_snapshot=None, structured_telemetry=None,
+                              timeline_events=None, device_info=None):
+    """Safely update parsed telemetry columns on an existing report without touching user metadata, analyses, or chats."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    chart_json = chart_df.to_json(orient='split') if chart_df is not None and not chart_df.empty else "{}"
+    hist_json = history_df.to_json(orient='split', date_format='iso') if history_df is not None and not history_df.empty else "{}"
+    cfg_json = json.dumps(config_snapshot or {}, default=str)
+    st_json = json.dumps(structured_telemetry or {}, default=str)
+    tl_json = json.dumps(timeline_events or [], default=str)
+
+    if device_info:
+        cursor.execute("""
+            UPDATE reports
+            SET summary_text = ?, chart_data_json = ?, history_data_json = ?,
+                config_snapshot_json = ?, structured_telemetry_json = ?, timeline_events_json = ?,
+                device_info = ?
+            WHERE id = ?
+        """, (summary_text, chart_json, hist_json, cfg_json, st_json, tl_json, device_info, report_id))
+    else:
+        cursor.execute("""
+            UPDATE reports
+            SET summary_text = ?, chart_data_json = ?, history_data_json = ?,
+                config_snapshot_json = ?, structured_telemetry_json = ?, timeline_events_json = ?
+            WHERE id = ?
+        """, (summary_text, chart_json, hist_json, cfg_json, st_json, tl_json, report_id))
+    conn.commit()
+    conn.close()
+    invalidate_report_cache(report_id)
 
 # In-memory report cache to prevent redundant heavy JSON parsing
 _REPORT_CACHE = {}
@@ -301,7 +407,7 @@ def update_report_night_window(report_id, start_dt, end_dt):
     conn.close()
     invalidate_report_cache(report_id)
 
-def update_report_analysis(report_id, analysis_text, reasoning_trace="", updated_at=None, scope="all"):
+def update_report_analysis(report_id, analysis_text, reasoning_trace="", updated_at=None, scope="all", meta=None):
     conn = get_connection()
     cursor = conn.cursor()
     now_str = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -325,11 +431,16 @@ def update_report_analysis(report_id, analysis_text, reasoning_trace="", updated
             }
 
     norm_scope = (scope or "all").lower().strip()
-    analyses[norm_scope] = {
+    entry = {
         "text": analysis_text,
         "trace": reasoning_trace or "",
         "updated_at": now_str
     }
+    if meta and isinstance(meta, dict):
+        for mk, mv in meta.items():
+            if mv is not None:
+                entry[mk] = mv
+    analyses[norm_scope] = entry
     new_analyses_json = json.dumps(analyses)
 
     if norm_scope == "all" or not row["initial_analysis"] or "pending" in str(row["initial_analysis"]).lower():
@@ -1088,4 +1199,308 @@ def _deserialize_report(report_dict):
         }
     report_dict["analyses"] = analyses
 
+    for src_col, dst_key, default_val in [
+        ("config_snapshot_json", "config_snapshot", {}),
+        ("structured_telemetry_json", "structured_telemetry", {}),
+        ("timeline_events_json", "timeline_events", []),
+    ]:
+        raw_v = report_dict.get(src_col)
+        if raw_v:
+            try:
+                report_dict[dst_key] = json.loads(raw_v)
+            except Exception:
+                report_dict[dst_key] = default_val
+        else:
+            report_dict[dst_key] = default_val
+
     return report_dict
+
+
+# --- Agent Sessions & Two-Tier Agent Brain CRUD ---
+
+def create_agent_session(
+    report_id,
+    scope="night",
+    custom_start=None,
+    custom_end=None,
+    provider_used="",
+    model_used="",
+    tool_policies=None,
+):
+    conn = get_connection()
+    cursor = conn.cursor()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("""
+        INSERT INTO agent_sessions (
+            report_id, scope, custom_start, custom_end, status,
+            provider_used, model_used, tool_policies_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'investigating', ?, ?, ?, ?, ?)
+    """, (
+        report_id, scope, custom_start, custom_end,
+        provider_used or "", model_used or "",
+        json.dumps(tool_policies or {}), now_str, now_str
+    ))
+    sid = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return get_agent_session(sid)
+
+
+def _deserialize_agent_session(row_dict):
+    for jcol, key, default_val in [
+        ("tool_policies_json", "tool_policies", {}),
+        ("trace_json", "trace", []),
+        ("qa_history_json", "qa_history", []),
+        ("pending_questions_json", "pending_questions", []),
+        ("pending_tool_approval_json", "pending_tool_approval", {}),
+        ("context_stats_json", "context_stats", {}),
+        ("memory_updates_json", "memory_updates", []),
+    ]:
+        raw = row_dict.get(jcol)
+        try:
+            row_dict[key] = json.loads(raw) if raw else default_val
+        except Exception:
+            row_dict[key] = default_val
+    return row_dict
+
+
+def get_agent_session(session_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM agent_sessions WHERE id = ?", (session_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return _deserialize_agent_session(dict(row)) if row else None
+
+
+def get_agent_sessions_for_report(report_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM agent_sessions WHERE report_id = ? ORDER BY updated_at DESC, id DESC", (report_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return [_deserialize_agent_session(dict(r)) for r in rows]
+
+
+def update_agent_session(session_id, **fields):
+    conn = get_connection()
+    cursor = conn.cursor()
+    json_map = {
+        "tool_policies": "tool_policies_json",
+        "trace": "trace_json",
+        "qa_history": "qa_history_json",
+        "pending_questions": "pending_questions_json",
+        "pending_tool_approval": "pending_tool_approval_json",
+        "context_stats": "context_stats_json",
+        "memory_updates": "memory_updates_json",
+    }
+    sets = []
+    vals = []
+    for k, v in fields.items():
+        if k in json_map:
+            sets.append(f"{json_map[k]} = ?")
+            vals.append(json.dumps(v, default=str))
+        elif k in ("status", "provider_used", "model_used", "working_digest", "findings_summary", "final_report_md", "scope", "custom_start", "custom_end"):
+            sets.append(f"{k} = ?")
+            vals.append(v)
+    if sets:
+        sets.append("updated_at = ?")
+        vals.append(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        vals.append(session_id)
+        cursor.execute(f"UPDATE agent_sessions SET {', '.join(sets)} WHERE id = ?", vals)
+        conn.commit()
+    conn.close()
+    return get_agent_session(session_id)
+
+
+def delete_agent_session(session_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM agent_sessions WHERE id = ?", (session_id,))
+    conn.commit()
+    conn.close()
+
+
+def list_agent_memory(device_key=None, category=None, status="active"):
+    conn = get_connection()
+    cursor = conn.cursor()
+    clauses = []
+    params = []
+    if device_key:
+        clauses.append("device_key = ?")
+        params.append(device_key)
+    if category:
+        clauses.append("category = ?")
+        params.append(category)
+    if status and status != "all":
+        clauses.append("status = ?")
+        params.append(status)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    cursor.execute(f"SELECT * FROM agent_memory {where} ORDER BY pinned DESC, occurrence_count DESC, updated_at DESC", params)
+    rows = cursor.fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["evidence"] = json.loads(d.get("evidence_json") or "{}")
+        except Exception:
+            d["evidence"] = {}
+        out.append(d)
+    return out
+
+
+def get_agent_memory_by_id(memory_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM agent_memory WHERE id = ?", (memory_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["evidence"] = json.loads(d.get("evidence_json") or "{}")
+    except Exception:
+        d["evidence"] = {}
+    return d
+
+
+def upsert_agent_memory_row(
+    device_key,
+    category,
+    entity_key,
+    summary,
+    evidence=None,
+    status="active",
+    confidence=0.85,
+    pinned=None,
+    report_id=None,
+):
+    conn = get_connection()
+    cursor = conn.cursor()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        "SELECT * FROM agent_memory WHERE device_key = ? AND category = ? AND entity_key = ?",
+        (device_key, category, entity_key),
+    )
+    existing = cursor.fetchone()
+    if existing:
+        ex = dict(existing)
+        try:
+            old_ev = json.loads(ex.get("evidence_json") or "{}")
+        except Exception:
+            old_ev = {}
+        merged_ev = dict(old_ev)
+        if evidence and isinstance(evidence, dict):
+            for k, v in evidence.items():
+                if k == "report_ids":
+                    continue
+                merged_ev[k] = v
+        rep_ids = list(old_ev.get("report_ids") or [])
+        if report_id and report_id not in rep_ids:
+            rep_ids.append(report_id)
+        if evidence and isinstance(evidence, dict) and evidence.get("report_ids"):
+            for rid in evidence["report_ids"]:
+                if rid not in rep_ids:
+                    rep_ids.append(rid)
+        if rep_ids:
+            merged_ev["report_ids"] = rep_ids[-5:]
+
+        new_count = int(ex.get("occurrence_count", 1)) + 1
+        new_pinned = int(ex.get("pinned", 0)) if pinned is None else (1 if pinned else 0)
+        new_last_rep = report_id if report_id is not None else ex.get("last_seen_report_id")
+        cursor.execute("""
+            UPDATE agent_memory
+            SET summary = ?, evidence_json = ?, status = ?, confidence = ?,
+                occurrence_count = ?, pinned = ?, last_seen_report_id = ?, updated_at = ?
+            WHERE id = ?
+        """, (
+            summary, json.dumps(merged_ev, default=str), status, confidence,
+            new_count, new_pinned, new_last_rep, now_str, ex["id"]
+        ))
+        mem_id = ex["id"]
+    else:
+        ev = dict(evidence or {})
+        if report_id:
+            rep_ids = list(ev.get("report_ids") or [])
+            if report_id not in rep_ids:
+                rep_ids.append(report_id)
+            ev["report_ids"] = rep_ids[-5:]
+        cursor.execute("""
+            INSERT INTO agent_memory (
+                device_key, category, entity_key, summary, evidence_json, status,
+                confidence, occurrence_count, pinned, first_seen_report_id, last_seen_report_id,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+        """, (
+            device_key, category, entity_key, summary, json.dumps(ev, default=str),
+            status, confidence, 1 if pinned else 0, report_id, report_id, now_str, now_str
+        ))
+        mem_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return get_agent_memory_by_id(mem_id)
+
+
+def update_agent_memory_row(memory_id, summary=None, status=None, pinned=None):
+    conn = get_connection()
+    cursor = conn.cursor()
+    sets = []
+    vals = []
+    if summary is not None:
+        sets.append("summary = ?")
+        vals.append(summary)
+    if status is not None:
+        sets.append("status = ?")
+        vals.append(status)
+    if pinned is not None:
+        sets.append("pinned = ?")
+        vals.append(1 if pinned else 0)
+    if sets:
+        sets.append("updated_at = ?")
+        vals.append(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        vals.append(memory_id)
+        cursor.execute(f"UPDATE agent_memory SET {', '.join(sets)} WHERE id = ?", vals)
+        conn.commit()
+    conn.close()
+    return get_agent_memory_by_id(memory_id)
+
+
+def delete_agent_memory_row(memory_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM agent_memory WHERE id = ?", (memory_id,))
+    conn.commit()
+    conn.close()
+
+
+def save_device_brain_card(device_key, card_markdown, token_estimate, active_memory_count):
+    conn = get_connection()
+    cursor = conn.cursor()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("""
+        INSERT INTO device_brain_cards (device_key, card_markdown, token_estimate, active_memory_count, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(device_key) DO UPDATE SET
+            card_markdown = excluded.card_markdown,
+            token_estimate = excluded.token_estimate,
+            active_memory_count = excluded.active_memory_count,
+            updated_at = excluded.updated_at
+    """, (device_key, card_markdown, int(token_estimate), int(active_memory_count), now_str))
+    conn.commit()
+    conn.close()
+
+
+def get_device_brain_card(device_key=None):
+    conn = get_connection()
+    cursor = conn.cursor()
+    if device_key:
+        cursor.execute("SELECT * FROM device_brain_cards WHERE device_key = ?", (device_key,))
+        row = cursor.fetchone()
+        conn.close()
+        return dict(row) if row else None
+    cursor.execute("SELECT * FROM device_brain_cards ORDER BY updated_at DESC")
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]

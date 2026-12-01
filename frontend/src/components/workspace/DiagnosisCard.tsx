@@ -1,15 +1,22 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
-import { Sparkles, RefreshCw, FileText, Download } from 'lucide-react';
+import { Sparkles, RefreshCw, FileText, Download, Bot } from 'lucide-react';
 import { MarkdownView } from '../ui/MarkdownView';
+import { InteractiveInvestigationPanel } from './InteractiveInvestigationPanel';
 
 interface DiagnosisCardProps {
+  reportId: number;
+  deviceInfo?: string;
   diagnosisMarkdown?: string;
+  analysisMode?: 'one_shot' | 'interactive';
   isDiagnosing: boolean;
   onDiagnose: () => void;
   onExportMarkdown: () => void;
+  onInvestigationCompleted: () => void;
   scope?: string;
+  customStart?: string;
+  customEnd?: string;
 }
 
 const SCOPE_LABELS: Record<string, string> = {
@@ -20,13 +27,20 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
+  reportId,
+  deviceInfo,
   diagnosisMarkdown,
+  analysisMode,
   isDiagnosing,
   onDiagnose,
   onExportMarkdown,
-  scope = 'all'
+  onInvestigationCompleted,
+  scope = 'all',
+  customStart,
+  customEnd
 }) => {
   const scopeLabel = SCOPE_LABELS[scope] || scope;
+  const [showInteractive, setShowInteractive] = useState(false);
 
   return (
     <Card className="p-5 flex flex-col space-y-4">
@@ -37,8 +51,17 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
           <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium">
             {scopeLabel}
           </span>
+          {diagnosisMarkdown && analysisMode && (
+            <span className={`text-[11px] px-2 py-0.5 rounded-full border font-medium ${
+              analysisMode === 'interactive'
+                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                : 'bg-slate-800 text-slate-400 border-slate-700'
+            }`}>
+              {analysisMode === 'interactive' ? 'Interactive Agent' : 'One-Shot'}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -48,16 +71,39 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
             Export Markdown
           </Button>
           <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowInteractive((v) => !v)}
+            disabled={isDiagnosing}
+          >
+            <Bot className="w-4 h-4 mr-1.5 text-indigo-400" />
+            {showInteractive ? 'Hide Investigation' : 'Interactive Investigation'}
+          </Button>
+          <Button
             variant="primary"
             size="sm"
             onClick={onDiagnose}
             disabled={isDiagnosing}
           >
             <RefreshCw className={`w-4 h-4 mr-1.5 ${isDiagnosing ? 'animate-spin' : ''}`} />
-            {diagnosisMarkdown ? 'Re-Run Diagnosis' : 'Generate Diagnosis'}
+            {diagnosisMarkdown ? 'One-Shot Re-Run' : 'One-Shot Diagnosis'}
           </Button>
         </div>
       </div>
+
+      {showInteractive && (
+        <InteractiveInvestigationPanel
+          reportId={reportId}
+          deviceInfo={deviceInfo}
+          scope={scope}
+          customStart={customStart}
+          customEnd={customEnd}
+          onCompleted={() => {
+            onInvestigationCompleted();
+          }}
+          onClose={() => setShowInteractive(false)}
+        />
+      )}
 
       <div className="prose prose-invert prose-sm max-w-none text-slate-300">
         {isDiagnosing ? (

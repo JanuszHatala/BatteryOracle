@@ -1,0 +1,123 @@
+import pytest
+
+import db
+import agent_brain
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    test_db = str(tmp_path / "test_brain.db")
+    monkeypatch.setenv("BATTERY_ORACLE_DB_PATH", test_db)
+    monkeypatch.setattr(db, "DB_PATH", test_db)
+    db.init_db()
+    yield test_db
+
+
+def test_normalize_device_key():
+    assert agent_brain.normalize_device_key("Google Blazer | Build: CP3A | Capacity: 4822 mAh") == "Google Blazer"
+    assert agent_brain.normalize_device_key("") == "Android Device"
+
+
+def test_upsert_deduplication_and_tier1_token_budget():
+    dev = "Google Blazer"
+    m1 = agent_brain.upsert_memory(
+        device_key=dev,
+        category="executed_adb",
+        entity_key="setting:global:mobile_data_always_on",
+        summary="User disabled mobile_data_always_on via ADB",
+        evidence={"expected_value": "0"},
+        report_id=10,
+    )
+    assert m1["occurrence_count"] == 1
+
+    # Upsert same key increments occurrence_count instead of duplicating
+    m2 = agent_brain.upsert_memory(
+        device_key=dev,
+        category="executed_adb",
+        entity_key="setting:global:mobile_data_always_on",
+        summary="User disabled mobile_data_always_on via ADB (confirmed)",
+        evidence={"expected_value": "0"},
+        report_id=11,
+    )
+    assert m2["id"] == m1["id"]
+    assert m2["occurrence_count"] == 2
+    assert m2["evidence"]["report_ids"] == [10, 11]
+
+    # Add many memories and verify Tier-1 card stays <= 450 tokens
+    for i in range(30):
+        agent_brain.upsert_memory(
+            device_key=dev,
+            category="environment_fact",
+            entity_key=f"fact:item_{i}",
+            summary=f"Long detailed diagnostic observation number {i} about background radio wakeups and standby drain",
+            report_id=11,
+        )
+
+    card = agent_brain.get_core_device_card(dev)
+    assert card["active_memory_count"] == 31
+    assert card["token_estimate"] <= agent_brain.TIER1_MAX_TOKENS + 25
+
+
+def test_detect_os_revert_and_fgs_bypass():
+    dev = "Google Blazer"
+    agent_brain.upsert_memory(
+        device_key=dev,
+        category="executed_adb",
+        entity_key="setting:global:mobile_data_always_on",
+        summary="Disabled mobile_data_always_on via ADB",
+        evidence={"expected_value": "0"},
+        report_id=70,
+    )
+
+    report = {
+        "id": 75,
+        "device_info": "Google Blazer | Build: CP3A",
+        "config_snapshot": {
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "1"}, "secure": {}, "system": {}},
+            "appops": {
+                "packages": {
+                    "com.google.android.gms": {"RUN_IN_BACKGROUND": "ignore", "RUN_ANY_IN_BACKGROUND": "ignore"}
+                }
+            },
+            "doze": {"whitelist_user_apps": []},
+        },
+        "structured_telemetry": {
+            "apps": [
+                {
+                    "uid": "u0a167",
+                    "package": "com.google.android.gms",
+                    "friendly": "Google Play Services",
+                    "total_mah": 96.9,
+                    "fgs_mah": 95.2,
+                    "screen_off_mah": 88.0,
+                }
+            ]
+        },
+    }
+
+    drift = agent_brain.detect_config_drift_and_reverts(report)
+    assert drift["has_bugreport_config"] is True
+    assert len(drift["suspected_reverts"]) == 1
+    assert drift["suspected_reverts"][0]["entity_key"] == "setting:global:mobile_data_always_on"
+    assert drift["suspected_reverts"][0]["observed"] == "1"
+    assert len(drift["fgs_bypasses"]) == 1
+    assert drift["fgs_bypasses"][0]["package"] == "com.google.android.gms"
+
+
+def test_search_brain_and_compaction():
+    dev = "Google Blazer"
+    agent_brain.upsert_memory(dev, "user_preference", "pkg:online.hatala.whereami", "Keep Whereami whitelisted", pinned=True, report_id=75)
+    agent_brain.upsert_memory(dev, "environment_fact", "router:deco_m4r", "TP-Link Deco M4R fixed DTIM", report_id=10)
+    agent_brain.upsert_memory(dev, "recurring_culprit", "pkg:com.google.android.gms", "GMS FGS mobile radio wakeups", report_id=75)
+
+    hits = agent_brain.search_brain(dev, query="whereami")
+    assert len(hits) >= 1
+    assert hits[0]["entity_key"] == "pkg:online.hatala.whereami"
+
+    # Compaction archives unpinned entries unseen for > 30 reports (report 75 - 10 = 65 > 30)
+    res = agent_brain.compact_brain(dev, latest_report_id=75)
+    assert res["archived_count"] >= 1
+    active = db.list_agent_memory(dev, status="active")
+    assert any(m["entity_key"] == "pkg:online.hatala.whereami" for m in active)
+    assert all(m["entity_key"] != "router:deco_m4r" for m in active)

@@ -249,21 +249,26 @@ COMMON_APP_LABELS = {
     "io.wyrypa.tracker": "Wyrypa GPS Tracker",
 }
 
+PROTECTED_SYSTEM_UIDS = {
+    "0": "Linux Kernel / Root (UID 0)",
+    "1000": "Android System (UID 1000)",
+    "1001": "Telephony / Radio (UID 1001)",
+    "1002": "Bluetooth System (UID 1002)",
+    "1010": "Wi-Fi Service (UID 1010)",
+    "1013": "Media Server (UID 1013)",
+    "1021": "GPS / Location (UID 1021)",
+    "1027": "NFC Service (UID 1027)",
+    "1037": "Audio Server (UID 1037)",
+    "1040": "Camera Server (UID 1040)",
+    "1046": "Media Codec (UID 1046)",
+    "1067": "Statsd Service (UID 1067)",
+    "1073": "Network Stack (UID 1073)",
+    "2000": "Shell / ADB (UID 2000)",
+}
+
 def extract_uid_mapping_from_text(summary_text):
     """Extract UID to package name mappings from text content."""
-    mapping = {
-        "0": "Linux Kernel / Root (UID 0)",
-        "1000": "Android System (UID 1000)",
-        "2000": "Shell / ADB (UID 2000)",
-        "u0a149": "com.google.android.googlequicksearchbox",
-        "u0a167": "com.google.android.gms",
-        "u0a191": "com.google.android.aicore",
-        "u0a235": "com.google.android.gms.location.history",
-        "u0a280": "com.google.android.apps.nexuslauncher",
-        "u0a283": "com.android.systemui",
-        "u0a325": "com.garmin.android.apps.connectmobile",
-        "u0a442": "com.wikiloc.wikilocandroid",
-    }
+    mapping = dict(PROTECTED_SYSTEM_UIDS)
     if not summary_text:
         return mapping
         
@@ -317,6 +322,10 @@ def get_friendly_label(pkg_or_uid):
         return COMMON_APP_LABELS[val]
     if low in COMMON_APP_LABELS:
         return COMMON_APP_LABELS[low]
+
+    # Already-friendly "Label (com.pkg.name)" should be returned idempotently
+    if " (" in val and val.endswith(")"):
+        return val
 
     # Heuristic fallback for Java reverse domain packages (e.g. com.example.my_service -> My Service)
     if "." in val and not val.startswith("u0"):
@@ -400,18 +409,26 @@ def replace_uids_safely(lines, uid_map):
 
     for line in lines:
         nl = re_sys_dup.sub(r'\1 (\2)', line)
-        
-        def sub_fn(m):
-            prefix = m.group(1).strip()
-            uid = m.group(2)
-            if uid in lookup:
-                if prefix.lower().startswith("wake lock"):
-                    return f"{prefix[:9]} {lookup[uid]}"
-                return lookup[uid]
-            lbl = COMMON_APP_LABELS.get(prefix, prefix)
-            return f"{lbl} ({uid})"
-            
-        nl = re_uid_paren.sub(sub_fn, nl)
+
+        # Check if line already starts with "<Friendly> (<uid>):" to keep idempotency for labels with '/'
+        already_labeled = False
+        for uid, target in lookup.items():
+            if not uid.isdigit() and f"{target}:" in nl:
+                already_labeled = True
+                break
+
+        if not already_labeled:
+            def sub_fn(m):
+                prefix = m.group(1).strip()
+                uid = m.group(2)
+                if uid in lookup:
+                    if prefix.lower().startswith("wake lock"):
+                        return f"{prefix[:9]} {lookup[uid]}"
+                    return lookup[uid]
+                lbl = COMMON_APP_LABELS.get(prefix, prefix)
+                return f"{lbl} ({uid})"
+
+            nl = re_uid_paren.sub(sub_fn, nl)
         # Direct replacement for UID u0a... / Uid u0a... / UID 1000 in raw power breakdown lines
         for uid, target in lookup.items():
             pat = re.compile(rf'(?<!\()\b(?:UID|Uid)\s+{re.escape(uid)}\b(?!\))')
@@ -469,6 +486,10 @@ def sanitize_ai_output(text, summary_or_map=None):
     pattern_inline = r'(`)(?!\s*adb\s+shell\s+)\s*(cmd\s+appops|cmd\s+package|dumpsys\s+deviceidle|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend))\b'
     text = re.sub(pattern_inline, r'\1adb shell \2', text)
 
+    # Collapse invalid nested 'adb shell "... && adb shell ..."' into single outer adb shell
+    text = re.sub(r'(\badb\s+shell\s+"[^"\n]*?)\badb\s+shell\s+', r'\1', text)
+    text = re.sub(r"(\badb\s+shell\s+'[^'\n]*?)\badb\s+shell\s+", r'\1', text)
+
     if isinstance(summary_or_map, dict):
         uid_map = summary_or_map
     elif isinstance(summary_or_map, str) and summary_or_map:
@@ -500,19 +521,7 @@ def sanitize_ai_output(text, summary_or_map=None):
 
 def extract_uid_mapping(filepath):
     """Deeply extract mapping from UID (like u0a167 or 10167) to package name from bugreport file."""
-    mapping = {
-        "0": "Linux Kernel / Root (UID 0)",
-        "1000": "Android System (UID 1000)",
-        "2000": "Shell / ADB (UID 2000)",
-        "u0a149": "com.google.android.googlequicksearchbox",
-        "u0a167": "com.google.android.gms",
-        "u0a191": "com.google.android.aicore",
-        "u0a235": "com.google.android.gms.location.history",
-        "u0a280": "com.google.android.apps.nexuslauncher",
-        "u0a283": "com.android.systemui",
-        "u0a325": "com.garmin.android.apps.connectmobile",
-        "u0a442": "com.wikiloc.wikilocandroid",
-    }
+    mapping = dict(PROTECTED_SYSTEM_UIDS)
     uid_regex_app = re.compile(r'app=\d+:([a-zA-Z0-9\._:]+)/(u\d+a\d+)')
     uid_regex_restr = re.compile(r'RestrictionLevel\{[^:]+:([a-zA-Z0-9\._:]+)/(u\d+a\d+)\}')
     uid_regex_slash = re.compile(r'([a-zA-Z0-9\._]+)/(u\d+a\d+)')
@@ -532,10 +541,11 @@ def extract_uid_mapping(filepath):
                     m_u = uid_regex_userid.search(line)
                     if m_u:
                         uid_num = m_u.group(1)
-                        if len(uid_num) >= 5 and uid_num.startswith('10'):
-                            u_key = f'u0a{uid_num[2:]}'
+                        if uid_num.isdigit() and int(uid_num) >= 10000:
+                            u_key = f'u0a{int(uid_num) - 10000}'
                             mapping[u_key] = current_pkg
-                        mapping[uid_num] = current_pkg
+                        if uid_num not in PROTECTED_SYSTEM_UIDS:
+                            mapping[uid_num] = current_pkg
                         current_pkg = None
                 elif not line.startswith("    ") and not line.startswith("\t"):
                     current_pkg = None
@@ -597,6 +607,404 @@ def extract_batterystats(filepath):
     device_info_str = extract_device_info(header_lines, power_use_lines)
     return power_use_lines, wakelock_lines, device_info_str
 
+
+def extract_wakeup_reasons(filepath, max_lines=60):
+    """Extract 'All wakeup reasons:' lines from a bugreport file."""
+    wakeup_lines = []
+    in_wakeups = False
+    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            if "All wakeup reasons:" in line:
+                in_wakeups = True
+                wakeup_lines.append(line)
+                continue
+            if in_wakeups:
+                if (not line.strip()) or line.startswith("DUMP OF SERVICE") or "------ " in line or line.strip().startswith("All "):
+                    if len(wakeup_lines) > 1:
+                        break
+                wakeup_lines.append(line)
+                if len(wakeup_lines) >= max_lines:
+                    break
+    return wakeup_lines
+
+
+STANDBY_BUCKET_LABELS = {
+    "5": "EXEMPTED",
+    "10": "ACTIVE",
+    "20": "WORKING_SET",
+    "30": "FREQUENT",
+    "40": "RARE",
+    "45": "RESTRICTED",
+    "50": "NEVER",
+}
+
+POWER_CRITICAL_SETTINGS_KEYS = {
+    "mobile_data_always_on",
+    "wifi_scan_always_enabled",
+    "ble_scan_always_enabled",
+    "doze_always_on",
+    "doze_enabled",
+    "doze_tilt_gesture",
+    "doze_tap_screen_gesture",
+    "double_tap_to_wake",
+    "ambient_tilt_to_wake",
+    "ambient_touch_to_wake",
+    "preferred_network_mode",
+    "screen_off_timeout",
+    "low_power_trigger_level",
+    "app_standby_enabled",
+    "adaptive_connectivity_wifi_enabled",
+    "location_mode",
+    "bluetooth_on",
+    "auto_wifi",
+    "peak_refresh_rate",
+    "cell_on",
+}
+
+
+def extract_bugreport_config_snapshot(filepath):
+    """Extract point-in-time AppOps, Doze, Standby Buckets, Settings, and NetPolicy directly from a bugreport."""
+    tracked_ops = {
+        "RUN_IN_BACKGROUND",
+        "RUN_ANY_IN_BACKGROUND",
+        "WAKE_LOCK",
+        "START_FOREGROUND",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+    }
+
+    appops_packages = {}
+    doze = {
+        "deep_enabled": None,
+        "light_enabled": None,
+        "whitelist_user_apps": [],
+        "whitelist_system_apps_count": 0,
+        "timers": {},
+    }
+    standby_buckets = {}
+    settings = {"global": {}, "secure": {}, "system": {}}
+    netpolicy = {"restrict_background": None, "restricted_uids": []}
+
+    active_service = None
+    current_appops_pkg = None
+    in_doze_user_wl = False
+    in_doze_sys_wl = False
+    current_settings_ns = "global"
+
+    re_svc = re.compile(r'^(?:------\s+)?DUMP OF SERVICE(?:\s+CRITICAL|\s+HIGH)?\s+([a-zA-Z0-9_\.\-]+)')
+    re_pkg = re.compile(r'^\s*Package\s+([a-zA-Z0-9\._]+):')
+    re_op = re.compile(r'^\s*(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|WAKE_LOCK|START_FOREGROUND|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION)\s*(?:\((allow|ignore|deny|default|foreground)\)|:\s*mode=([a-z]+))')
+    re_bucket = re.compile(r'package=([a-zA-Z0-9\._]+)\b.*?\bbucket=(\d+)')
+    re_setting_line = re.compile(r'_id:\S+\s+name:([a-zA-Z0-9_\.\-]+)\s+.*?value:([^\s]+)')
+
+    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            if line.startswith("DUMP OF SERVICE") or line.startswith("------ DUMP OF SERVICE"):
+                m_svc = re_svc.search(line)
+                if m_svc:
+                    svc = m_svc.group(1).strip().lower()
+                    active_service = svc if svc in ("appops", "deviceidle", "usagestats", "settings", "netpolicy") else None
+                    current_appops_pkg = None
+                    in_doze_user_wl = False
+                    in_doze_sys_wl = False
+                continue
+
+            if active_service and line.startswith("------ ") and "was the duration of" in line:
+                active_service = None
+                continue
+
+            if not active_service:
+                continue
+
+            if active_service == "appops":
+                m_p = re_pkg.match(line)
+                if m_p:
+                    current_appops_pkg = m_p.group(1)
+                    continue
+                if current_appops_pkg:
+                    m_op = re_op.match(line)
+                    if m_op:
+                        op_name = m_op.group(1)
+                        mode = (m_op.group(2) or m_op.group(3) or "").lower()
+                        if op_name in tracked_ops and mode:
+                            appops_packages.setdefault(current_appops_pkg, {})[op_name] = mode
+
+            elif active_service == "deviceidle":
+                s = line.strip()
+                sl = s.lower()
+                if "mdeepenabled=true" in sl:
+                    doze["deep_enabled"] = True
+                elif "mdeepenabled=false" in sl:
+                    doze["deep_enabled"] = False
+                if "mlightenabled=true" in sl:
+                    doze["light_enabled"] = True
+                elif "mlightenabled=false" in sl:
+                    doze["light_enabled"] = False
+
+                if "whitelist user apps:" in sl:
+                    in_doze_user_wl = True
+                    in_doze_sys_wl = False
+                    continue
+                elif "whitelist system apps:" in sl or "whitelist (except idle) system apps:" in sl:
+                    in_doze_sys_wl = True
+                    in_doze_user_wl = False
+                    continue
+                elif "whitelist" in sl and ("app ids:" in sl or "temp" in sl):
+                    in_doze_user_wl = False
+                    in_doze_sys_wl = False
+                    continue
+                elif "=" in s and (s.startswith("m") or s.startswith("light_idle_to") or s.startswith("idle_to") or s.startswith("quick_doze_delay_to")):
+                    in_doze_user_wl = False
+                    in_doze_sys_wl = False
+                    for timer_k in ("light_idle_to", "idle_to", "quick_doze_delay_to"):
+                        if s.startswith(f"{timer_k}="):
+                            doze["timers"][timer_k] = s.split("=", 1)[1].strip()
+                    continue
+
+                if in_doze_user_wl and s:
+                    pkg = s.split()[0]
+                    if "." in pkg and pkg not in doze["whitelist_user_apps"]:
+                        doze["whitelist_user_apps"].append(pkg)
+                elif in_doze_sys_wl and s:
+                    pkg = s.split()[0]
+                    if "." in pkg:
+                        doze["whitelist_system_apps_count"] += 1
+
+            elif active_service == "usagestats":
+                if "package=" in line and "bucket=" in line:
+                    m_b = re_bucket.search(line)
+                    if m_b:
+                        pkg, b_code = m_b.group(1), m_b.group(2)
+                        standby_buckets[pkg] = {
+                            "code": int(b_code),
+                            "label": STANDBY_BUCKET_LABELS.get(b_code, f"BUCKET_{b_code}")
+                        }
+
+            elif active_service == "settings":
+                su = line.strip().upper()
+                if "GLOBAL SETTINGS" in su:
+                    current_settings_ns = "global"
+                    continue
+                elif "SECURE SETTINGS" in su:
+                    current_settings_ns = "secure"
+                    continue
+                elif "SYSTEM SETTINGS" in su:
+                    current_settings_ns = "system"
+                    continue
+
+                m_st = re_setting_line.search(line)
+                if m_st:
+                    k, v = m_st.group(1), m_st.group(2)
+                    if k in POWER_CRITICAL_SETTINGS_KEYS:
+                        settings[current_settings_ns][k] = v
+                elif "=" in line and not line.strip().startswith("_id:"):
+                    k, v = line.strip().split("=", 1)
+                    k = k.strip()
+                    if k in POWER_CRITICAL_SETTINGS_KEYS:
+                        settings[current_settings_ns][k] = v.strip()
+
+            elif active_service == "netpolicy":
+                sl = line.strip().lower()
+                if "restrictbackground=" in sl or "mrestrictbackground=" in sl:
+                    netpolicy["restrict_background"] = ("true" in sl)
+
+    run_in_bg_ignore = sorted([p for p, ops in appops_packages.items() if ops.get("RUN_IN_BACKGROUND") == "ignore"])
+    run_any_in_bg_ignore = sorted([p for p, ops in appops_packages.items() if ops.get("RUN_ANY_IN_BACKGROUND") == "ignore"])
+    wake_lock_ignore = sorted([p for p, ops in appops_packages.items() if ops.get("WAKE_LOCK") == "ignore"])
+    run_in_bg_allow = sorted([p for p, ops in appops_packages.items() if ops.get("RUN_IN_BACKGROUND") == "allow"])
+
+    has_any_data = bool(
+        appops_packages
+        or doze["deep_enabled"] is not None
+        or doze["whitelist_user_apps"]
+        or standby_buckets
+        or any(settings.values())
+        or netpolicy["restrict_background"] is not None
+    )
+    if not has_any_data:
+        return {}
+
+    return {
+        "source": "bugreport",
+        "settings": settings,
+        "doze": doze,
+        "appops": {
+            "run_in_background_ignore": run_in_bg_ignore,
+            "run_any_in_background_ignore": run_any_in_bg_ignore,
+            "wake_lock_ignore": wake_lock_ignore,
+            "run_in_background_allow": run_in_bg_allow,
+            "packages": appops_packages,
+        },
+        "standby_buckets": standby_buckets,
+        "netpolicy": netpolicy,
+    }
+
+
+def parse_structured_telemetry(power_lines, wake_lines, wakeup_reason_lines=None, uid_map=None):
+    """Parse raw batterystats power, wakelocks, and wakeup reasons into unit-explicit structured telemetry (1x)."""
+    uid_map = uid_map or {}
+    capacity_mah = None
+    computed_drain_mah = None
+    actual_drain_mah = None
+
+    global_hardware = {}
+    screen_on_hardware = {}
+    screen_off_hardware = {}
+    apps = []
+
+    hw_regex = re.compile(r'^\s+([a-zA-Z_]+):\s+([\d\.]+)')
+    uid_header_regex = re.compile(r'^\s*(?:UID|Uid)\s+([^:]+):\s*([\d\.]+)(.*)$')
+    cap_regex = re.compile(r'Capacity:\s*([\d\.]+),\s*Computed drain:\s*([\d\.]+),\s*actual drain:\s*([\d\.]+)')
+
+    section_mode = None  # 'global' | 'screen_on' | 'screen_off' | 'other' | 'uids'
+    current_app = None
+
+    def _extract_state_val(line_str, key):
+        m = re.search(rf'\b{re.escape(key)}:\s*([\d\.]+)', line_str)
+        return float(m.group(1)) if m else 0.0
+
+    def _extract_metric_val(line_str, key):
+        m = re.search(rf'\b{re.escape(key)}=([\d\.]+)', line_str)
+        return float(m.group(1)) if m else 0.0
+
+    def _extract_metric_dur(line_str, key):
+        m = re.search(rf'\b{re.escape(key)}=[\d\.]+\s*\(([^)]+)\)', line_str)
+        return m.group(1) if m else ""
+
+    for line in power_lines or []:
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("Per-app ") or s.startswith("All kernel wake locks:") or s.startswith("All partial wake locks:"):
+            break
+        if "packets over" in s:
+            continue
+
+        m_cap = cap_regex.search(line)
+        if m_cap:
+            capacity_mah = float(m_cap.group(1))
+            computed_drain_mah = float(m_cap.group(2))
+            actual_drain_mah = float(m_cap.group(3))
+            continue
+
+        m_uid = uid_header_regex.match(line)
+        if m_uid:
+            section_mode = "uids"
+            raw_uid = m_uid.group(1).strip()
+            total_mah = float(m_uid.group(2))
+            rest = m_uid.group(3) or ""
+            pkg = uid_map.get(raw_uid, raw_uid)
+            friendly = STANDARD_COMPONENTS.get(raw_uid) or STANDARD_COMPONENTS.get(raw_uid.lower()) or get_friendly_label(pkg)
+            current_app = {
+                "uid": raw_uid,
+                "package": pkg,
+                "friendly": friendly,
+                "total_mah": round(total_mah, 3),
+                "fg_mah": round(_extract_state_val(rest, "fg"), 3),
+                "bg_mah": round(_extract_state_val(rest, "bg"), 3),
+                "fgs_mah": round(_extract_state_val(rest, "fgs"), 3),
+                "cached_mah": round(_extract_state_val(rest, "cached"), 3),
+                "screen_off_mah": 0.0,
+                "screen_off_breakdown": {},
+            }
+            apps.append(current_app)
+            continue
+
+        if section_mode == "uids" and current_app is not None:
+            if s.startswith("(on battery, screen off/doze)"):
+                breakdown = {}
+                for k in ("cpu", "mobile_radio", "wifi", "wakelock", "gnss", "camera", "sensors"):
+                    v = _extract_metric_val(s, k)
+                    if v > 0:
+                        breakdown[k] = round(v, 3)
+                        dur = _extract_metric_dur(s, k)
+                        if dur:
+                            breakdown[f"{k}_duration"] = dur
+                current_app["screen_off_breakdown"] = breakdown
+                current_app["screen_off_mah"] = round(
+                    sum(v for k, v in breakdown.items() if isinstance(v, (int, float))), 3
+                )
+            continue
+
+        # Global & hardware sub-bucket headers (before UIDs start)
+        if s == "Global":
+            section_mode = "global"
+            continue
+        elif s.startswith("(on battery, screen on)"):
+            section_mode = "screen_on"
+            continue
+        elif s.startswith("(on battery, screen off/doze)"):
+            section_mode = "screen_off"
+            continue
+        elif s.startswith("(not on battery"):
+            section_mode = "other"
+            continue
+
+        m_hw = hw_regex.match(line)
+        if m_hw:
+            comp = m_hw.group(1)
+            if comp.lower() in ("capacity", "computed", "total", "starts"):
+                continue
+            val = float(m_hw.group(2))
+            if section_mode == "global":
+                global_hardware[comp] = round(val, 3)
+            elif section_mode == "screen_on":
+                screen_on_hardware[comp] = round(val, 3)
+            elif section_mode == "screen_off":
+                screen_off_hardware[comp] = round(val, 3)
+
+    # Sort apps descending and keep top 60
+    apps_sorted = sorted(apps, key=lambda a: a["total_mah"], reverse=True)[:60]
+
+    # Parse partial wake locks
+    partial_wakelocks = []
+    re_wl = re.compile(r'^\s*Wake lock\s+([^\s:]+)\s+(.+?):\s+([^\(]+?)\s+\((\d+)\s+times\)')
+    for line in wake_lines or []:
+        m_wl = re_wl.match(line)
+        if m_wl:
+            raw_uid = m_wl.group(1).strip()
+            tag = m_wl.group(2).strip()
+            dur = m_wl.group(3).strip()
+            cnt = int(m_wl.group(4))
+            pkg = uid_map.get(raw_uid, raw_uid)
+            friendly = STANDARD_COMPONENTS.get(raw_uid) or get_friendly_label(pkg)
+            partial_wakelocks.append({
+                "uid": raw_uid,
+                "package": pkg,
+                "friendly": friendly,
+                "tag": tag,
+                "duration_str": dur,
+                "count": cnt,
+            })
+            if len(partial_wakelocks) >= 40:
+                break
+
+    # Parse wakeup reasons
+    wakeup_reasons = []
+    re_wr = re.compile(r'^\s*Wakeup reason\s+(.+?):\s+([^\(]+?)\s+\((\d+)\s+times\)')
+    for line in wakeup_reason_lines or []:
+        m_wr = re_wr.match(line)
+        if m_wr:
+            wakeup_reasons.append({
+                "reason": m_wr.group(1).strip(),
+                "duration_str": m_wr.group(2).strip(),
+                "count": int(m_wr.group(3)),
+            })
+            if len(wakeup_reasons) >= 25:
+                break
+
+    return {
+        "capacity_mah": capacity_mah,
+        "computed_drain_mah": computed_drain_mah,
+        "actual_drain_mah": actual_drain_mah,
+        "global_hardware": global_hardware,
+        "screen_on_hardware": screen_on_hardware,
+        "screen_off_hardware": screen_off_hardware,
+        "apps": apps_sorted,
+        "partial_wakelocks": partial_wakelocks,
+        "wakeup_reasons": wakeup_reasons,
+    }
+
 def extract_timeline_events(filepath, base_year="2026"):
     """Extract all timestamped Battery History events (wakelocks, wakeups, jobs, syncs, gps, screen, running)."""
     events = []
@@ -646,13 +1054,36 @@ def extract_timeline_events(filepath, base_year="2026"):
     return events
 
 
+def compact_timeline_events(events, max_events=2500):
+    """Filter raw Battery History events to only battery/screen/wakelock/alarm/job/gps transitions for compact DB persistence."""
+    if not events:
+        return []
+    keep_prefixes = ("+wake_lock=", "wakeupap=", "+job=", "+sync=", "+gps")
+    keep_exact = {"+screen", "-screen", "+charging", "-charging", "+running", "status=charging", "status=discharging"}
+    compacted = []
+    for ev in events:
+        tokens = ev.get("tokens", [])
+        filtered = [t for t in tokens if t in keep_exact or t.startswith(keep_prefixes)]
+        if filtered:
+            compacted.append({
+                "time_str": ev.get("time_str"),
+                "level": ev.get("level"),
+                "tokens": filtered,
+            })
+    if len(compacted) > max_events:
+        compacted = compacted[-max_events:]
+    return compacted
+
+
 def extract_battery_history(filepath, base_year="2026"):
-    """Extract battery level over time and screen state from Battery History with change-point sampling."""
-    timeline = {"Time": [], "Level": [], "Screen": []}
+    """Extract battery level over time, screen state, and charging state from Battery History."""
+    timeline = {"Time": [], "Level": [], "Screen": [], "Charging": []}
     in_history = False
     last_level = None
     last_screen = None
+    last_charging = None
     current_screen = "off"
+    current_charging = "no"
     last_point = None
     
     history_regex = re.compile(r'^\s+(\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d{3})\s+[a-f0-9]{8}')
@@ -675,52 +1106,86 @@ def extract_battery_history(filepath, base_year="2026"):
                         elif "-screen" in tokens:
                             current_screen = "off"
 
+                        if "+charging" in tokens or "status=charging" in tokens:
+                            current_charging = "yes"
+                        elif "-charging" in tokens or "status=discharging" in tokens or "status=not-charging" in tokens:
+                            current_charging = "no"
+
                         lvl = int(match.group(2))
                         time_str = f"{base_year}-" + match.group(1)
                         try:
                             t = pd.to_datetime(time_str)
-                            last_point = (t, lvl, current_screen)
-                            # Record when level changes or screen state changes to maintain accurate timeline
-                            if 0 <= lvl <= 100 and (lvl != last_level or current_screen != last_screen):
+                            last_point = (t, lvl, current_screen, current_charging)
+                            # Record when level, screen state, or charging state changes
+                            if 0 <= lvl <= 100 and (
+                                lvl != last_level or current_screen != last_screen or current_charging != last_charging
+                            ):
                                 timeline["Time"].append(t)
                                 timeline["Level"].append(lvl)
                                 timeline["Screen"].append(current_screen)
+                                timeline["Charging"].append(current_charging)
                                 last_level = lvl
                                 last_screen = current_screen
+                                last_charging = current_charging
                         except Exception:
                             pass
                         
     # Ensure the true final entry of the timeline is always retained
     if last_point is not None:
-        final_t, final_lvl, final_scr = last_point
+        final_t, final_lvl, final_scr, final_chg = last_point
         if not timeline["Time"] or timeline["Time"][-1] != final_t:
             timeline["Time"].append(final_t)
             timeline["Level"].append(final_lvl)
             timeline["Screen"].append(final_scr)
+            timeline["Charging"].append(final_chg)
 
     df = pd.DataFrame(timeline)
     if not df.empty:
         df = df.drop_duplicates(subset=["Time"]).sort_values(by="Time")
     return df
 
-def extract_chart_data(power_use_lines, uid_map=None):
-    """Parse the Estimated power use section to extract mAh values for a chart."""
+def extract_chart_data(power_use_lines, uid_map=None, structured_telemetry=None):
+    """Parse Estimated power use into exact 1x hardware + top per-app mAh values for charts."""
+    if structured_telemetry and isinstance(structured_telemetry, dict):
+        data = {"Component": [], "mAh": []}
+        for comp, val in (structured_telemetry.get("global_hardware") or {}).items():
+            if val and val > 0:
+                data["Component"].append(comp)
+                data["mAh"].append(float(val))
+        for app in (structured_telemetry.get("apps") or [])[:15]:
+            if app.get("total_mah", 0) > 0.5:
+                data["Component"].append(app.get("friendly") or app.get("package") or app.get("uid"))
+                data["mAh"].append(float(app["total_mah"]))
+        if data["Component"]:
+            return clean_chart_dataframe(pd.DataFrame(data), uid_map)
+
     data = {"Component": [], "mAh": []}
-    
     regex_comp = re.compile(r'^\s+([a-zA-Z_]+):\s+([\d\.]+)')
-    regex_uid = re.compile(r'^\s+(Uid\s+[a-zA-Z0-9_:]+):\s+([\d\.]+)')
-    
-    for line in power_use_lines:
-        m1 = regex_comp.search(line)
+    regex_uid = re.compile(r'^\s+(?:Uid|UID)\s+([a-zA-Z0-9_:]+):\s+([\d\.]+)')
+    regex_labeled_uid = re.compile(r'^\s{2,6}([^\(\n]+?\((?:u\d+a\d+|UID\s+\d+)\)):\s+([\d\.]+)')
+
+    in_global_hw = True
+    for line in power_use_lines or []:
+        s = line.strip()
+        if s.startswith("(on battery") or s.startswith("(not on battery"):
+            in_global_hw = False
+            continue
         m2 = regex_uid.search(line)
-        
-        if m1 and m1.group(1).lower() not in ['capacity', 'computed', 'total', 'starts']:
-            data["Component"].append(m1.group(1))
-            data["mAh"].append(float(m1.group(2)))
-        elif m2:
-            data["Component"].append(m2.group(1))
+        m3 = regex_labeled_uid.search(line)
+        if m2:
+            in_global_hw = False
+            data["Component"].append(f"Uid {m2.group(1)}")
             data["mAh"].append(float(m2.group(2)))
-            
+        elif m3:
+            in_global_hw = False
+            data["Component"].append(m3.group(1).strip())
+            data["mAh"].append(float(m3.group(2)))
+        elif in_global_hw:
+            m1 = regex_comp.search(line)
+            if m1 and m1.group(1).lower() not in ['capacity', 'computed', 'total', 'starts']:
+                data["Component"].append(m1.group(1))
+                data["mAh"].append(float(m1.group(2)))
+
     df = pd.DataFrame(data)
     return clean_chart_dataframe(df, uid_map)
 
@@ -878,23 +1343,38 @@ def slice_timeline_range(history_df, start_dt, end_dt):
         return history_df
     return sliced.sort_values(by="Time")
 
-def extract_screen_off_chart_data(summary_text, uid_map=None):
+def extract_screen_off_chart_data(summary_text, uid_map=None, structured_telemetry=None):
     """Parse screen off/doze standby power consumption from batterystats."""
+    if structured_telemetry and isinstance(structured_telemetry, dict):
+        data = {"Component": [], "mAh": []}
+        for comp, val in (structured_telemetry.get("screen_off_hardware") or {}).items():
+            if val and val > 0:
+                data["Component"].append(comp)
+                data["mAh"].append(float(val))
+        for app in (structured_telemetry.get("apps") or [])[:15]:
+            so_val = app.get("screen_off_mah", 0)
+            if so_val and so_val > 0.5:
+                data["Component"].append(app.get("friendly") or app.get("package") or app.get("uid"))
+                data["mAh"].append(float(so_val))
+        if data["Component"]:
+            return clean_chart_dataframe(pd.DataFrame(data), uid_map)
+
     data = {"Component": [], "mAh": []}
     lines = summary_text.splitlines() if isinstance(summary_text, str) else summary_text
     in_screen_off = False
     comp_regex = re.compile(r'^\s+([a-zA-Z_]+):\s+([\d\.]+)')
-    uid_header_regex = re.compile(r'^\s*UID\s+([^:]+):')
+    uid_header_regex = re.compile(r'^\s*(?:UID|Uid)\s+([^:]+):')
     
     # 1. First attempt: hardware breakdown under (on battery, screen off/doze)
     for line in lines:
         if "(on battery, screen off/doze)" in line:
             in_screen_off = True
             continue
-        elif in_screen_off and ("(not on battery" in line or "(on battery, screen on)" in line or "All partial wake locks:" in line or line.startswith("  UID ")):
-            in_screen_off = False
-            if line.startswith("  UID "):
-                break
+        elif in_screen_off and ("(not on battery" in line or "(on battery, screen on)" in line or "All partial wake locks:" in line or line.startswith("  UID ") or line.startswith("    ")):
+            if not comp_regex.search(line):
+                in_screen_off = False
+                if line.startswith("  UID "):
+                    break
                 
         if in_screen_off:
             m = comp_regex.search(line)
@@ -925,26 +1405,95 @@ def extract_screen_off_chart_data(summary_text, uid_map=None):
     return clean_chart_dataframe(df, mapping)
 
 
-
-def compute_window_kpis(sliced_df):
-    """Compute key performance indicators for a sliced timeline window."""
+def compute_window_kpis(sliced_df, window_start=None, window_end=None, full_history_df=None):
+    """Compute key performance indicators for a sliced timeline window, with carry-forward bounds and charging awareness."""
     if sliced_df is None or sliced_df.empty or "Time" not in sliced_df.columns or "Level" not in sliced_df.columns:
         return {
             "start_time": "N/A", "end_time": "N/A", "duration_hrs": 0.0,
             "start_level": 0, "end_level": 0, "drop_pct": 0,
-            "rate_per_hr": 0.0, "status": "No Data", "badge_color": "gray"
+            "rate_per_hr": 0.0, "status": "No Data", "badge_color": "gray",
+            "charging_detected": False, "cumulative_discharge_pct": 0,
+            "screen_on_minutes": 0.0, "screen_off_drop_pct": 0, "screen_off_rate_per_hr": 0.0,
         }
-        
-    start_time = sliced_df["Time"].min()
-    end_time = sliced_df["Time"].max()
-    start_level = int(sliced_df.loc[sliced_df["Time"] == start_time, "Level"].values[0])
-    end_level = int(sliced_df.loc[sliced_df["Time"] == end_time, "Level"].values[0])
-    
-    duration_secs = (end_time - start_time).total_seconds()
+
+    df_sorted = sliced_df.sort_values(by="Time").reset_index(drop=True)
+    ref_df = full_history_df.sort_values(by="Time").reset_index(drop=True) if (full_history_df is not None and not full_history_df.empty) else df_sorted
+
+    start_time = df_sorted["Time"].min()
+    end_time = df_sorted["Time"].max()
+    start_level = int(df_sorted.loc[df_sorted["Time"] == start_time, "Level"].values[0])
+    end_level = int(df_sorted.loc[df_sorted["Time"] == end_time, "Level"].values[0])
+
+    # Carry-forward interpolation if explicit window bounds were requested
+    if window_start is not None:
+        ws = pd.to_datetime(window_start)
+        if hasattr(ws, "to_pydatetime"):
+            ws = ws.to_pydatetime()
+        if ws < start_time:
+            before = ref_df[ref_df["Time"] <= ws]
+            if not before.empty:
+                start_level = int(before.iloc[-1]["Level"])
+                start_time = ws
+
+    if window_end is not None:
+        we = pd.to_datetime(window_end)
+        if hasattr(we, "to_pydatetime"):
+            we = we.to_pydatetime()
+        if we > end_time:
+            up_to = ref_df[ref_df["Time"] <= we]
+            if not up_to.empty:
+                end_level = int(up_to.iloc[-1]["Level"])
+                end_time = we
+
+    duration_secs = max(0.0, (end_time - start_time).total_seconds())
     duration_hrs = max(0.1, duration_secs / 3600.0)
-    drop_pct = max(0, start_level - end_level)
-    rate_per_hr = drop_pct / duration_hrs
-    
+    net_drop_pct = max(0, start_level - end_level)
+
+    # Track charging cycles, cumulative discharge, and screen-on vs screen-off within the window
+    charging_detected = False
+    cumulative_discharge = 0
+    discharging_secs = 0.0
+    screen_on_secs = 0.0
+    screen_off_secs = 0.0
+    screen_off_drop = 0
+
+    has_screen = "Screen" in df_sorted.columns
+    has_charging = "Charging" in df_sorted.columns
+
+    for i in range(len(df_sorted) - 1):
+        r1 = df_sorted.iloc[i]
+        r2 = df_sorted.iloc[i + 1]
+        l1 = int(r1["Level"])
+        l2 = int(r2["Level"])
+        dt = max(0.0, (r2["Time"] - r1["Time"]).total_seconds())
+        is_chg = (has_charging and str(r1.get("Charging", "no")).lower() == "yes") or (l2 > l1 + 1)
+        if is_chg:
+            charging_detected = True
+        else:
+            discharging_secs += dt
+            if l1 > l2:
+                cumulative_discharge += (l1 - l2)
+
+        if has_screen:
+            scr = str(r1.get("Screen", "off")).lower()
+            if scr == "on":
+                screen_on_secs += dt
+            else:
+                screen_off_secs += dt
+                if not is_chg and l1 > l2:
+                    screen_off_drop += (l1 - l2)
+
+    if charging_detected and cumulative_discharge > net_drop_pct:
+        effective_drop = cumulative_discharge
+        eff_hrs = max(0.1, discharging_secs / 3600.0) if discharging_secs > 60 else duration_hrs
+        rate_per_hr = effective_drop / eff_hrs
+    else:
+        effective_drop = net_drop_pct
+        rate_per_hr = effective_drop / duration_hrs
+
+    screen_off_hrs = max(0.1, screen_off_secs / 3600.0) if screen_off_secs > 60 else duration_hrs
+    screen_off_rate = (screen_off_drop / screen_off_hrs) if has_screen else rate_per_hr
+
     if rate_per_hr <= 0.6:
         status = "🟢 Normal Idle Standby (< 0.6%/hr)"
         badge_color = "green"
@@ -954,17 +1503,22 @@ def compute_window_kpis(sliced_df):
     else:
         status = "🔴 Elevated Standby Drain (> 1.5%/hr)"
         badge_color = "red"
-        
+
     return {
         "start_time": start_time.strftime("%Y-%m-%d %H:%M"),
         "end_time": end_time.strftime("%Y-%m-%d %H:%M"),
-        "duration_hrs": duration_hrs,
+        "duration_hrs": round(duration_hrs, 2),
         "start_level": start_level,
         "end_level": end_level,
-        "drop_pct": drop_pct,
-        "rate_per_hr": rate_per_hr,
+        "drop_pct": int(effective_drop),
+        "rate_per_hr": round(rate_per_hr, 2),
         "status": status,
-        "badge_color": badge_color
+        "badge_color": badge_color,
+        "charging_detected": charging_detected,
+        "cumulative_discharge_pct": int(cumulative_discharge),
+        "screen_on_minutes": round(screen_on_secs / 60.0, 1),
+        "screen_off_drop_pct": int(screen_off_drop),
+        "screen_off_rate_per_hr": round(screen_off_rate, 2),
     }
 
 def compute_screen_off_kpis(history_df):
@@ -1036,7 +1590,7 @@ def validate_device_inventory(text: str) -> tuple[bool, str]:
 
     return True, ""
 
-def get_filtered_telemetry_for_llm(summary_text, filter_mode, kpis, timeline_activity=""):
+def get_filtered_telemetry_for_llm(summary_text, filter_mode, kpis, timeline_activity="", structured_telemetry=None):
     """Inject filter context and isolate screen-off / idle telemetry for the LLM prompt."""
     if filter_mode in ["all", "full"]:
         filter_label = "Full Bugreport Timeline"
@@ -1071,16 +1625,27 @@ def get_filtered_telemetry_for_llm(summary_text, filter_mode, kpis, timeline_act
         scope_description = f"scope {filter_mode}"
         focus_instructions = "- Evaluate battery telemetry matching this target scope."
 
+    extra_kpi_lines = []
+    if kpis.get("charging_detected"):
+        extra_kpi_lines.append(f"• Charging Detected in Session: YES (Cumulative Discharge: {kpis.get('cumulative_discharge_pct', kpis.get('drop_pct', 0))}%)")
+    if kpis.get("screen_on_minutes", 0) > 0 and filter_mode in ["night", "custom"]:
+        extra_kpi_lines.append(
+            f"• Screen-On vs Screen-Off Split in Window: {kpis.get('screen_on_minutes', 0):.1f}m screen-on; "
+            f"Screen-Off Drop: {kpis.get('screen_off_drop_pct', 0)}% ({kpis.get('screen_off_rate_per_hr', 0.0):.2f}%/hr)"
+        )
+    extra_kpi_str = ("\n" + "\n".join(extra_kpi_lines)) if extra_kpi_lines else ""
+
     header = f"""
 === 🎯 ACTIVE FOCUS SCOPE: {filter_label} ===
 • Window Time Range: {kpis.get('start_time', 'N/A')} -> {kpis.get('end_time', 'N/A')}
 • Duration: {kpis.get('duration_hrs', 0.0):.1f} hours
 • Battery Drop: {kpis.get('start_level', 0)}% -> {kpis.get('end_level', 0)}% (Drop: {kpis.get('drop_pct', 0)}%, Avg Rate: {kpis.get('rate_per_hr', 0.0):.2f}%/hr)
-• Assessment: {kpis.get('status', 'Unknown')}
+• Assessment: {kpis.get('status', 'Unknown')}{extra_kpi_str}
 
 CRITICAL INSTRUCTIONS FOR TARGETED SCOPE:
 The user is specifically investigating battery drain for: {scope_description}.
 {focus_instructions}
+- UNIT INTEGRITY REQUIREMENT: All power figures in Estimated Power Use are in mAh (milliampere-hours), NEVER wakeup counts or session counts. Counts appear explicitly as 'N wakeups', 'N times', or 'N executions'.
 - SCOPE CLARITY REQUIREMENT: Because Android dumpsys batterystats reports cumulative totals for the overall capture, whenever citing global or screen-off metrics, clearly state whether a figure belongs to the active {filter_label} or the wider bugreport session.
 - Do NOT attribute drain generically to "Android System (UID 1000)" or "Linux Kernel (UID 0)"; identify the specific apps, background jobs, sync routines, or radio conditions operating during this interval.
 - Explain whether Doze mode (deep sleep) was prevented, and identify what specific wakelock or alarm was responsible.
@@ -1089,15 +1654,65 @@ The user is specifically investigating battery drain for: {scope_description}.
     if timeline_activity:
         header = f"{header}\n{timeline_activity}\n"
 
+    # Prefer structured 1x telemetry when available (eliminates truncation & orphaned lines)
+    if structured_telemetry and isinstance(structured_telemetry, dict) and (
+        structured_telemetry.get("global_hardware") or structured_telemetry.get("apps")
+    ):
+        sec = []
+        cap = structured_telemetry.get("capacity_mah")
+        comp = structured_telemetry.get("computed_drain_mah")
+        act = structured_telemetry.get("actual_drain_mah")
+        if cap:
+            sec.append(f"=== ⚡ BATTERYSTATS CUMULATIVE ENERGY (1x EXACT) ===\n• Capacity: {cap} mAh | Computed Drain: {comp} mAh | Actual Drain: {act} mAh")
+
+        hw_source = structured_telemetry.get("screen_off_hardware") if filter_mode in ["night", "screen_off"] else structured_telemetry.get("global_hardware")
+        hw_label = "Screen-Off/Doze Hardware Power (mAh)" if filter_mode in ["night", "screen_off"] else "Global Hardware Power (mAh)"
+        if hw_source:
+            hw_items = sorted(hw_source.items(), key=lambda x: x[1], reverse=True)
+            sec.append(f"• {hw_label}: " + ", ".join(f"{get_friendly_label(k)}: {v} mAh" for k, v in hw_items))
+
+        apps = structured_telemetry.get("apps") or []
+        if filter_mode in ["night", "screen_off"]:
+            apps_sorted = sorted(apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
+        else:
+            apps_sorted = sorted(apps, key=lambda a: a.get("total_mah", 0), reverse=True)
+
+        if apps_sorted:
+            sec.append("\n=== 📱 TOP APP & SYSTEM CONSUMERS (CUMULATIVE SESSION mAh) ===")
+            for a in apps_sorted[:15]:
+                pkg_part = f" [{a['package']}]" if a.get("package") and a["package"] != a["uid"] and a["package"] not in str(a["friendly"]) else ""
+                so_det = a.get("screen_off_breakdown") or {}
+                so_str = ""
+                if so_det:
+                    parts = [f"{k}={v} mAh" for k, v in so_det.items() if not k.endswith("_duration") and isinstance(v, (int, float)) and v > 0]
+                    if parts:
+                        so_str = f" | Screen-Off: {a.get('screen_off_mah', 0)} mAh ({', '.join(parts[:5])})"
+                sec.append(
+                    f"• {a['friendly']} ({a['uid']}){pkg_part}: {a['total_mah']} mAh total "
+                    f"(fg={a['fg_mah']}, bg={a['bg_mah']}, fgs={a['fgs_mah']}, cached={a['cached_mah']}){so_str}"
+                )
+
+        wls = structured_telemetry.get("partial_wakelocks") or []
+        if wls:
+            sec.append("\n=== 🔒 TOP PARTIAL WAKELOCKS (CUMULATIVE SESSION) ===")
+            for w in wls[:15]:
+                sec.append(f"• {w['friendly']} ({w['uid']}) [{w['tag']}]: {w['duration_str']} ({w['count']} times)")
+
+        wrs = structured_telemetry.get("wakeup_reasons") or []
+        if wrs:
+            sec.append("\n=== ⏰ TOP KERNEL WAKEUP REASONS ===")
+            for r in wrs[:10]:
+                sec.append(f"• {r['reason']}: {r['duration_str']} ({r['count']} times)")
+
+        return header + "\n".join(sec)
+
     lines = summary_text.splitlines() if isinstance(summary_text, str) else summary_text
     uid_map = extract_uid_mapping_from_text(summary_text)
     clean_lines = replace_uids_safely(lines, uid_map)
 
-    # For night and screen_off, prioritize standby/screen-off lines
+    # Fallback for legacy reports without structured_telemetry
     if filter_mode in ["night", "screen_off"]:
         screen_off_lines = []
-
-        # 1. Grab (on battery, screen off/doze) global hardware lines
         in_global_so = False
         for l in clean_lines[:60]:
             if "(on battery, screen off/doze)" in l:
@@ -1107,12 +1722,11 @@ The user is specifically investigating battery drain for: {scope_description}.
             if in_global_so:
                 screen_off_lines.append(l)
 
-        # 2. Grab per-app standby lines and wakelock/alarm lines
         for l in clean_lines:
             l_lower = l.lower()
             if any(k in l_lower for k in [
                 "while screen off", "screen off/doze", "wakelock", "wake_reason", "estimated power use",
-                "cellular", "wifi", "radio", "ambient", "kernel", "alarm"
+                "partial wakelocks", "wake lock ", "cellular", "wifi", "radio", "ambient", "kernel", "alarm"
             ]):
                 if l not in screen_off_lines:
                     screen_off_lines.append(l)
@@ -1121,9 +1735,9 @@ The user is specifically investigating battery drain for: {scope_description}.
                     screen_off_lines.append(l)
 
         if screen_off_lines:
-            return header + "\n".join(screen_off_lines[:160])
+            return header + "\n".join(screen_off_lines[:220])
 
-    return header + "\n".join(clean_lines[:150])
+    return header + "\n".join(clean_lines[:200])
 
 def parse_device_inventory(text):
     """Parse full_device_inventory.txt or device_profile.txt into structured sections, risks, and highlights."""
@@ -1269,36 +1883,34 @@ def parse_device_inventory(text):
     for item in system_whitelisted:
         item["is_disabled"] = item["package"] in disabled_packages
 
-    # 4. AppOps parsing
-    appops_allow = []
-    for l in sections.get("APPOPS_RUN_IN_BG", []) + sections.get("BATTERY SAVER / POWER RESTRICTIONS", []):
-        pkg = l.strip().split()[0] if l.strip() else ""
-        if "." in pkg and pkg not in appops_allow:
-            appops_allow.append(pkg)
+    # 4. AppOps parsing (prefer split *_ALLOW / *_IGNORE sections; preserve legacy fallback)
+    def _parse_pkg_list(sec_names):
+        items = []
+        for sname in sec_names:
+            for l in sections.get(sname, []):
+                pkg = l.strip().split()[0] if l.strip() else ""
+                if "." in pkg and pkg not in items:
+                    items.append(pkg)
+        return items
 
-    appops_unrestricted = []
-    for l in sections.get("APPOPS_RUN_ANY_IN_BG", []):
-        pkg = l.strip().split()[0] if l.strip() else ""
-        if "." in pkg and pkg not in appops_unrestricted:
-            appops_unrestricted.append(pkg)
+    has_split_appops = any(k in sections for k in ("APPOPS_RUN_IN_BG_ALLOW", "APPOPS_RUN_IN_BG_IGNORE", "APPOPS_RUN_ANY_IN_BG_ALLOW", "APPOPS_RUN_ANY_IN_BG_IGNORE"))
 
-    appops_wakelock_allowed = []
-    for l in sections.get("APPOPS_WAKE_LOCK", []) + sections.get("APPOPS WAKELOCK EXEMPTIONS", []):
-        pkg = l.strip().split()[0] if l.strip() else ""
-        if pkg and pkg not in appops_wakelock_allowed:
-            appops_wakelock_allowed.append(pkg)
+    if has_split_appops:
+        appops_allow = _parse_pkg_list(["APPOPS_RUN_IN_BG_ALLOW", "BATTERY SAVER / POWER RESTRICTIONS"])
+        appops_unrestricted = _parse_pkg_list(["APPOPS_RUN_ANY_IN_BG_ALLOW"])
+        appops_wakelock_allowed = _parse_pkg_list(["APPOPS_WAKE_LOCK_ALLOW", "APPOPS WAKELOCK EXEMPTIONS"])
+        appops_ignore = _parse_pkg_list(["APPOPS_RUN_IN_BG_IGNORE", "APPOPS_RUN_ANY_IN_BG_IGNORE", "APPOPS RESTRICTED APPS"])
+    else:
+        appops_allow = _parse_pkg_list(["APPOPS_RUN_IN_BG", "BATTERY SAVER / POWER RESTRICTIONS"])
+        appops_unrestricted = _parse_pkg_list(["APPOPS_RUN_ANY_IN_BG"])
+        appops_wakelock_allowed = []
+        for l in sections.get("APPOPS_WAKE_LOCK", []) + sections.get("APPOPS WAKELOCK EXEMPTIONS", []):
+            pkg = l.strip().split()[0] if l.strip() else ""
+            if pkg and pkg not in appops_wakelock_allowed:
+                appops_wakelock_allowed.append(pkg)
+        appops_ignore = _parse_pkg_list(["APPOPS RESTRICTED APPS"])
 
-    appops_location_allowed = []
-    for l in sections.get("APPOPS LOCATION PERMISSIONS", []):
-        pkg = l.strip().split()[0] if l.strip() else ""
-        if "." in pkg and pkg not in appops_location_allowed:
-            appops_location_allowed.append(pkg)
-
-    appops_ignore = []
-    for l in sections.get("APPOPS RESTRICTED APPS", []):
-        pkg = l.strip().split()[0] if l.strip() else ""
-        if "." in pkg and pkg not in appops_ignore:
-            appops_ignore.append(pkg)
+    appops_location_allowed = _parse_pkg_list(["APPOPS LOCATION PERMISSIONS"])
 
     appops_allowed_items = [
         {"package": p, "friendly": get_friendly_label(p), "is_disabled": p in disabled_packages}
@@ -1548,12 +2160,21 @@ def get_inventory_summary_for_llm(parsed_profile):
     # Preferred network
     pref_net = glob_set.get("preferred_network_mode", "Unknown")
 
-    # App battery restrictions & location permissions
+    # App battery restrictions & location permissions (handle both str and dict entries safely)
     restricted_apps = parsed_profile.get("appops_restricted", [])
     location_apps = parsed_profile.get("appops_location_allowed", [])
 
-    restr_str = ", ".join([f"{a['friendly']} ({a['package']})" for a in restricted_apps]) if restricted_apps else "None explicitly marked"
-    loc_str = ", ".join([f"{a['friendly']} ({a['package']})" for a in location_apps[:12]]) if location_apps else "Standard system/user permissions"
+    def _fmt_app_ref(item):
+        if isinstance(item, dict):
+            pkg = item.get("package", "")
+            fr = item.get("friendly") or get_friendly_label(pkg)
+            return f"{fr} ({pkg})" if pkg and pkg not in fr else (fr or pkg)
+        pkg = str(item)
+        fr = get_friendly_label(pkg)
+        return f"{fr} ({pkg})" if pkg not in fr else fr
+
+    restr_str = ", ".join(_fmt_app_ref(a) for a in restricted_apps) if restricted_apps else "None explicitly marked"
+    loc_str = ", ".join(_fmt_app_ref(a) for a in location_apps[:12]) if location_apps else "Standard system/user permissions"
 
     lines = [
         "=== 📱 ACTIVE DEVICE CONFIGURATION & AUDITED SETTINGS (GROUND TRUTH FROM LATEST DEVICE PROFILE) ===",
@@ -1579,6 +2200,93 @@ def get_inventory_summary_for_llm(parsed_profile):
         "================================================================================================="
     ]
     return "\n".join(lines)
+
+
+def format_bugreport_config_for_llm(
+    config_snapshot,
+    fallback_profile=None,
+    report_timestamp=None,
+    fallback_profile_timestamp=None,
+):
+    """Format point-in-time bugreport configuration as primary ground truth, falling back to Device Profile if needed."""
+    if config_snapshot and isinstance(config_snapshot, dict) and config_snapshot.get("source") == "bugreport":
+        s_glob = (config_snapshot.get("settings") or {}).get("global") or {}
+        s_sec = (config_snapshot.get("settings") or {}).get("secure") or {}
+        s_sys = (config_snapshot.get("settings") or {}).get("system") or {}
+        doze = config_snapshot.get("doze") or {}
+        appops = config_snapshot.get("appops") or {}
+        buckets = config_snapshot.get("standby_buckets") or {}
+        netp = config_snapshot.get("netpolicy") or {}
+
+        wl_users = doze.get("whitelist_user_apps") or []
+        wl_str = ", ".join(f"{get_friendly_label(p)} ({p})" for p in wl_users) if wl_users else "None"
+
+        bg_ignore = appops.get("run_in_background_ignore") or []
+        any_bg_ignore = appops.get("run_any_in_background_ignore") or []
+        wl_ignore = appops.get("wake_lock_ignore") or []
+        all_restricted = sorted(set(bg_ignore) | set(any_bg_ignore))
+
+        def _fmt_pkgs(pkgs, limit=25):
+            if not pkgs:
+                return "None"
+            shown = [f"{get_friendly_label(p)} ({p})" for p in pkgs[:limit]]
+            suffix = f" ... (+{len(pkgs) - limit} more)" if len(pkgs) > limit else ""
+            return ", ".join(shown) + suffix
+
+        wifi_scan = s_glob.get("wifi_scan_always_enabled", "0")
+        ble_scan = s_glob.get("ble_scan_always_enabled", "0")
+        mob_always = s_glob.get("mobile_data_always_on", "0")
+        pref_net = s_glob.get("preferred_network_mode", "Unknown")
+        aod_on = s_sec.get("doze_always_on", "0")
+        tilt_on = s_sec.get("doze_tilt_gesture") or s_glob.get("ambient_tilt_to_wake", "0")
+        tap_on = s_sec.get("doze_tap_screen_gesture") or s_glob.get("ambient_touch_to_wake", "0")
+        scr_to = int(s_sys.get("screen_off_timeout", "15000") or "15000") // 1000
+
+        # Show notable restricted/exempted standby buckets
+        bucket_highlights = []
+        for pkg, info in list(buckets.items())[:25]:
+            lbl = info.get("label", "") if isinstance(info, dict) else str(info)
+            if lbl in ("EXEMPTED", "RESTRICTED", "RARE"):
+                bucket_highlights.append(f"{pkg}={lbl}")
+
+        lines = [
+            "=== 📱 ACTIVE DEVICE CONFIGURATION & AUDITED SETTINGS (GROUND TRUTH: POINT-IN-TIME BUGREPORT CAPTURE) ===",
+            f"• Doze State: Deep={'ENABLED' if doze.get('deep_enabled') else 'UNKNOWN/OFF'} | Light={'ENABLED' if doze.get('light_enabled') else 'UNKNOWN/OFF'}",
+            f"• Doze Deep Sleep Whitelist (Exempt User Apps): {wl_str}",
+            f"• Apps ALREADY Explicitly Restricted in Settings/AppOps (RUN_IN_BACKGROUND / RUN_ANY_IN_BACKGROUND = ignore): {_fmt_pkgs(all_restricted)}",
+            f"• Apps with WAKE_LOCK = ignore: {_fmt_pkgs(wl_ignore, 15)}",
+            f"• Notable App Standby Buckets: {', '.join(bucket_highlights[:12]) if bucket_highlights else 'Standard distribution'}",
+            f"• Data Saver (NetPolicy Restrict Background): {'ENABLED' if netp.get('restrict_background') else 'Disabled'}",
+            "• Radio & Scanning Settings (POINT-IN-TIME BUGREPORT VALUES):",
+            f"   - Wi-Fi Always-Scan: {'ENABLED ⚠️' if wifi_scan == '1' else 'DISABLED (Off) ✅'}",
+            f"   - Bluetooth (BLE) Always-Scan: {'ENABLED ⚠️' if ble_scan == '1' else 'DISABLED (Off) ✅'}",
+            f"   - Mobile Data Always Active: {'ENABLED ⚠️' if mob_always == '1' else 'DISABLED (Off) ✅'}",
+            f"   - Preferred Network Mode: {pref_net}",
+            "• Display & Lock Screen (POINT-IN-TIME BUGREPORT VALUES):",
+            f"   - Always-On Display (AOD / Ambient): {'ENABLED ⚠️' if aod_on == '1' else 'DISABLED (Off) ✅'}",
+            f"   - Lift / Tilt to Wake: {'ENABLED ⚠️' if tilt_on == '1' else 'DISABLED (Off) ✅'}",
+            f"   - Tap to Wake: {'ENABLED ⚠️' if tap_on == '1' else 'DISABLED (Off) ✅'}",
+            f"   - Screen Timeout: {scr_to}s",
+            "• CRITICAL RULE: For any package listed under 'Apps ALREADY Explicitly Restricted', DO NOT recommend running 'cmd appops set ... RUN_IN_BACKGROUND ignore' or 'RUN_ANY_IN_BACKGROUND ignore' again — it is ALREADY active in this bugreport.",
+            "=================================================================================================",
+        ]
+        return "\n".join(lines)
+
+    if fallback_profile:
+        base_summary = get_inventory_summary_for_llm(fallback_profile)
+        if report_timestamp and fallback_profile_timestamp:
+            try:
+                r_dt = pd.to_datetime(str(report_timestamp).replace(" ", "-", 2) if len(str(report_timestamp)) == 19 and " " in str(report_timestamp)[:11] else str(report_timestamp), errors="coerce")
+                p_dt = pd.to_datetime(str(fallback_profile_timestamp), errors="coerce")
+                if pd.notna(r_dt) and pd.notna(p_dt):
+                    age_days = abs((r_dt - p_dt).days)
+                    if age_days > 7:
+                        warn = f"⚠️ STALENESS WARNING: Manual Device Profile was captured {age_days} days apart from this bugreport ({fallback_profile_timestamp} vs {report_timestamp}). Treat settings as approximate.\n"
+                        return warn + base_summary
+            except Exception:
+                pass
+        return base_summary
+    return ""
 
 
 def format_router_context_for_llm(active_routers):

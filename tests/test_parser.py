@@ -141,3 +141,137 @@ def test_timeline_activity_aggregation_in_window():
     assert "VERIFIED TIMELINE ACTIVITY DURING THIS EXACT WINDOW" in formatted
     assert "Garmin Connect (u0a325): 1 wakeups" in formatted
     assert "0 GPS locks recorded" in formatted
+
+
+def test_uid_1000_not_overwritten_by_shared_package(tmp_path):
+    bugreport = tmp_path / "br.txt"
+    bugreport.write_text(
+        "Package [com.android.location.fused] (1234):\n"
+        "  appId=1000\n"
+        "Package [com.google.android.gms] (5678):\n"
+        "  appId=10167\n"
+    )
+    uid_map = parser.extract_uid_mapping(str(bugreport))
+    assert uid_map["1000"] == "Android System (UID 1000)"
+    assert uid_map["u0a167"] == "com.google.android.gms"
+
+
+def test_structured_telemetry_and_chart_1x_no_double_counting():
+    power_lines = [
+        "  Capacity: 4822, Computed drain: 1500, actual drain: 1500\n",
+        "  Global\n",
+        "  wifi: 1000.0 apps: 2.0\n",
+        "  mobile_radio: 300.0 apps: 100.0\n",
+        "    (on battery, screen on)\n",
+        "    wifi: 50.0 apps: 1.0\n",
+        "    (on battery, screen off/doze)\n",
+        "    wifi: 950.0 apps: 1.0\n",
+        "    mobile_radio: 250.0 apps: 100.0\n",
+        "  UID 1000: 200 bg: 200\n",
+        "    (on battery, screen off/doze) cpu=180\n",
+        "  UID u0a167: 95.0 fg: 1.0 fgs: 94.0\n",
+        "    (on battery, screen off/doze) mobile_radio=70.0 wakelock=15.0\n",
+        "  Per-app mobile ms per packet:\n",
+        "    UID u0a325: 2175 (800 packets over 29m 0s 47ms) 22x\n",
+    ]
+    wake_lines = [
+        "  Wake lock u0a167 GCM_WORK: 2m 10s (42 times) realtime\n",
+    ]
+    uid_map = {"1000": "Android System (UID 1000)", "u0a167": "com.google.android.gms", "u0a325": "com.garmin.android.apps.connectmobile"}
+    st = parser.parse_structured_telemetry(power_lines, wake_lines, uid_map=uid_map)
+    assert st["global_hardware"]["wifi"] == 1000.0
+    assert st["screen_off_hardware"]["wifi"] == 950.0
+    assert st["apps"][0]["friendly"] == "Android System (UID 1000)"
+    assert all(a["uid"] != "u0a325" for a in st["apps"])
+    assert parser.get_friendly_label("Whereami (online.hatala.whereami)") == "Whereami (online.hatala.whereami)"
+    assert st["partial_wakelocks"][0]["count"] == 42
+
+    chart_df = parser.extract_chart_data(power_lines, uid_map, structured_telemetry=st)
+    wifi_row = chart_df[chart_df["Component"] == "Wi-Fi"]
+    assert float(wifi_row["mAh"].iloc[0]) == 1000.0
+    assert "Google Play Services" in list(chart_df["Component"])
+
+
+def test_extract_bugreport_config_snapshot(tmp_path):
+    br = tmp_path / "full_br.txt"
+    br.write_text(
+        "------ DUMP OF SERVICE appops ------\n"
+        "  Package com.google.android.googlequicksearchbox:\n"
+        "    RUN_IN_BACKGROUND (ignore):\n"
+        "    RUN_ANY_IN_BACKGROUND (ignore):\n"
+        "    WAKE_LOCK (ignore):\n"
+        "  Package com.example.allowed:\n"
+        "    RUN_IN_BACKGROUND (allow):\n"
+        "------ 0.1s was the duration of 'DUMP OF SERVICE appops' ------\n"
+        "------ DUMP OF SERVICE deviceidle ------\n"
+        "  mDeepEnabled=true\n"
+        "  mLightEnabled=true\n"
+        "  Whitelist user apps:\n"
+        "    online.hatala.whereami\n"
+        "------ 0.1s was the duration of 'DUMP OF SERVICE deviceidle' ------\n"
+        "------ DUMP OF SERVICE usagestats ------\n"
+        "  package=com.google.android.googlequicksearchbox u=0 bucket=10 reason=u-si\n"
+        "------ 0.1s was the duration of 'DUMP OF SERVICE usagestats' ------\n"
+        "------ DUMP OF SERVICE settings ------\n"
+        "GLOBAL SETTINGS\n"
+        "  _id:1 name:mobile_data_always_on pkg:com.android.settings value:1\n"
+        "  _id:2 name:wifi_scan_always_enabled pkg:android value:0\n"
+        "SECURE SETTINGS\n"
+        "  _id:3 name:doze_always_on pkg:com.android.settings value:0\n"
+        "------ 0.1s was the duration of 'DUMP OF SERVICE settings' ------\n"
+    )
+    cfg = parser.extract_bugreport_config_snapshot(str(br))
+    assert cfg["source"] == "bugreport"
+    assert "com.google.android.googlequicksearchbox" in cfg["appops"]["run_in_background_ignore"]
+    assert "com.google.android.googlequicksearchbox" in cfg["appops"]["run_any_in_background_ignore"]
+    assert "online.hatala.whereami" in cfg["doze"]["whitelist_user_apps"]
+    assert cfg["standby_buckets"]["com.google.android.googlequicksearchbox"]["label"] == "ACTIVE"
+    assert cfg["settings"]["global"]["mobile_data_always_on"] == "1"
+
+    llm_cfg = parser.format_bugreport_config_for_llm(cfg)
+    assert "Mobile Data Always Active: ENABLED" in llm_cfg
+    assert "com.google.android.googlequicksearchbox" in llm_cfg
+
+
+def test_parse_device_inventory_split_appops_and_sanitize():
+    dump = """=== DEVICE_HEADER ===
+model=Pixel 10 Pro
+=== APPOPS_RUN_IN_BG_ALLOW ===
+com.google.android.GoogleCamera
+=== APPOPS_RUN_IN_BG_IGNORE ===
+com.google.android.gms
+=== APPOPS_RUN_ANY_IN_BG_IGNORE ===
+com.google.android.googlequicksearchbox
+"""
+    parsed = parser.parse_device_inventory(dump)
+    assert "com.google.android.GoogleCamera" in parsed["appops_summary"]["allow"]
+    assert "com.google.android.gms" in parsed["appops_restricted"]
+    assert "com.google.android.gms" not in parsed["appops_summary"]["allow"]
+    # Ensure get_inventory_summary_for_llm does not raise TypeError on populated appops_restricted
+    summary = parser.get_inventory_summary_for_llm(parsed)
+    assert "Google Play Services (com.google.android.gms)" in summary
+
+    # Ensure nested adb shell inside quotes is collapsed
+    bad_cmd = '```bash\nadb shell "pm path pkg >/dev/null 2>&1 && adb shell cmd appops set pkg RUN_IN_BACKGROUND ignore"\n```'
+    fixed = parser.sanitize_ai_output(bad_cmd)
+    assert 'adb shell "pm path pkg >/dev/null 2>&1 && cmd appops set pkg RUN_IN_BACKGROUND ignore"' in fixed
+
+
+def test_compute_window_kpis_charging_and_carry_forward():
+    import pandas as pd
+    df = pd.DataFrame({
+        "Time": pd.to_datetime([
+            "2026-11-26 10:31:00",
+            "2026-11-26 22:00:00",
+            "2026-11-27 07:30:00",
+            "2026-11-27 08:30:00",
+        ]),
+        "Level": [100, 100, 86, 100],
+        "Screen": ["off", "off", "off", "off"],
+        "Charging": ["no", "no", "no", "yes"],
+    })
+    kpis = parser.compute_window_kpis(df)
+    assert kpis["charging_detected"] is True
+    assert kpis["cumulative_discharge_pct"] == 14
+    assert kpis["drop_pct"] == 14
+    assert kpis["rate_per_hr"] > 0.0

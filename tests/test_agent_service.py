@@ -1,0 +1,202 @@
+import json
+import pandas as pd
+import pytest
+
+import db
+import llm_manager
+import agent_brain
+import agent_tools
+import agent_service
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    test_db = str(tmp_path / "test_agent_svc.db")
+    monkeypatch.setenv("BATTERY_ORACLE_DB_PATH", test_db)
+    monkeypatch.setattr(db, "DB_PATH", test_db)
+    db.init_db()
+    yield test_db
+
+
+def _seed_report():
+    hist = pd.DataFrame({
+        "Time": pd.to_datetime(["2026-11-28 22:00:00", "2026-11-29 07:30:00"]),
+        "Level": [48, 37],
+        "Screen": ["off", "off"],
+        "Charging": ["no", "no"],
+    })
+    chart = pd.DataFrame({"Component": ["Wi-Fi", "Google Play Services"], "mAh": [994.0, 96.9]})
+    cfg = {
+        "source": "bugreport",
+        "settings": {"global": {"mobile_data_always_on": "1", "wifi_scan_always_enabled": "0"}, "secure": {}, "system": {}},
+        "doze": {"deep_enabled": True, "light_enabled": True, "whitelist_user_apps": ["online.hatala.whereami"]},
+        "appops": {
+            "run_in_background_ignore": ["com.google.android.gms", "com.google.android.googlequicksearchbox"],
+            "run_any_in_background_ignore": ["com.google.android.gms", "com.google.android.googlequicksearchbox"],
+            "wake_lock_ignore": [],
+            "run_in_background_allow": [],
+            "packages": {
+                "com.google.android.gms": {"RUN_IN_BACKGROUND": "ignore", "RUN_ANY_IN_BACKGROUND": "ignore"},
+            },
+        },
+        "standby_buckets": {"com.google.android.gms": {"code": 5, "label": "EXEMPTED"}},
+        "netpolicy": {"restrict_background": False},
+    }
+    st = {
+        "capacity_mah": 4822.0,
+        "computed_drain_mah": 3115.0,
+        "actual_drain_mah": 3115.0,
+        "global_hardware": {"wifi": 1015.0, "mobile_radio": 337.0},
+        "screen_off_hardware": {"wifi": 994.0, "mobile_radio": 304.0},
+        "apps": [
+            {
+                "uid": "u0a167",
+                "package": "com.google.android.gms",
+                "friendly": "Google Play Services",
+                "total_mah": 96.9,
+                "fg_mah": 0.1,
+                "bg_mah": 1.5,
+                "fgs_mah": 95.2,
+                "cached_mah": 0.0,
+                "screen_off_mah": 88.0,
+                "screen_off_breakdown": {"mobile_radio": 72.0, "wakelock": 15.1},
+            }
+        ],
+        "partial_wakelocks": [{"uid": "u0a167", "package": "com.google.android.gms", "friendly": "Google Play Services", "tag": "GCM_WORK", "duration_str": "4m", "count": 59}],
+        "wakeup_reasons": [],
+    }
+    return db.save_report(
+        file_hash="hash_agent_test",
+        filename="202611291115_bugreport.zip",
+        custom_name="Day 72",
+        description="",
+        timestamp_str="2026 11 29 11 15 35",
+        device_info="Google Blazer | Build: CP3A | Capacity: 4822 mAh",
+        summary_text="Estimated Power Use:\n  wifi: 1015.0\n",
+        chart_df=chart,
+        history_df=hist,
+        initial_analysis="Pending",
+        config_snapshot=cfg,
+        structured_telemetry=st,
+        timeline_events=[],
+    )
+
+
+def _parse_sse(chunks):
+    events = []
+    for c in chunks:
+        if c.startswith("data: "):
+            events.append(json.loads(c[6:].strip()))
+    return events
+
+
+def test_role_config_multi_provider_routing():
+    db.set_setting("llm_provider", "Google Gemini")
+    db.set_setting("llm_model", "gemini/gemini-3.8-flash")
+    db.set_setting("gemini_api_key", "gem-key")
+    db.set_setting("openrouter_api_key", "or-key")
+    db.set_setting("agent_llm_provider", "OpenRouter")
+    db.set_setting("agent_llm_model", "anthropic/claude-3.5-sonnet")
+    db.set_setting("compactor_llm_provider", "Google Gemini")
+    db.set_setting("compactor_llm_model", "gemini-3.5-flash-lite")
+
+    p_cfg = llm_manager.get_role_config("primary")
+    a_cfg = llm_manager.get_role_config("agent")
+    c_cfg = llm_manager.get_role_config("compactor")
+
+    assert p_cfg["provider"] == "Google Gemini" and p_cfg["api_key"] == "gem-key"
+    assert a_cfg["provider"] == "OpenRouter" and a_cfg["model"] == "openrouter/anthropic/claude-3.5-sonnet" and a_cfg["api_key"] == "or-key"
+    assert c_cfg["provider"] == "Google Gemini" and c_cfg["model"] == "gemini/gemini-3.5-flash-lite"
+
+
+def test_interactive_investigation_multi_round_and_brain_update(monkeypatch):
+    rid = _seed_report()
+    responses = iter([
+        json.dumps({
+            "action": "tool_call",
+            "tool": "inspect_package_details",
+            "args": {"package_or_uid": "com.google.android.gms"},
+            "thought": "Check GMS AppOps",
+        }),
+        json.dumps({
+            "action": "ask_user",
+            "thought": "Verify if user disabled mobile_data_always_on",
+            "findings_so_far": "GMS AppOps is already ignore, but mobile_data_always_on is 1.",
+            "questions": [{
+                "id": "q1",
+                "topic": "ADB Settings",
+                "question": "Did you previously run adb shell settings put global mobile_data_always_on 0?",
+                "why_asking": "Bugreport shows it is currently 1.",
+                "options": ["Yes, I ran it earlier", "No"],
+                "allow_free_text": True,
+            }],
+        }),
+        json.dumps({
+            "action": "synthesize_report",
+            "thought": "All facts confirmed",
+            "report_markdown": "### 1. Executive Summary\nAndroid reverted mobile_data_always_on back to 1.",
+            "memory_updates": [{
+                "category": "os_revert_indicator",
+                "entity_key": "setting:global:mobile_data_always_on",
+                "summary": "Android reverted mobile_data_always_on back to 1 after ADB disable",
+                "confidence": 0.95,
+                "evidence": {"expected_value": "0", "observed": "1"},
+            }],
+        }),
+    ])
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: next(responses))
+
+    ev1 = _parse_sse(list(agent_service.start_investigation_stream(rid, scope="night")))
+    types1 = [e["type"] for e in ev1]
+    assert "session_created" in types1
+    assert "tool_start" in types1
+    assert "tool_result" in types1
+    assert "questions" in types1
+    sid = next(e["session_id"] for e in ev1 if e["type"] == "session_created")
+
+    ev2 = _parse_sse(list(agent_service.submit_answers_stream(sid, [{"question_id": "q1", "answer": "Yes, I ran it earlier"}])))
+    assert any(e["type"] == "completed" for e in ev2)
+
+    rep = db.get_report_by_id(rid)
+    assert rep["analyses"]["night"]["mode"] == "interactive"
+    assert rep["analyses"]["night"]["session_id"] == sid
+    mems = db.list_agent_memory(device_key="Google Blazer", status="active")
+    assert any(m["entity_key"] == "setting:global:mobile_data_always_on" and m["category"] == "os_revert_indicator" for m in mems)
+
+
+def test_tool_autonomy_ask_and_always_allow_and_compact(monkeypatch):
+    rid = _seed_report()
+    db.set_setting("agent_autonomy_mode", "balanced")
+    responses = iter([
+        json.dumps({
+            "action": "tool_call",
+            "tool": "web_search",
+            "args": {"query": "Pixel 10 Pro mobile_data_always_on reset"},
+            "thought": "Search web for Pixel reset behavior",
+        }),
+        json.dumps({
+            "action": "synthesize_report",
+            "thought": "Done",
+            "report_markdown": "### Summary\nVerified via web search.",
+            "memory_updates": [],
+        }),
+    ])
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: next(responses))
+    monkeypatch.setattr(agent_tools.web_search, "search_battery_knowledge", lambda q, **kw: {"query": q, "results": [], "summary": "Known Pixel carrier provisioning reset."})
+
+    ev1 = _parse_sse(list(agent_service.start_investigation_stream(rid, scope="night")))
+    assert any(e["type"] == "tool_approval_required" and e["tool"] == "web_search" for e in ev1)
+    sid = next(e["session_id"] for e in ev1 if e["type"] == "session_created")
+
+    ev2 = _parse_sse(list(agent_service.approve_tool_stream(sid, "always_allow")))
+    assert any(e["type"] == "tool_result" and e["tool"] == "web_search" for e in ev2)
+    assert any(e["type"] == "completed" for e in ev2)
+    assert agent_tools.get_saved_tool_policies()["web_search"] == "auto"
+
+    # Test /compact and /summarize on the session
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: "Compact digest: GMS FGS + mobile_data_always_on=1.")
+    comp = agent_service.compact_session_context(sid)
+    assert comp["compacted"] is True
+    summ = agent_service.summarize_session_findings(sid)
+    assert "Compact digest" in summ["summary_markdown"]
