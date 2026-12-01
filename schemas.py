@@ -23,6 +23,8 @@ class ScopeAnalysisDetail(BaseModel):
     mode: Optional[str] = "one_shot"
     session_id: Optional[int] = None
     qa_rounds: Optional[int] = None
+    artifact_id: Optional[int] = None
+    version: Optional[int] = None
 
 
 class ReportDetail(BaseModel):
@@ -105,6 +107,7 @@ class DiagnosisResponse(BaseModel):
     reasoning_trace: Optional[str] = ""
     updated_at: str
     analyses: Optional[Dict[str, ScopeAnalysisDetail]] = None
+    artifact: Optional[Dict[str, Any]] = None
 
 
 class ComparativeRequest(BaseModel):
@@ -407,6 +410,11 @@ class AgentAnswerRequest(BaseModel):
 
 class AgentApproveToolRequest(BaseModel):
     decision: str  # 'allow_once' | 'always_allow' | 'deny'
+
+
+class AgentFollowupMessageRequest(BaseModel):
+    message: str
+    request_new_report: bool = False
 
 
 class BrainMemoryCreateRequest(BaseModel):

@@ -25,7 +25,8 @@ import {
   AgentStreamEvent,
   AgentBrainResponse,
   AgentMemoryItem,
-  BackfillResponse
+  BackfillResponse,
+  ReportArtifact
 } from '../types/api';
 
 const BASE_URL = '/api/v1';
@@ -604,5 +605,56 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ device_key, force })
       }
-    )
+    ),
+
+  sendAgentFollowupStream: async (
+    sessionId: number,
+    payload: { message: string; request_new_report?: boolean },
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Follow-up message failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  listReportArtifacts: (reportId: number, scope?: string) => {
+    const qs = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+    return request<{ artifacts: ReportArtifact[] }>(`/reports/${reportId}/artifacts${qs}`);
+  },
+
+  getReportArtifact: (artifactId: number) =>
+    request<ReportArtifact>(`/artifacts/${artifactId}`),
+
+  deleteReportArtifact: (artifactId: number) =>
+    request<{ status: string; artifact_id: number }>(`/artifacts/${artifactId}`, {
+      method: 'DELETE'
+    }),
+
+  getArtifactExportUrl: (artifactId: number, format: 'md' | 'html' | 'json') =>
+    `${BASE_URL}/artifacts/${artifactId}/export?format=${format}`
 };

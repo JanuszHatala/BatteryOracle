@@ -39,6 +39,7 @@ function AppContent({
       : 'split';
   });
   const [reportScope, setReportScope] = useState<AnalysisScope>('all');
+  const [initialArtifactId, setInitialArtifactId] = useState<number | null>(null);
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = localStorage.getItem('battery_oracle_sidebar_width');
@@ -115,6 +116,19 @@ function AppContent({
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const qRep = params.get('report');
+    const qScope = params.get('scope');
+    const qArt = params.get('artifact');
+    if (qRep && !Number.isNaN(Number(qRep))) {
+      setSelectedReportId(Number(qRep));
+    }
+    if (qScope && ['all', 'night', 'screen_off', 'custom'].includes(qScope)) {
+      setReportScope(qScope as AnalysisScope);
+    }
+    if (qArt && !Number.isNaN(Number(qArt))) {
+      setInitialArtifactId(Number(qArt));
+    }
     loadData();
   }, []);
 
@@ -303,6 +317,8 @@ function AppContent({
                       nightEndHour={settings?.night_end_hour}
                       activeScope={reportScope}
                       onScopeChange={setReportScope}
+                      initialOpenArtifactId={initialArtifactId}
+                      onClearInitialArtifact={() => setInitialArtifactId(null)}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         loadData();
@@ -337,6 +353,8 @@ function AppContent({
                       nightEndHour={settings?.night_end_hour}
                       activeScope={reportScope}
                       onScopeChange={setReportScope}
+                      initialOpenArtifactId={initialArtifactId}
+                      onClearInitialArtifact={() => setInitialArtifactId(null)}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         loadData();
@@ -365,6 +383,8 @@ function AppContent({
                   nightEndHour={settings?.night_end_hour}
                   activeScope={reportScope}
                   onScopeChange={setReportScope}
+                  initialOpenArtifactId={initialArtifactId}
+                  onClearInitialArtifact={() => setInitialArtifactId(null)}
                   onRefreshReport={() => {
                     if (selectedReportId) loadReportDetail(selectedReportId, true);
                     loadData();

@@ -1,15 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../../api/client';
 import {
   AgentQuestion,
   AgentAnswerItem,
   AgentToolInfo,
   ContextStats,
-  AgentStreamEvent
+  AgentStreamEvent,
+  AgentMessage,
+  ReportArtifact,
+  AgentSession
 } from '../../types/api';
 import { Button } from '../ui/Button';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useDialog } from '../ui/DialogContext';
+import { ReportCanvas } from './ReportCanvas';
 import {
   Bot,
   Brain,
@@ -24,6 +28,9 @@ import {
   FileText,
   ChevronDown,
   ChevronRight,
+  FolderOpen,
+  ExternalLink,
+  RefreshCw,
   X
 } from 'lucide-react';
 
@@ -33,6 +40,8 @@ interface InteractiveInvestigationPanelProps {
   scope: string;
   customStart?: string;
   customEnd?: string;
+  initialArtifactId?: number | null;
+  onClearInitialArtifact?: () => void;
   onCompleted: () => void;
   onClose: () => void;
   onInspectBrain?: (deviceKey?: string) => void;
@@ -54,6 +63,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   scope,
   customStart,
   customEnd,
+  initialArtifactId,
+  onClearInitialArtifact,
   onCompleted,
   onClose,
   onInspectBrain
@@ -66,17 +77,36 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [traceExpanded, setTraceExpanded] = useState<boolean>(false);
   const [questions, setQuestions] = useState<AgentQuestion[]>([]);
   const [findingsSoFar, setFindingsSoFar] = useState<string>('');
-  const [answers, setAnswers] = useState<Record<string, { answer: string; notes: string }>>({});
+  const [answers, setAnswers] = useState<Record<string, { selectedOption?: string; freeText?: string }>>({});
   const [pendingApproval, setPendingApproval] = useState<{ tool: string; args: Record<string, any>; thought?: string } | null>(null);
   const [contextStats, setContextStats] = useState<ContextStats | null>(null);
   const [interimSummary, setInterimSummary] = useState<string>('');
   const [memoryUpdates, setMemoryUpdates] = useState<Array<Record<string, any>>>([]);
+  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [qaHistory, setQaHistory] = useState<Array<{ round: number; answers: AgentAnswerItem[]; compacted?: boolean }>>([]);
+
+  const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
+  const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [libraryFilter, setLibraryFilter] = useState<'scope' | 'all'>('scope');
+
+  const [followupInput, setFollowupInput] = useState('');
   const [tools, setTools] = useState<AgentToolInfo[]>([]);
   const [toolOverrides, setToolOverrides] = useState<Record<string, 'auto' | 'ask' | 'disabled'>>({});
   const [showToolConfig, setShowToolConfig] = useState(false);
   const [compacting, setCompacting] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
   const [slashInput, setSlashInput] = useState('');
+
+  const refreshArtifacts = useCallback(async () => {
+    try {
+      const res = await api.listReportArtifacts(reportId);
+      setArtifacts(res.artifacts || []);
+      return res.artifacts || [];
+    } catch {
+      return [];
+    }
+  }, [reportId]);
 
   useEffect(() => {
     api.getAgentTools()
@@ -100,6 +130,74 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     ]);
   };
 
+  const restoreFromSession = (sess: AgentSession, loadedArtifacts: ReportArtifact[]) => {
+    setSessionId(sess.id);
+    if (sess.model_used) {
+      setModelLabel(`${sess.provider_used ? sess.provider_used + ' · ' : ''}${sess.model_used}`);
+    }
+    if (sess.context_stats && Object.keys(sess.context_stats).length > 0) {
+      setContextStats(sess.context_stats);
+    }
+    setMemoryUpdates(sess.memory_updates || []);
+    setQaHistory(sess.qa_history || []);
+    setFindingsSoFar(sess.findings_summary || '');
+
+    const restoredSteps: InvestigationStep[] = (sess.trace || [])
+      .filter((t) => t.type === 'tool_result')
+      .map((t, i) => ({
+        id: `restored-${sess.id}-${i}`,
+        kind: 'tool' as const,
+        toolName: t.tool,
+        title: `Completed ${t.tool}`,
+        detail: t.args ? JSON.stringify(t.args) : undefined,
+        resultPreview: typeof t.output === 'string' ? t.output.slice(0, 240) : undefined,
+        status: 'done' as const
+      }));
+    setSteps(restoredSteps);
+    setTraceExpanded(false);
+
+    let restoredMsgs: AgentMessage[] = [...(sess.messages || [])];
+    // Backward compatibility: if legacy completed session has no messages, synthesize artifact card
+    if (restoredMsgs.length === 0 && sess.status === 'completed' && sess.final_report_md) {
+      const matchingArt = loadedArtifacts.find((a) => a.session_id === sess.id)
+        || loadedArtifacts.find((a) => a.scope === sess.scope);
+      if (matchingArt) {
+        restoredMsgs = [{
+          role: 'assistant',
+          type: 'artifact',
+          artifact_id: matchingArt.id,
+          version: matchingArt.version,
+          title: matchingArt.title,
+          summary_snippet: matchingArt.summary_snippet,
+          mode: matchingArt.mode,
+          created_at: matchingArt.created_at
+        }];
+      }
+    }
+    setMessages(restoredMsgs);
+
+    if (sess.status === 'awaiting_user' && (sess.pending_questions || []).length > 0) {
+      setQuestions(sess.pending_questions);
+      const initAns: Record<string, { selectedOption?: string; freeText?: string }> = {};
+      sess.pending_questions.forEach((q) => { initAns[q.id] = {}; });
+      setAnswers(initAns);
+      setStatus('awaiting_user');
+    } else if (sess.status === 'awaiting_approval' && sess.pending_tool_approval?.tool) {
+      setPendingApproval({
+        tool: sess.pending_tool_approval.tool,
+        args: sess.pending_tool_approval.args || {},
+        thought: sess.pending_tool_approval.thought
+      });
+      setStatus('awaiting_approval');
+    } else if (sess.status === 'completed') {
+      setStatus('completed');
+    } else if (sess.status === 'error') {
+      setStatus('error');
+    } else {
+      setStatus('completed');
+    }
+  };
+
   const handleStreamEvent = (ev: AgentStreamEvent) => {
     if (ev.context_stats) {
       setContextStats(ev.context_stats);
@@ -109,7 +207,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       if (ev.model) setModelLabel(`${ev.provider ? ev.provider + ' · ' : ''}${ev.model}`);
       pushActiveStep({ kind: 'init', title: 'Investigation initialized', detail: ev.model ? `Model: ${ev.model}` : undefined }, 'done');
     } else if (ev.type === 'step') {
-      pushActiveStep({ kind: 'reasoning', title: ev.message || 'Agent reasoning...' }, 'in_progress');
+      pushActiveStep({ kind: 'reasoning', title: (typeof ev.message === 'string' ? ev.message : '') || 'Agent reasoning...' }, 'in_progress');
     } else if (ev.type === 'tool_start') {
       pushActiveStep(
         {
@@ -153,22 +251,53 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       markAllStepsDone();
       setQuestions(ev.questions || []);
       setFindingsSoFar(ev.findings_so_far || '');
-      const initAns: Record<string, { answer: string; notes: string }> = {};
+      const initAns: Record<string, { selectedOption?: string; freeText?: string }> = {};
       (ev.questions || []).forEach((q) => {
-        initAns[q.id] = { answer: '', notes: '' };
+        initAns[q.id] = {};
       });
       setAnswers(initAns);
       setStatus('awaiting_user');
+    } else if (ev.type === 'assistant_message') {
+      markAllStepsDone();
+      setTraceExpanded(false);
+      if (ev.session?.messages) {
+        setMessages(ev.session.messages);
+      } else if (ev.message && typeof ev.message === 'object') {
+        setMessages((prev) => [...prev, ev.message as AgentMessage]);
+      }
+      if (ev.memory_updates) {
+        setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates);
+      }
+      setStatus('completed');
     } else if (ev.type === 'completed') {
       markAllStepsDone();
       setTraceExpanded(false);
-      setMemoryUpdates(ev.memory_updates || []);
+      setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates || []);
+      if (ev.session?.messages) {
+        setMessages(ev.session.messages);
+      } else if (ev.artifact) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            type: 'artifact',
+            artifact_id: ev.artifact!.id,
+            version: ev.artifact!.version,
+            title: ev.artifact!.title,
+            summary_snippet: ev.artifact!.summary_snippet,
+            mode: ev.artifact!.mode,
+            created_at: ev.artifact!.created_at
+          }
+        ]);
+      }
       setStatus('completed');
+      refreshArtifacts();
       onCompleted();
     } else if (ev.type === 'error') {
-      pushActiveStep({ kind: 'error', title: 'Investigation Error', detail: ev.message || 'Unknown error' }, 'done');
+      const errText = typeof ev.message === 'string' ? ev.message : 'Unknown error';
+      pushActiveStep({ kind: 'error', title: 'Investigation Error', detail: errText }, 'done');
       setStatus('error');
-      showError(ev.detail || ev.message || 'Interactive investigation failed', 'Interactive Agent');
+      showError(ev.detail || errText || 'Interactive investigation failed', 'Interactive Agent');
     }
   };
 
@@ -180,6 +309,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setPendingApproval(null);
     setMemoryUpdates([]);
     setInterimSummary('');
+    setMessages([]);
+    setQaHistory([]);
+    setCanvasArtifact(null);
     try {
       await api.startAgentInvestigationStream(
         reportId,
@@ -193,21 +325,77 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   };
 
   useEffect(() => {
-    if (status === 'idle') {
-      handleStart();
-    }
+    let cancelled = false;
+    const initPanel = async () => {
+      const [loadedArtifacts, sessions] = await Promise.all([
+        refreshArtifacts(),
+        api.getReportAgentSessions(reportId).catch(() => [] as AgentSession[])
+      ]);
+      if (cancelled) return;
+
+      if (initialArtifactId) {
+        const target = loadedArtifacts.find((a) => a.id === initialArtifactId);
+        if (target) {
+          setCanvasArtifact(target);
+        } else {
+          try {
+            const fetched = await api.getReportArtifact(initialArtifactId);
+            if (!cancelled) setCanvasArtifact(fetched);
+          } catch {
+            // ignore missing artifact
+          }
+        }
+        onClearInitialArtifact?.();
+      }
+
+      const matchingSess = (sessions || []).find((s) => s.scope === scope);
+      if (matchingSess) {
+        restoreFromSession(matchingSess, loadedArtifacts);
+      } else if (!initialArtifactId) {
+        handleStart();
+      } else {
+        setStatus('completed');
+      }
+    };
+
+    initPanel();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reportId, scope]);
+
+  useEffect(() => {
+    if (!initialArtifactId) return;
+    const found = artifacts.find((a) => a.id === initialArtifactId);
+    if (found) {
+      setCanvasArtifact(found);
+      onClearInitialArtifact?.();
+    } else {
+      api.getReportArtifact(initialArtifactId)
+        .then((art) => {
+          setCanvasArtifact(art);
+          onClearInitialArtifact?.();
+        })
+        .catch(() => {});
+    }
+  }, [initialArtifactId, artifacts, onClearInitialArtifact]);
 
   const handleSubmitAnswers = async (forceFinalize = false) => {
     if (!sessionId) return;
     setStatus('running');
-    const payload: AgentAnswerItem[] = questions.map((q) => ({
-      question_id: q.id,
-      question: q.question,
-      answer: answers[q.id]?.answer || (forceFinalize ? '(skipped)' : 'Not sure'),
-      notes: answers[q.id]?.notes || ''
-    }));
+    const payload: AgentAnswerItem[] = questions.map((q) => {
+      const entry = answers[q.id] || {};
+      const chosen = (entry.selectedOption || '').trim();
+      const typed = (entry.freeText || '').trim();
+      return {
+        question_id: q.id,
+        question: q.question,
+        answer: chosen || typed || (forceFinalize ? '(skipped)' : 'Not sure'),
+        notes: chosen ? typed : ''
+      };
+    });
+    setQaHistory((prev) => [...prev, { round: prev.length + 1, answers: payload }]);
     setQuestions([]);
     try {
       await api.submitAgentAnswersStream(sessionId, payload, forceFinalize, handleStreamEvent);
@@ -230,6 +418,42 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     } catch (err) {
       setStatus('error');
       showError(err, 'Tool Approval');
+    }
+  };
+
+  const handleSendFollowup = async (requestNewReport = false) => {
+    if (!sessionId) return;
+    const text = followupInput.trim();
+    if (!text && !requestNewReport) return;
+
+    const cmd = text.toLowerCase();
+    if (cmd === '/compact') {
+      setFollowupInput('');
+      await handleCompact();
+      return;
+    }
+    if (cmd === '/summarize') {
+      setFollowupInput('');
+      await handleSummarize();
+      return;
+    }
+
+    const finalMsg = text || 'Please generate an updated, revised diagnostic report version incorporating our discussion.';
+    setFollowupInput('');
+    setMessages((prev) => [
+      ...prev,
+      { role: 'user', type: 'message', content: finalMsg, created_at: new Date().toISOString() }
+    ]);
+    setStatus('running');
+    try {
+      await api.sendAgentFollowupStream(
+        sessionId,
+        { message: finalMsg, request_new_report: requestNewReport },
+        handleStreamEvent
+      );
+    } catch (err) {
+      setStatus('error');
+      showError(err, 'Follow-up Message');
     }
   };
 
@@ -272,7 +496,54 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     else if (cmd === '/summarize') handleSummarize();
   };
 
+  const handleOpenArtifactById = async (artifactId?: number) => {
+    if (!artifactId) return;
+    const local = artifacts.find((a) => a.id === artifactId);
+    if (local) {
+      setCanvasArtifact(local);
+      setShowLibrary(false);
+      return;
+    }
+    try {
+      const fetched = await api.getReportArtifact(artifactId);
+      setCanvasArtifact(fetched);
+      setShowLibrary(false);
+    } catch (err) {
+      showError(err, 'Opening Report Artifact');
+    }
+  };
+
+  const handleDeleteArtifact = async (artifactId: number) => {
+    try {
+      await api.deleteReportArtifact(artifactId);
+      const updated = await refreshArtifacts();
+      const sameScope = updated.filter((a) => a.scope === scope);
+      if (canvasArtifact?.id === artifactId) {
+        setCanvasArtifact(sameScope[0] || null);
+      }
+      onCompleted();
+    } catch (err) {
+      showError(err, 'Deleting Report Artifact');
+    }
+  };
+
   const deviceKey = (deviceInfo || '').split('|')[0].trim() || 'Android Device';
+  const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
+  const latestScopeArtifact = scopeArtifacts[0];
+  const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
+
+  if (canvasArtifact) {
+    const versionsForCanvasScope = artifacts.filter((a) => a.scope === canvasArtifact.scope);
+    return (
+      <ReportCanvas
+        artifact={canvasArtifact}
+        versionsInScope={versionsForCanvasScope.length > 0 ? versionsForCanvasScope : [canvasArtifact]}
+        onSelectVersion={(art) => setCanvasArtifact(art)}
+        onBack={() => setCanvasArtifact(null)}
+        onDeleteArtifact={handleDeleteArtifact}
+      />
+    );
+  }
 
   return (
     <div className="rounded-xl border border-indigo-500/30 bg-slate-950/80 p-4 space-y-4">
@@ -287,7 +558,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => setShowLibrary((v) => !v)}>
+            <FolderOpen className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+            Artifacts ({artifacts.length})
+          </Button>
           {sessionId && (
             <>
               <Button variant="outline" size="sm" onClick={handleCompact} disabled={compacting || status === 'running'}>
@@ -310,6 +585,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               Brain
             </Button>
           )}
+          <Button variant="outline" size="sm" onClick={handleStart} disabled={status === 'running'} title="Start a fresh investigation session">
+            <RefreshCw className="w-3.5 h-3.5 mr-1" />
+            New Run
+          </Button>
           <button
             onClick={onClose}
             className="p-1 text-slate-400 hover:text-slate-200 rounded"
@@ -319,6 +598,84 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           </button>
         </div>
       </div>
+
+      {/* Artifacts Library Drawer */}
+      {showLibrary && (
+        <div className="p-3 rounded-lg bg-slate-900/85 border border-indigo-500/30 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-200">
+              Report Artifacts Library
+            </span>
+            <div className="flex items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setLibraryFilter('scope')}
+                className={`px-2 py-0.5 rounded border ${
+                  libraryFilter === 'scope'
+                    ? 'bg-indigo-600 text-white border-indigo-500'
+                    : 'bg-slate-950 text-slate-400 border-slate-700'
+                }`}
+              >
+                Current Scope ({scopeArtifacts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLibraryFilter('all')}
+                className={`px-2 py-0.5 rounded border ${
+                  libraryFilter === 'all'
+                    ? 'bg-indigo-600 text-white border-indigo-500'
+                    : 'bg-slate-950 text-slate-400 border-slate-700'
+                }`}
+              >
+                All Scopes ({artifacts.length})
+              </button>
+            </div>
+          </div>
+
+          {visibleLibraryArtifacts.length === 0 ? (
+            <div className="text-xs text-slate-400 py-2">
+              No saved report artifacts yet.
+            </div>
+          ) : (
+            <div className="space-y-1.5 max-h-60 overflow-y-auto">
+              {visibleLibraryArtifacts.map((art) => (
+                <button
+                  key={art.id}
+                  type="button"
+                  onClick={() => {
+                    setCanvasArtifact(art);
+                    setShowLibrary(false);
+                  }}
+                  className="w-full text-left p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 transition flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
+                        v{art.version}
+                      </span>
+                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        {art.scope}
+                      </span>
+                      <span className={`text-[11px] px-1.5 py-0.5 rounded ${
+                        art.mode === 'interactive'
+                          ? 'bg-emerald-500/10 text-emerald-300'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}>
+                        {art.mode === 'interactive' ? 'Interactive' : 'One-Shot'}
+                      </span>
+                      <span className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
+                    </div>
+                    {art.summary_snippet && (
+                      <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-500 shrink-0">{art.created_at}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Per-session tool overrides */}
       {showToolConfig && tools.length > 0 && (
@@ -359,7 +716,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               { key: 'agent_brain', color: 'bg-amber-500', label: 'Brain' },
               { key: 'working_digest', color: 'bg-emerald-500', label: 'Digest' },
               { key: 'tool_outputs', color: 'bg-cyan-500', label: 'Tools' },
-              { key: 'qa_history', color: 'bg-purple-500', label: 'Q&A' }
+              { key: 'qa_history', color: 'bg-purple-500', label: 'Q&A / Chat' }
             ].map((b) => {
               const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
               const pct = Math.min(100, (val / Math.max(1, contextStats.soft_budget)) * 100);
@@ -471,6 +828,23 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
+      {/* Compact Q&A History Recap */}
+      {qaHistory.length > 0 && status !== 'awaiting_user' && (
+        <div className="p-2.5 rounded-lg bg-slate-900/50 border border-slate-800/80 space-y-1.5 text-xs">
+          <div className="text-[11px] font-medium text-slate-400">Clarifications Provided ({qaHistory.length} round{qaHistory.length === 1 ? '' : 's'}):</div>
+          {qaHistory.map((rnd) => (
+            <div key={rnd.round} className="space-y-0.5 text-slate-300">
+              {rnd.answers.map((a, idx) => (
+                <div key={idx} className="truncate">
+                  <span className="text-indigo-300 font-medium">Q:</span> {a.question}{' '}
+                  <span className="text-emerald-300 font-medium">A:</span> {a.answer}{a.notes ? ` (${a.notes})` : ''}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Adaptive Questions */}
       {status === 'awaiting_user' && questions.length > 0 && (
         <div className="space-y-3">
@@ -493,12 +867,18 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               {q.options && q.options.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {q.options.map((opt) => {
-                    const selected = answers[q.id]?.answer === opt;
+                    const selected = answers[q.id]?.selectedOption === opt;
                     return (
                       <button
                         key={opt}
                         type="button"
-                        onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: { ...prev[q.id], answer: opt } }))}
+                        onClick={() => setAnswers((prev) => ({
+                          ...prev,
+                          [q.id]: {
+                            ...prev[q.id],
+                            selectedOption: prev[q.id]?.selectedOption === opt ? '' : opt
+                          }
+                        }))}
                         className={`text-xs px-2.5 py-1 rounded-full border transition ${
                           selected
                             ? 'bg-indigo-600 text-white border-indigo-500'
@@ -516,10 +896,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 <input
                   type="text"
                   placeholder="Optional details or custom answer..."
-                  value={answers[q.id]?.notes || ''}
+                  value={answers[q.id]?.freeText || ''}
                   onChange={(e) => setAnswers((prev) => ({
                     ...prev,
-                    [q.id]: { answer: prev[q.id]?.answer || e.target.value, notes: e.target.value }
+                    [q.id]: { ...prev[q.id], freeText: e.target.value }
                   }))}
                   className="w-full mt-1 px-2.5 py-1.5 text-xs rounded bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-indigo-500"
                 />
@@ -551,25 +931,134 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Completed */}
-      {status === 'completed' && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-          <div className="flex items-center gap-2 text-emerald-300 text-sm font-medium">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Interactive Investigation Complete — Final Report Saved</span>
-          </div>
-          {memoryUpdates.length > 0 && (
-            <div className="space-y-1">
-              <div className="text-xs text-slate-300 font-medium">Autonomous Agent Brain Updates ({memoryUpdates.length}):</div>
-              <div className="flex flex-wrap gap-1.5">
-                {memoryUpdates.map((m, i) => (
-                  <span key={i} className="text-[11px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300">
-                    [{m.category}] {m.entity_key} ({m.occurrence_count}x)
-                  </span>
-                ))}
+      {/* Agent Sequence: Inline Clickable Artifact Cards & Continuous Post-Report Chat */}
+      {messages.length > 0 && (
+        <div className="space-y-2.5">
+          {messages.map((msg, idx) => {
+            if (msg.type === 'artifact') {
+              return (
+                <div
+                  key={`art-${msg.artifact_id || idx}`}
+                  className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">
+                        v{msg.version || 1}
+                      </span>
+                      <span className="text-sm font-semibold text-slate-100 truncate">
+                        {msg.title || 'Battery Diagnostic Report'}
+                      </span>
+                      {msg.created_at && (
+                        <span className="text-[11px] text-slate-400">{msg.created_at}</span>
+                      )}
+                    </div>
+                    {msg.summary_snippet && (
+                      <p className="text-xs text-slate-300/90 line-clamp-2 pl-6">
+                        {msg.summary_snippet}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleOpenArtifactById(msg.artifact_id)}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+                    Open in Canvas
+                  </Button>
+                </div>
+              );
+            }
+
+            if (msg.role === 'user') {
+              return (
+                <div key={`u-${idx}`} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-lg bg-indigo-600/25 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100">
+                    {msg.content}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div key={`a-${idx}`} className="p-3 rounded-lg bg-slate-900/75 border border-slate-800 text-xs text-slate-200">
+                <div className="prose prose-invert prose-xs max-w-none">
+                  <MarkdownView content={msg.content || ''} />
+                </div>
               </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Autonomous Brain Updates Strip */}
+      {status === 'completed' && memoryUpdates.length > 0 && (
+        <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1">
+          <div className="text-[11px] text-slate-400 font-medium">Autonomous Agent Brain Updates ({memoryUpdates.length}):</div>
+          <div className="flex flex-wrap gap-1.5">
+            {memoryUpdates.map((m, i) => (
+              <span key={i} className="text-[11px] px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-amber-300">
+                [{m.category}] {m.entity_key} ({m.occurrence_count}x)
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Continuous Post-Report Chat Composer */}
+      {(status === 'completed' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval')) && sessionId && (
+        <div className="pt-2 border-t border-slate-800 space-y-2">
+          {latestScopeArtifact && (
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span>
+                Conversing about latest report: <strong className="text-indigo-300">v{latestScopeArtifact.version}</strong> ({latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})
+              </span>
+              <button
+                type="button"
+                onClick={() => setCanvasArtifact(latestScopeArtifact)}
+                className="text-indigo-400 hover:text-indigo-300 underline"
+              >
+                Open v{latestScopeArtifact.version} in Canvas
+              </button>
             </div>
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={followupInput}
+              onChange={(e) => setFollowupInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendFollowup(false);
+                }
+              }}
+              placeholder="Ask a follow-up about the report, request tweaks, or type /compact..."
+              disabled={status === 'running'}
+              className="flex-1 min-w-[220px] px-3 py-2 text-xs rounded-lg bg-slate-900 border border-slate-700 text-slate-100 focus:outline-none focus:border-indigo-500"
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => handleSendFollowup(false)}
+              disabled={status === 'running' || !followupInput.trim()}
+            >
+              <Send className="w-3.5 h-3.5 mr-1" />
+              Send
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleSendFollowup(true)}
+              disabled={status === 'running'}
+              title="Ask the agent to generate a new versioned report artifact"
+            >
+              <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+              Revise Report
+            </Button>
+          </div>
         </div>
       )}
     </div>

@@ -135,16 +135,24 @@ AVAILABLE TOOLS:
 
 RULES:
 1. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice.
-2. CLARIFY BEFORE CONCLUDING: Ask the user if you see suspected OS reverts (e.g. did you run `settings put global mobile_data_always_on 0` earlier?), unexplained culprits, or ambiguous usage. You may ask 1 question or multiple related questions in a round, and after receiving answers you decide whether further clarification is needed or you are ready to synthesize.
-3. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
-4. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
-5. STRICT JSON OUTPUT ONLY — respond with ONE of these exact JSON structures:
+2. ADAPTIVE INQUIRY (NON-SCHEMATIC): Never follow a rigid fixed template (such as always asking 2 questions then immediately writing a report). Decide dynamically based on actual evidence gaps:
+   - Ask 0 questions and go directly to `synthesize_report` if telemetry, tools, and Agent Brain already explain the root causes conclusively.
+   - Ask 1 pivotal question when a single answer will branch your next tool calls or follow-up inquiry (e.g., confirming whether an ADB command was applied before checking prior reports for OS reverts).
+   - Ask multiple questions (2-4) only when they are genuinely independent unknowns.
+3. DIGEST BEFORE CONCLUDING: After receiving user answers, DO NOT blindly jump to `synthesize_report`. First check whether an answer introduces a new clue, contradiction, or hypothesis (e.g., user says they repeatedly ran ADB commands -> call `compare_with_previous_reports` or `inspect_system_settings` to verify OS reverts; user names a specific app/router/firmware -> call `inspect_package_details` or `web_search`). Only synthesize when material hypotheses are resolved.
+4. HYPOTHESIS TRACKING: Optionally include `"open_hypotheses": ["..."]` (0-3 short strings) in `tool_call` or `ask_user` responses to preserve your working theories across turns.
+5. POST-REPORT CONVERSATION (`reply_user`): Once a report artifact exists and the user sends a follow-up message, default to `reply_user` (calling tools first if needed) anchored to the latest report version. Only emit `synthesize_report` (creating a new version) when the user asks to regenerate/revise the report OR new facts materially invalidate the latest report's conclusions.
+6. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
+7. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
+8. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
    Option A (call a tool):
-   {{"action": "tool_call", "tool": "<tool_id>", "args": {{...}}, "thought": "<short reason>"}}
+   {{"action": "tool_call", "tool": "<tool_id>", "args": {{...}}, "thought": "<short reason>", "open_hypotheses": ["<optional>"]}}
    Option B (ask user 1..N clarifying questions):
-   {{"action": "ask_user", "thought": "<short reason>", "findings_so_far": "<2-3 sentence interim summary>", "questions": [{{"id": "q1", "topic": "<short topic>", "question": "<clear question>", "why_asking": "<why this affects diagnosis>", "options": ["Yes", "No", "Not sure"], "allow_free_text": true}}]}}
-   Option C (write final report & update Agent Brain):
+   {{"action": "ask_user", "thought": "<short reason>", "open_hypotheses": ["<optional>"], "findings_so_far": "<2-3 sentence interim summary>", "questions": [{{"id": "q1", "topic": "<short topic>", "question": "<clear question>", "why_asking": "<why this affects diagnosis>", "options": ["Yes", "No", "Not sure"], "allow_free_text": true}}]}}
+   Option C (write final/revised report & update Agent Brain):
    {{"action": "synthesize_report", "thought": "<short reason>", "report_markdown": "<complete structured Markdown report>", "memory_updates": [{{"category": "executed_adb|os_revert_indicator|ineffective_mitigation|user_preference|environment_fact|recurring_culprit", "entity_key": "<e.g. setting:global:mobile_data_always_on or pkg:online.hatala.whereami>", "summary": "<concise <=180 char learned fact>", "confidence": 0.9, "pinned": false, "evidence": {{"expected_value": "<optional>"}}}}]}}
+   Option D (conversational follow-up anchored to latest report):
+   {{"action": "reply_user", "thought": "<short reason>", "message_markdown": "<concise grounded reply>", "memory_updates": [...]}}
 """
 
 
@@ -180,7 +188,11 @@ def compute_context_stats(
     active_qa_txt = "\n".join(
         json.dumps(item) for item in qa if not item.get("compacted")
     )
-    qa_tok = llm_manager.estimate_tokens(active_qa_txt)
+    msgs = session.get("messages") or []
+    active_msg_txt = "\n".join(
+        json.dumps(m) for m in msgs if not m.get("compacted")
+    )
+    qa_tok = llm_manager.estimate_tokens(active_qa_txt + ("\n" + active_msg_txt if active_msg_txt else ""))
 
     total_used = base_sys_tok + tel_tok + brain_tok + working_tok + tool_tok + qa_tok
     soft_budget = _get_soft_budget()
@@ -208,6 +220,11 @@ def _build_conversation_context(session: Dict[str, Any]) -> str:
     if session.get("working_digest"):
         parts.append(f"=== COMPACTED WORKING DIGEST ===\n{session['working_digest']}")
 
+    hyps = session.get("hypotheses") or []
+    if hyps:
+        h_lines = ["=== OPEN HYPOTHESES ==="] + [f"- {h}" for h in hyps[:5]]
+        parts.append("\n".join(h_lines))
+
     active_qa = [q for q in (session.get("qa_history") or []) if not q.get("compacted")]
     if active_qa:
         qa_lines = ["=== USER CLARIFICATIONS (Q&A) ==="]
@@ -224,6 +241,29 @@ def _build_conversation_context(session: Dict[str, Any]) -> str:
             t_lines.append(f"[{t.get('tool')}({json.dumps(t.get('args', {}))})]:\n{t.get('output', '')}")
         parts.append("\n".join(t_lines))
 
+    # Anchor post-report conversation to the latest report artifact for this scope
+    try:
+        latest_art = db.get_latest_report_artifact(session["report_id"], session["scope"])
+    except Exception:
+        latest_art = None
+    if latest_art:
+        body = (latest_art.get("content_md") or "")[:2200]
+        parts.append(
+            f"=== LATEST GENERATED REPORT ARTIFACT (v{latest_art['version']} · {latest_art['mode']} · {latest_art['created_at']}) ===\n"
+            f"{body}"
+        )
+
+    active_msgs = [m for m in (session.get("messages") or []) if not m.get("compacted")]
+    if active_msgs:
+        m_lines = ["=== POST-REPORT CONVERSATION ==="]
+        for m in active_msgs:
+            if m.get("type") == "artifact":
+                m_lines.append(f"[Generated Report Artifact v{m.get('version')}: {m.get('title')}]")
+            else:
+                role_lbl = "User" if m.get("role") == "user" else "Agent"
+                m_lines.append(f"{role_lbl}: {m.get('content', '')}")
+        parts.append("\n".join(m_lines))
+
     return "\n\n".join(parts) if parts else "No prior tool observations or user answers yet. Begin investigating."
 
 
@@ -235,13 +275,21 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
 
     trace = list(session.get("trace") or [])
     qa = list(session.get("qa_history") or [])
+    messages = list(session.get("messages") or [])
     uncompacted_tools = [t for t in trace if t.get("type") == "tool_result" and not t.get("compacted")]
     uncompacted_qa = [q for q in qa if not q.get("compacted")]
+    uncompacted_msgs = [m for m in messages if not m.get("compacted")]
+    msgs_to_compact = uncompacted_msgs[:-2] if len(uncompacted_msgs) > 2 else []
 
-    if not uncompacted_tools and not uncompacted_qa:
+    if not uncompacted_tools and not uncompacted_qa and not msgs_to_compact:
         return {"compacted": False, "reason": "Nothing uncompacted to shrink.", "context_stats": session.get("context_stats", {})}
 
-    before_chars = len(session.get("working_digest") or "") + sum(len(str(t.get("output", ""))) for t in uncompacted_tools) + sum(len(json.dumps(q)) for q in uncompacted_qa)
+    before_chars = (
+        len(session.get("working_digest") or "")
+        + sum(len(str(t.get("output", ""))) for t in uncompacted_tools)
+        + sum(len(json.dumps(q)) for q in uncompacted_qa)
+        + sum(len(json.dumps(m)) for m in msgs_to_compact)
+    )
 
     payload_text = _build_conversation_context(session)
     prompt = (
@@ -275,8 +323,19 @@ def compact_session_context(session_id: int) -> Dict[str, Any]:
             t["compacted"] = True
     for q in qa:
         q["compacted"] = True
+    if msgs_to_compact:
+        keep_cutoff = max(0, len(messages) - 2)
+        for idx, m in enumerate(messages):
+            if idx < keep_cutoff:
+                m["compacted"] = True
 
-    updated = db.update_agent_session(session_id, working_digest=new_digest, trace=trace, qa_history=qa)
+    updated = db.update_agent_session(
+        session_id,
+        working_digest=new_digest,
+        trace=trace,
+        qa_history=qa,
+        messages=messages,
+    )
     after_chars = len(new_digest)
     return {
         "compacted": True,
@@ -312,11 +371,71 @@ def _sse_line(payload: Dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, default=str)}\n\n"
 
 
+def _apply_memory_updates(
+    dev_key: str,
+    report_id: int,
+    raw_updates: List[Dict[str, Any]],
+    drift_info: Optional[Dict[str, Any]] = None,
+    include_reverts: bool = False,
+) -> List[Dict[str, Any]]:
+    applied_memories: List[Dict[str, Any]] = []
+    for mu in (raw_updates or []):
+        if not isinstance(mu, dict) or not mu.get("entity_key") or not mu.get("summary"):
+            continue
+        saved_m = agent_brain.upsert_memory(
+            device_key=dev_key,
+            category=mu.get("category", "environment_fact"),
+            entity_key=mu["entity_key"],
+            summary=mu["summary"],
+            evidence=mu.get("evidence") or {},
+            confidence=float(mu.get("confidence", 0.85)),
+            report_id=report_id,
+            pinned=mu.get("pinned"),
+        )
+        applied_memories.append({
+            "id": saved_m["id"],
+            "category": saved_m["category"],
+            "entity_key": saved_m["entity_key"],
+            "summary": saved_m["summary"],
+            "occurrence_count": saved_m["occurrence_count"],
+        })
+
+    if include_reverts and drift_info:
+        existing_keys = {(m["category"], m["entity_key"]) for m in applied_memories}
+        for rev in drift_info.get("suspected_reverts") or []:
+            if ("os_revert_indicator", rev["entity_key"]) not in existing_keys:
+                saved_rev = agent_brain.upsert_memory(
+                    device_key=dev_key,
+                    category="os_revert_indicator",
+                    entity_key=rev["entity_key"],
+                    summary=f"OS reverted {rev['entity_key']} from '{rev['expected']}' back to '{rev['observed']}'",
+                    evidence={"expected": rev["expected"], "observed": rev["observed"]},
+                    confidence=0.95,
+                    report_id=report_id,
+                )
+                applied_memories.append({
+                    "id": saved_rev["id"],
+                    "category": saved_rev["category"],
+                    "entity_key": saved_rev["entity_key"],
+                    "summary": saved_rev["summary"],
+                    "occurrence_count": saved_rev["occurrence_count"],
+                })
+
+    if applied_memories:
+        active_mems = db.list_agent_memory(device_key=dev_key, status="active")
+        if len(active_mems) > agent_brain.MAX_ACTIVE_MEMORIES_BEFORE_COMPACT:
+            agent_brain.compact_brain(dev_key, latest_report_id=report_id)
+
+    return applied_memories
+
+
 def _run_agent_loop_stream(
     session_id: int,
     report: Dict[str, Any],
     force_finalize: bool = False,
     resume_approved_tool: Optional[Dict[str, Any]] = None,
+    conversation_mode: bool = False,
+    request_new_report: bool = False,
 ) -> Generator[str, None, None]:
     session = db.get_agent_session(session_id)
     if not session:
@@ -383,8 +502,15 @@ def _run_agent_loop_stream(
         conv_ctx = _build_conversation_context(session)
 
         directive = ""
-        if force_finalize or qa_rounds >= MAX_SAFETY_ROUNDS:
+        if force_finalize or (not conversation_mode and qa_rounds >= MAX_SAFETY_ROUNDS):
             directive = "\n\nDIRECTIVE: You MUST now output action 'synthesize_report' with a complete, grounded final report and memory_updates."
+        elif request_new_report:
+            directive = "\n\nDIRECTIVE: The user explicitly requested a revised/updated report version. Gather any missing info with tools if needed, then emit 'synthesize_report' to produce the next report version."
+        elif conversation_mode:
+            if tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
+                directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output 'reply_user' anchored to the latest report version (or 'synthesize_report' only if a full revision is needed)."
+            else:
+                directive = "\n\nDIRECTIVE: A report artifact already exists. Respond conversationally using 'reply_user' anchored to the latest report version, using tools first if needed. Only emit 'synthesize_report' if the user asks to regenerate/revise the report or if new facts materially change the diagnosis."
         elif tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
             directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output either 'ask_user' or 'synthesize_report' now."
 
@@ -405,7 +531,7 @@ def _run_agent_loop_stream(
             # 1-shot format repair
             repair_resp = llm_manager.call_llm_tracked(
                 messages=[
-                    {"role": "system", "content": "Convert the following text into valid JSON matching one of the 3 agent actions (tool_call, ask_user, synthesize_report). Return JSON ONLY."},
+                    {"role": "system", "content": "Convert the following text into valid JSON matching one of the 4 agent actions (tool_call, ask_user, reply_user, synthesize_report). Return JSON ONLY."},
                     {"role": "user", "content": raw_resp[:4000]},
                 ],
                 report_id=report["id"],
@@ -415,8 +541,14 @@ def _run_agent_loop_stream(
             action_obj = _extract_json_action(repair_resp)
 
         if not action_obj:
-            # Safe fallback: treat raw response as final report
-            action_obj = {"action": "synthesize_report", "report_markdown": raw_resp, "memory_updates": []}
+            if conversation_mode and not request_new_report:
+                action_obj = {"action": "reply_user", "message_markdown": raw_resp, "memory_updates": []}
+            else:
+                action_obj = {"action": "synthesize_report", "report_markdown": raw_resp, "memory_updates": []}
+
+        if isinstance(action_obj.get("open_hypotheses"), list):
+            clean_hyps = [str(h).strip()[:200] for h in action_obj["open_hypotheses"] if str(h).strip()][:5]
+            db.update_agent_session(session_id, hypotheses=clean_hyps)
 
         act = action_obj.get("action")
 
@@ -485,83 +617,106 @@ def _run_agent_loop_stream(
             })
             return
 
+        elif act == "reply_user":
+            raw_msg = action_obj.get("message_markdown") or action_obj.get("report_markdown") or raw_resp
+            clean_msg = parser.sanitize_ai_output(llm_manager.clean_latex_math(raw_msg), report.get("summary_text", ""))
+            applied_memories = _apply_memory_updates(
+                dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=False
+            )
+            now_iso = datetime.now().isoformat()
+            messages = list((db.get_agent_session(session_id) or {}).get("messages") or [])
+            msg_entry = {
+                "role": "assistant",
+                "type": "reply",
+                "content": clean_msg,
+                "created_at": now_iso,
+                "compacted": False,
+            }
+            messages.append(msg_entry)
+            existing_mem = list((db.get_agent_session(session_id) or {}).get("memory_updates") or [])
+            merged_mem = existing_mem + applied_memories
+            updated_session = db.update_agent_session(
+                session_id,
+                status="completed",
+                pending_questions=[],
+                pending_tool_approval={},
+                messages=messages,
+                memory_updates=merged_mem,
+                context_stats=ctx_stats,
+            )
+            yield _sse_line({
+                "type": "assistant_message",
+                "session_id": session_id,
+                "message": msg_entry,
+                "memory_updates": applied_memories,
+                "context_stats": ctx_stats,
+                "session": updated_session,
+            })
+            return
+
         else:
-            # Synthesize final report
+            # Synthesize final or revised report
             raw_md = action_obj.get("report_markdown") or raw_resp
             clean_md = parser.sanitize_ai_output(llm_manager.clean_latex_math(raw_md), report.get("summary_text", ""))
 
-            # Autonomous Agent Brain updates
-            applied_memories = []
-            for mu in (action_obj.get("memory_updates") or []):
-                if not isinstance(mu, dict) or not mu.get("entity_key") or not mu.get("summary"):
-                    continue
-                saved_m = agent_brain.upsert_memory(
-                    device_key=dev_key,
-                    category=mu.get("category", "environment_fact"),
-                    entity_key=mu["entity_key"],
-                    summary=mu["summary"],
-                    evidence=mu.get("evidence") or {},
-                    confidence=float(mu.get("confidence", 0.85)),
-                    report_id=report["id"],
-                    pinned=mu.get("pinned"),
-                )
-                applied_memories.append({
-                    "id": saved_m["id"],
-                    "category": saved_m["category"],
-                    "entity_key": saved_m["entity_key"],
-                    "summary": saved_m["summary"],
-                    "occurrence_count": saved_m["occurrence_count"],
-                })
-
-            # Auto-record any confirmed OS reverts from pre-check if not already emitted by LLM
-            existing_keys = {(m["category"], m["entity_key"]) for m in applied_memories}
-            for rev in drift_info.get("suspected_reverts") or []:
-                if ("os_revert_indicator", rev["entity_key"]) not in existing_keys:
-                    saved_rev = agent_brain.upsert_memory(
-                        device_key=dev_key,
-                        category="os_revert_indicator",
-                        entity_key=rev["entity_key"],
-                        summary=f"OS reverted {rev['entity_key']} from '{rev['expected']}' back to '{rev['observed']}'",
-                        evidence={"expected": rev["expected"], "observed": rev["observed"]},
-                        confidence=0.95,
-                        report_id=report["id"],
-                    )
-                    applied_memories.append({
-                        "id": saved_rev["id"],
-                        "category": saved_rev["category"],
-                        "entity_key": saved_rev["entity_key"],
-                        "summary": saved_rev["summary"],
-                        "occurrence_count": saved_rev["occurrence_count"],
-                    })
-
-            # Auto-compact Brain if active count exceeds threshold
-            active_mems = db.list_agent_memory(device_key=dev_key, status="active")
-            if len(active_mems) > agent_brain.MAX_ACTIVE_MEMORIES_BEFORE_COMPACT:
-                agent_brain.compact_brain(dev_key, latest_report_id=report["id"])
+            applied_memories = _apply_memory_updates(
+                dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=True
+            )
 
             now_iso = datetime.now().isoformat()
-            trace_str = f"Interactive Investigation #{session_id} ({qa_rounds} Q&A rounds, {len(applied_memories)} Brain updates)."
+            artifact = db.create_report_artifact(
+                report_id=report["id"],
+                scope=scope,
+                content_md=clean_md,
+                mode="interactive",
+                session_id=session_id,
+                metadata={"qa_rounds": qa_rounds, "model": model_id, "provider": agent_cfg["provider"]},
+            )
+            trace_str = f"Interactive Investigation #{session_id} v{artifact['version']} ({qa_rounds} Q&A rounds, {len(applied_memories)} Brain updates)."
             db.update_report_analysis(
                 report["id"],
                 clean_md,
                 trace_str,
                 now_iso,
                 scope=scope,
-                meta={"mode": "interactive", "session_id": session_id, "qa_rounds": qa_rounds},
+                meta={
+                    "mode": "interactive",
+                    "session_id": session_id,
+                    "qa_rounds": qa_rounds,
+                    "artifact_id": artifact["id"],
+                    "version": artifact["version"],
+                },
             )
+            messages = list((db.get_agent_session(session_id) or {}).get("messages") or [])
+            messages.append({
+                "role": "assistant",
+                "type": "artifact",
+                "artifact_id": artifact["id"],
+                "version": artifact["version"],
+                "title": artifact["title"],
+                "summary_snippet": artifact["summary_snippet"],
+                "mode": "interactive",
+                "created_at": artifact["created_at"],
+                "compacted": False,
+            })
+            existing_mem = list((db.get_agent_session(session_id) or {}).get("memory_updates") or [])
+            merged_mem = existing_mem + applied_memories
             final_session = db.update_agent_session(
                 session_id,
                 status="completed",
                 pending_questions=[],
                 pending_tool_approval={},
                 final_report_md=clean_md,
-                memory_updates=applied_memories,
+                hypotheses=[],
+                messages=messages,
+                memory_updates=merged_mem,
                 context_stats=ctx_stats,
             )
             yield _sse_line({
                 "type": "completed",
                 "session_id": session_id,
                 "report_markdown": clean_md,
+                "artifact": artifact,
                 "memory_updates": applied_memories,
                 "context_stats": ctx_stats,
                 "session": final_session,
@@ -642,6 +797,46 @@ def submit_answers_stream(
         yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
 
 
+def send_followup_message_stream(
+    session_id: int,
+    message: str,
+    request_new_report: bool = False,
+) -> Generator[str, None, None]:
+    session = db.get_agent_session(session_id)
+    if not session:
+        yield _sse_line({"type": "error", "message": "Agent session not found."})
+        return
+    report = db.get_report_by_id(session["report_id"])
+    if not report:
+        yield _sse_line({"type": "error", "message": "Report not found."})
+        return
+
+    clean_text = (message or "").strip()
+    if not clean_text:
+        yield _sse_line({"type": "error", "message": "Message cannot be empty."})
+        return
+
+    messages = list(session.get("messages") or [])
+    messages.append({
+        "role": "user",
+        "type": "message",
+        "content": clean_text,
+        "created_at": datetime.now().isoformat(),
+        "compacted": False,
+    })
+    db.update_agent_session(session_id, status="investigating", messages=messages)
+    try:
+        yield from _run_agent_loop_stream(
+            session_id,
+            report,
+            conversation_mode=True,
+            request_new_report=request_new_report,
+        )
+    except Exception as e:
+        db.update_agent_session(session_id, status="error")
+        yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
+
+
 def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, None]:
     session = db.get_agent_session(session_id)
     if not session:
@@ -664,6 +859,8 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
         sess_pol[t_name] = "auto"
         db.update_agent_session(session_id, tool_policies=sess_pol)
 
+    conv_mode = bool(session.get("final_report_md"))
+
     if decision == "deny":
         trace = list(session.get("trace") or [])
         trace.append({
@@ -675,7 +872,7 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
         })
         db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
         try:
-            yield from _run_agent_loop_stream(session_id, report)
+            yield from _run_agent_loop_stream(session_id, report, conversation_mode=conv_mode)
         except Exception as e:
             db.update_agent_session(session_id, status="error")
             yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})
@@ -683,7 +880,7 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
 
     # allow_once or always_allow
     try:
-        yield from _run_agent_loop_stream(session_id, report, resume_approved_tool=pending)
+        yield from _run_agent_loop_stream(session_id, report, resume_approved_tool=pending, conversation_mode=conv_mode)
     except Exception as e:
         db.update_agent_session(session_id, status="error")
         yield _sse_line({"type": "error", "message": str(e), "detail": llm_manager.parse_llm_error(e)})

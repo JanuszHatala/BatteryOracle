@@ -17,6 +17,35 @@ export interface ScopeAnalysisDetail {
   mode?: 'one_shot' | 'interactive';
   session_id?: number | null;
   qa_rounds?: number | null;
+  artifact_id?: number | null;
+  version?: number | null;
+}
+
+export interface ReportArtifact {
+  id: number;
+  report_id: number;
+  scope: string;
+  version: number;
+  title: string;
+  mode: 'one_shot' | 'interactive';
+  session_id?: number | null;
+  content_md: string;
+  summary_snippet?: string;
+  metadata?: Record<string, any>;
+  created_at: string;
+}
+
+export interface AgentMessage {
+  role: 'user' | 'assistant';
+  type: 'message' | 'reply' | 'artifact';
+  content?: string;
+  artifact_id?: number;
+  version?: number;
+  title?: string;
+  summary_snippet?: string;
+  mode?: string;
+  created_at?: string;
+  compacted?: boolean;
 }
 
 export interface ReportDetail {
@@ -385,6 +414,8 @@ export interface AgentSession {
   context_stats?: ContextStats;
   final_report_md?: string;
   memory_updates?: Array<Record<string, any>>;
+  messages?: AgentMessage[];
+  hypotheses?: string[];
   created_at?: string;
   updated_at?: string;
 }
@@ -398,12 +429,13 @@ export interface AgentStreamEvent {
     | 'tool_approval_required'
     | 'questions'
     | 'context_compacted'
+    | 'assistant_message'
     | 'completed'
     | 'error';
   session_id?: number;
   provider?: string;
   model?: string;
-  message?: string;
+  message?: string | AgentMessage;
   tool?: string;
   args?: Record<string, any>;
   thought?: string;
@@ -414,6 +446,7 @@ export interface AgentStreamEvent {
   before?: number;
   after?: number;
   report_markdown?: string;
+  artifact?: ReportArtifact;
   memory_updates?: Array<Record<string, any>>;
   context_stats?: ContextStats;
   session?: AgentSession;

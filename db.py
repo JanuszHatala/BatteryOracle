@@ -2,6 +2,7 @@ import os
 import sqlite3
 import json
 import io
+from typing import Optional
 import pandas as pd
 from datetime import datetime
 
@@ -199,6 +200,8 @@ def init_db():
             context_stats_json TEXT DEFAULT '{}',
             final_report_md TEXT DEFAULT '',
             memory_updates_json TEXT DEFAULT '[]',
+            messages_json TEXT DEFAULT '[]',
+            hypotheses_json TEXT DEFAULT '[]',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(report_id) REFERENCES reports(id) ON DELETE CASCADE
@@ -208,6 +211,10 @@ def init_db():
     as_cols = [col["name"] for col in cursor.fetchall()]
     if "findings_summary" not in as_cols:
         cursor.execute("ALTER TABLE agent_sessions ADD COLUMN findings_summary TEXT DEFAULT ''")
+    if "messages_json" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN messages_json TEXT DEFAULT '[]'")
+    if "hypotheses_json" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN hypotheses_json TEXT DEFAULT '[]'")
 
     # 10. Tier-2 Long-Term Agent Brain Memory table
     cursor.execute("""
@@ -239,6 +246,29 @@ def init_db():
             active_memory_count INTEGER DEFAULT 0,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
+    """)
+
+    # 12. Versioned Report Artifacts table (Canvas & Artifacts Library)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS report_artifacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            report_id INTEGER NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'all',
+            version INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'interactive',
+            session_id INTEGER DEFAULT NULL,
+            content_md TEXT NOT NULL,
+            summary_snippet TEXT DEFAULT '',
+            metadata_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(report_id) REFERENCES reports(id) ON DELETE CASCADE,
+            FOREIGN KEY(session_id) REFERENCES agent_sessions(id) ON DELETE SET NULL
+        )
+    """)
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_report_artifacts_rep_scope
+        ON report_artifacts(report_id, scope, version DESC)
     """)
 
     conn.commit()
@@ -1255,6 +1285,8 @@ def _deserialize_agent_session(row_dict):
         ("pending_tool_approval_json", "pending_tool_approval", {}),
         ("context_stats_json", "context_stats", {}),
         ("memory_updates_json", "memory_updates", []),
+        ("messages_json", "messages", []),
+        ("hypotheses_json", "hypotheses", []),
     ]:
         raw = row_dict.get(jcol)
         try:
@@ -1273,10 +1305,19 @@ def get_agent_session(session_id):
     return _deserialize_agent_session(dict(row)) if row else None
 
 
-def get_agent_sessions_for_report(report_id):
+def get_agent_sessions_for_report(report_id, scope=None):
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM agent_sessions WHERE report_id = ? ORDER BY updated_at DESC, id DESC", (report_id,))
+    if scope:
+        cursor.execute(
+            "SELECT * FROM agent_sessions WHERE report_id = ? AND scope = ? ORDER BY updated_at DESC, id DESC",
+            (report_id, (scope or "all").lower().strip()),
+        )
+    else:
+        cursor.execute(
+            "SELECT * FROM agent_sessions WHERE report_id = ? ORDER BY updated_at DESC, id DESC",
+            (report_id,),
+        )
     rows = cursor.fetchall()
     conn.close()
     return [_deserialize_agent_session(dict(r)) for r in rows]
@@ -1293,6 +1334,8 @@ def update_agent_session(session_id, **fields):
         "pending_tool_approval": "pending_tool_approval_json",
         "context_stats": "context_stats_json",
         "memory_updates": "memory_updates_json",
+        "messages": "messages_json",
+        "hypotheses": "hypotheses_json",
     }
     sets = []
     vals = []
@@ -1504,3 +1547,275 @@ def get_device_brain_card(device_key=None):
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+# --- Versioned Report Artifacts ---
+
+def _extract_artifact_title_and_snippet(content_md: str, scope: str, version: int) -> tuple[str, str]:
+    title = ""
+    body_lines = []
+    for raw_line in (content_md or "").splitlines():
+        line = raw_line.strip()
+        if not title and line.startswith("#"):
+            title = line.lstrip("#").strip(" *`")[:120]
+            continue
+        if line and not line.startswith("#") and not line.startswith("```"):
+            cleaned = line.lstrip("-*>0123456789. ").replace("**", "").replace("`", "").strip()
+            if cleaned:
+                body_lines.append(cleaned)
+    if not title:
+        title = f"Battery Diagnostic Report ({scope}) v{version}"
+    snippet = " ".join(body_lines)[:240].strip()
+    return title, snippet
+
+
+def _deserialize_report_artifact(row_dict: dict) -> dict:
+    try:
+        row_dict["metadata"] = json.loads(row_dict.get("metadata_json") or "{}")
+    except Exception:
+        row_dict["metadata"] = {}
+    return row_dict
+
+
+def ensure_legacy_artifacts_seeded(report_id: int) -> None:
+    """Seed v1 report_artifacts from existing analyses_json / initial_analysis if not yet seeded."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT analyses_json, initial_analysis, reasoning_trace, analysis_updated_at FROM reports WHERE id = ?",
+        (report_id,),
+    )
+    rep = cursor.fetchone()
+    if not rep:
+        conn.close()
+        return
+
+    analyses = {}
+    if rep["analyses_json"]:
+        try:
+            parsed = json.loads(rep["analyses_json"])
+            if isinstance(parsed, dict):
+                analyses = parsed
+        except Exception:
+            analyses = {}
+
+    if not analyses and rep["initial_analysis"] and "pending" not in str(rep["initial_analysis"]).lower():
+        analyses["all"] = {
+            "text": rep["initial_analysis"],
+            "trace": rep["reasoning_trace"] or "",
+            "updated_at": rep["analysis_updated_at"] or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "mode": "one_shot",
+        }
+
+    changed_analyses = False
+    for raw_scope, entry in list(analyses.items()):
+        if not isinstance(entry, dict):
+            continue
+        text = (entry.get("text") or "").strip()
+        if not text or "pending" in text.lower():
+            continue
+        norm_scope = (raw_scope or "all").lower().strip()
+        cursor.execute(
+            "SELECT id, version FROM report_artifacts WHERE report_id = ? AND scope = ? ORDER BY version DESC LIMIT 1",
+            (report_id, norm_scope),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            if not entry.get("artifact_id"):
+                entry["artifact_id"] = existing["id"]
+                entry["version"] = existing["version"]
+                changed_analyses = True
+            continue
+
+        mode = entry.get("mode") or "one_shot"
+        session_id = entry.get("session_id")
+        created_at = entry.get("updated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        title, snippet = _extract_artifact_title_and_snippet(text, norm_scope, 1)
+        meta = {"seeded_from_legacy": True}
+        if entry.get("qa_rounds") is not None:
+            meta["qa_rounds"] = entry.get("qa_rounds")
+        cursor.execute(
+            """
+            INSERT INTO report_artifacts (
+                report_id, scope, version, title, mode, session_id,
+                content_md, summary_snippet, metadata_json, created_at
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                report_id,
+                norm_scope,
+                title,
+                mode,
+                session_id,
+                text,
+                snippet,
+                json.dumps(meta, default=str),
+                created_at,
+            ),
+        )
+        entry["artifact_id"] = cursor.lastrowid
+        entry["version"] = 1
+        changed_analyses = True
+
+    if changed_analyses:
+        cursor.execute(
+            "UPDATE reports SET analyses_json = ? WHERE id = ?",
+            (json.dumps(analyses), report_id),
+        )
+        invalidate_report_cache(report_id)
+
+    conn.commit()
+    conn.close()
+
+
+def create_report_artifact(
+    report_id: int,
+    scope: str,
+    content_md: str,
+    mode: str = "interactive",
+    session_id: Optional[int] = None,
+    title: Optional[str] = None,
+    metadata: Optional[dict] = None,
+) -> dict:
+    norm_scope = (scope or "all").lower().strip()
+    ensure_legacy_artifacts_seeded(report_id)
+
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT COALESCE(MAX(version), 0) AS max_ver FROM report_artifacts WHERE report_id = ? AND scope = ?",
+        (report_id, norm_scope),
+    )
+    row = cursor.fetchone()
+    next_ver = int(row["max_ver"] if row else 0) + 1
+
+    extracted_title, snippet = _extract_artifact_title_and_snippet(content_md, norm_scope, next_ver)
+    final_title = (title or extracted_title)[:120]
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    cursor.execute(
+        """
+        INSERT INTO report_artifacts (
+            report_id, scope, version, title, mode, session_id,
+            content_md, summary_snippet, metadata_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            report_id,
+            norm_scope,
+            next_ver,
+            final_title,
+            mode or "interactive",
+            session_id,
+            content_md or "",
+            snippet,
+            json.dumps(metadata or {}, default=str),
+            now_str,
+        ),
+    )
+    aid = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return get_report_artifact(aid)
+
+
+def list_report_artifacts(report_id: int, scope: Optional[str] = None) -> list:
+    ensure_legacy_artifacts_seeded(report_id)
+    conn = get_connection()
+    cursor = conn.cursor()
+    if scope:
+        norm_scope = (scope or "all").lower().strip()
+        cursor.execute(
+            "SELECT * FROM report_artifacts WHERE report_id = ? AND scope = ? ORDER BY version DESC, id DESC",
+            (report_id, norm_scope),
+        )
+    else:
+        cursor.execute(
+            "SELECT * FROM report_artifacts WHERE report_id = ? ORDER BY scope ASC, version DESC, id DESC",
+            (report_id,),
+        )
+    rows = cursor.fetchall()
+    conn.close()
+    return [_deserialize_report_artifact(dict(r)) for r in rows]
+
+
+def get_report_artifact(artifact_id: int) -> Optional[dict]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM report_artifacts WHERE id = ?", (artifact_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return _deserialize_report_artifact(dict(row)) if row else None
+
+
+def get_latest_report_artifact(report_id: int, scope: str) -> Optional[dict]:
+    ensure_legacy_artifacts_seeded(report_id)
+    norm_scope = (scope or "all").lower().strip()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT * FROM report_artifacts WHERE report_id = ? AND scope = ? ORDER BY version DESC, id DESC LIMIT 1",
+        (report_id, norm_scope),
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return _deserialize_report_artifact(dict(row)) if row else None
+
+
+def delete_report_artifact(artifact_id: int) -> bool:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM report_artifacts WHERE id = ?", (artifact_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        return False
+
+    rep_id = target["report_id"]
+    norm_scope = target["scope"]
+    cursor.execute("DELETE FROM report_artifacts WHERE id = ?", (artifact_id,))
+
+    # Find new latest remaining artifact for (rep_id, norm_scope)
+    cursor.execute(
+        "SELECT * FROM report_artifacts WHERE report_id = ? AND scope = ? ORDER BY version DESC, id DESC LIMIT 1",
+        (rep_id, norm_scope),
+    )
+    new_latest = cursor.fetchone()
+
+    cursor.execute("SELECT analyses_json FROM reports WHERE id = ?", (rep_id,))
+    rep_row = cursor.fetchone()
+    if rep_row:
+        try:
+            analyses = json.loads(rep_row["analyses_json"] or "{}")
+        except Exception:
+            analyses = {}
+        if new_latest:
+            analyses[norm_scope] = {
+                "text": new_latest["content_md"],
+                "trace": f"Artifact v{new_latest['version']} ({new_latest['mode']})",
+                "updated_at": new_latest["created_at"],
+                "mode": new_latest["mode"],
+                "artifact_id": new_latest["id"],
+                "version": new_latest["version"],
+            }
+            if new_latest["session_id"]:
+                analyses[norm_scope]["session_id"] = new_latest["session_id"]
+        else:
+            analyses.pop(norm_scope, None)
+
+        if norm_scope == "all":
+            new_init = new_latest["content_md"] if new_latest else ""
+            cursor.execute(
+                "UPDATE reports SET analyses_json = ?, initial_analysis = ? WHERE id = ?",
+                (json.dumps(analyses), new_init, rep_id),
+            )
+        else:
+            cursor.execute(
+                "UPDATE reports SET analyses_json = ? WHERE id = ?",
+                (json.dumps(analyses), rep_id),
+            )
+        invalidate_report_cache(rep_id)
+
+    conn.commit()
+    conn.close()
+    return True

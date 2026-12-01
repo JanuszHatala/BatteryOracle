@@ -100,6 +100,8 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
                 mode=data.get("mode", "one_shot"),
                 session_id=data.get("session_id"),
                 qa_rounds=data.get("qa_rounds"),
+                artifact_id=data.get("artifact_id"),
+                version=data.get("version"),
             )
     return schemas.ReportDetail(
         id=rep["id"],
@@ -295,6 +297,7 @@ async def upload_report_stream(
 
 @app.get("/api/v1/reports/{report_id}", response_model=schemas.ReportDetail)
 def get_report(report_id: int):
+    db.ensure_legacy_artifacts_seeded(report_id)
     rep = db.get_report_by_id(report_id)
     if not rep:
         raise HTTPException(status_code=404, detail="Report not found.")
@@ -411,7 +414,22 @@ def diagnose_report(report_id: int, req: schemas.DiagnosisRequest):
         raise HTTPException(status_code=502, detail=llm_manager.parse_llm_error(e))
 
     now_iso = datetime.now().isoformat()
-    db.update_report_analysis(report_id, analysis, trace, now_iso, scope=req.scope)
+    cfg = llm_manager.get_role_config(role="primary")
+    artifact = db.create_report_artifact(
+        report_id=report_id,
+        scope=req.scope,
+        content_md=analysis,
+        mode="one_shot",
+        metadata={"provider": cfg.get("provider", ""), "model": cfg.get("model", "")},
+    )
+    db.update_report_analysis(
+        report_id,
+        analysis,
+        trace,
+        now_iso,
+        scope=req.scope,
+        meta={"mode": "one_shot", "artifact_id": artifact["id"], "version": artifact["version"]},
+    )
 
     updated_rep = db.get_report_by_id(report_id)
     raw_analyses = updated_rep.get("analyses") or {} if updated_rep else {}
@@ -423,6 +441,8 @@ def diagnose_report(report_id: int, req: schemas.DiagnosisRequest):
             mode=v.get("mode", "one_shot"),
             session_id=v.get("session_id"),
             qa_rounds=v.get("qa_rounds"),
+            artifact_id=v.get("artifact_id"),
+            version=v.get("version"),
         )
         for k, v in raw_analyses.items() if isinstance(v, dict)
     }
@@ -433,7 +453,8 @@ def diagnose_report(report_id: int, req: schemas.DiagnosisRequest):
         diagnosis=analysis,
         reasoning_trace=trace,
         updated_at=now_iso,
-        analyses=formatted_analyses
+        analyses=formatted_analyses,
+        artifact=artifact,
     )
 
 
@@ -1582,6 +1603,229 @@ def delete_agent_session_endpoint(session_id: int):
         raise HTTPException(status_code=404, detail="Agent session not found.")
     db.delete_agent_session(session_id)
     return {"deleted": True, "id": session_id}
+
+
+@app.post("/api/v1/agent/sessions/{session_id}/message")
+def post_agent_followup_message(session_id: int, req: schemas.AgentFollowupMessageRequest):
+    sess = db.get_agent_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Agent session not found.")
+    return StreamingResponse(
+        agent_service.send_followup_message_stream(
+            session_id=session_id,
+            message=req.message,
+            request_new_report=req.request_new_report,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+# --- Versioned Report Artifacts & Export ---
+
+def _render_inline_md(text: str) -> str:
+    import html as _html
+    import re as _re
+    escaped = _html.escape(text)
+    escaped = _re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    escaped = _re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = _re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
+    escaped = _re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" target="_blank" rel="noopener noreferrer">\1</a>', escaped)
+    return escaped
+
+
+def _render_markdown_to_html(md_text: str, title: str, subtitle: str = "") -> str:
+    import html as _html
+    import re as _re
+
+    lines = (md_text or "").splitlines()
+    out = []
+    in_code = False
+    code_lines = []
+    in_ul = False
+    in_ol = False
+    table_rows = []
+
+    def _flush_lists():
+        nonlocal in_ul, in_ol
+        if in_ul:
+            out.append("</ul>")
+            in_ul = False
+        if in_ol:
+            out.append("</ol>")
+            in_ol = False
+
+    def _flush_table():
+        nonlocal table_rows
+        if not table_rows:
+            return
+        out.append("<table>")
+        for idx, r in enumerate(table_rows):
+            cells = [c.strip() for c in r.strip().strip("|").split("|")]
+            if idx == 1 and all(_re.match(r"^:?-{2,}:?$", c) for c in cells if c):
+                continue
+            tag = "th" if idx == 0 else "td"
+            row_html = "".join(f"<{tag}>{_render_inline_md(c)}</{tag}>" for c in cells)
+            out.append(f"<tr>{row_html}</tr>")
+        out.append("</table>")
+        table_rows = []
+
+    for raw in lines:
+        line = raw.rstrip()
+        if line.strip().startswith("```"):
+            _flush_lists()
+            _flush_table()
+            if in_code:
+                out.append(f"<pre><code>{_html.escape(chr(10).join(code_lines))}</code></pre>")
+                code_lines = []
+                in_code = False
+            else:
+                in_code = True
+            continue
+        if in_code:
+            code_lines.append(line)
+            continue
+
+        stripped = line.strip()
+        if "|" in stripped and stripped.startswith("|") and stripped.endswith("|"):
+            _flush_lists()
+            table_rows.append(stripped)
+            continue
+        else:
+            _flush_table()
+
+        if not stripped:
+            _flush_lists()
+            continue
+
+        m_h = _re.match(r"^(#{1,4})\s+(.+)$", stripped)
+        if m_h:
+            _flush_lists()
+            lvl = len(m_h.group(1))
+            out.append(f"<h{lvl}>{_render_inline_md(m_h.group(2))}</h{lvl}>")
+            continue
+
+        if stripped in ("---", "***"):
+            _flush_lists()
+            out.append("<hr />")
+            continue
+
+        m_ul = _re.match(r"^[-*•]\s+(.+)$", stripped)
+        if m_ul:
+            if in_ol:
+                out.append("</ol>")
+                in_ol = False
+            if not in_ul:
+                out.append("<ul>")
+                in_ul = True
+            out.append(f"<li>{_render_inline_md(m_ul.group(1))}</li>")
+            continue
+
+        m_ol = _re.match(r"^\d+\.\s+(.+)$", stripped)
+        if m_ol:
+            if in_ul:
+                out.append("</ul>")
+                in_ul = False
+            if not in_ol:
+                out.append("<ol>")
+                in_ol = True
+            out.append(f"<li>{_render_inline_md(m_ol.group(1))}</li>")
+            continue
+
+        _flush_lists()
+        if stripped.startswith(">"):
+            out.append(f"<blockquote>{_render_inline_md(stripped.lstrip('> ').strip())}</blockquote>")
+        else:
+            out.append(f"<p>{_render_inline_md(stripped)}</p>")
+
+    _flush_lists()
+    _flush_table()
+    if in_code and code_lines:
+        out.append(f"<pre><code>{_html.escape(chr(10).join(code_lines))}</code></pre>")
+
+    body_html = "\n".join(out)
+    safe_title = _html.escape(title)
+    safe_sub = _html.escape(subtitle)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{safe_title}</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 900px; margin: 32px auto; padding: 0 20px; color: #1e293b; line-height: 1.6; }}
+    .meta {{ color: #64748b; font-size: 13px; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 24px; }}
+    h1, h2, h3, h4 {{ color: #0f172a; margin-top: 1.4em; }}
+    code {{ background: #f1f5f9; padding: 2px 5px; border-radius: 4px; font-size: 0.9em; }}
+    pre {{ background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 8px; overflow-x: auto; }}
+    pre code {{ background: transparent; color: inherit; padding: 0; }}
+    table {{ border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }}
+    th, td {{ border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }}
+    th {{ background: #f8fafc; font-weight: 600; }}
+    blockquote {{ border-left: 3px solid #6366f1; margin: 12px 0; padding: 4px 12px; color: #475569; background: #f8fafc; }}
+    @media print {{ body {{ margin: 0; max-width: none; }} }}
+  </style>
+</head>
+<body>
+  <div class="meta"><strong>BatteryOracle Report</strong>{(' &middot; ' + safe_sub) if safe_sub else ''}</div>
+  {body_html}
+</body>
+</html>"""
+
+
+@app.get("/api/v1/reports/{report_id}/artifacts")
+def list_report_artifacts_endpoint(report_id: int, scope: Optional[str] = None):
+    rep = db.get_report_by_id(report_id)
+    if not rep:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return {"artifacts": db.list_report_artifacts(report_id, scope=scope)}
+
+
+@app.get("/api/v1/artifacts/{artifact_id}")
+def get_report_artifact_endpoint(artifact_id: int):
+    art = db.get_report_artifact(artifact_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="Report artifact not found.")
+    return art
+
+
+@app.delete("/api/v1/artifacts/{artifact_id}")
+def delete_report_artifact_endpoint(artifact_id: int):
+    deleted = db.delete_report_artifact(artifact_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Report artifact not found.")
+    return {"status": "deleted", "artifact_id": artifact_id}
+
+
+@app.get("/api/v1/artifacts/{artifact_id}/export")
+def export_report_artifact_endpoint(artifact_id: int, format: str = "md"):
+    from fastapi.responses import Response
+    art = db.get_report_artifact(artifact_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="Report artifact not found.")
+    fmt = (format or "md").lower().strip()
+    fname = f"report_{art['report_id']}_{art['scope']}_v{art['version']}"
+
+    if fmt == "md":
+        return Response(
+            content=art.get("content_md") or "",
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}.md"'},
+        )
+    elif fmt == "json":
+        return Response(
+            content=json.dumps(art, indent=2, default=str),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}.json"'},
+        )
+    elif fmt == "html":
+        subtitle = f"Report #{art['report_id']} | Scope: {art['scope']} | v{art['version']} ({art['mode']}) | {art['created_at']}"
+        html_doc = _render_markdown_to_html(art.get("content_md") or "", art.get("title") or fname, subtitle=subtitle)
+        return Response(
+            content=html_doc,
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}.html"'},
+        )
+    raise HTTPException(status_code=400, detail="Unsupported format. Use md, html, or json.")
 
 
 @app.get("/api/v1/agent/brain")

@@ -666,3 +666,73 @@ def test_agent_tools_brain_and_multi_role_settings_endpoints(client):
     assert res_bf.status_code == 200
     assert res_bf.json()["scanned"] == 0
 
+
+def test_artifacts_export_delete_and_followup_endpoints(client, monkeypatch):
+    import llm_manager
+
+    # Upload a minimal report
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("bugreport.txt", "Build: TQ3A-Artifacts\nBattery History:\n 0 (10) 100\nCapacity: 5000\n")
+    rep_id = client.post(
+        "/api/v1/reports/upload",
+        files={"file": ("art_rep.zip", buf.getvalue(), "application/zip")},
+        data={"auto_diagnose": "false"},
+    ).json()["id"]
+
+    # Generate One-Shot diagnosis -> creates v1 artifact
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: "# One-Shot Diagnosis\nMinimal drain.")
+    diag = client.post(f"/api/v1/reports/{rep_id}/diagnose", json={"scope": "night"})
+    assert diag.status_code == 200
+    assert diag.json()["artifact"]["version"] == 1
+    art_id = diag.json()["artifact"]["id"]
+
+    # List & get artifact
+    arts_res = client.get(f"/api/v1/reports/{rep_id}/artifacts")
+    assert arts_res.status_code == 200
+    assert len(arts_res.json()["artifacts"]) == 1
+
+    get_art = client.get(f"/api/v1/artifacts/{art_id}")
+    assert get_art.status_code == 200
+    assert get_art.json()["version"] == 1
+
+    # Export formats: md, html, json
+    exp_md = client.get(f"/api/v1/artifacts/{art_id}/export?format=md")
+    assert exp_md.status_code == 200
+    assert "One-Shot Diagnosis" in exp_md.text
+
+    exp_html = client.get(f"/api/v1/artifacts/{art_id}/export?format=html")
+    assert exp_html.status_code == 200
+    assert "<h1>One-Shot Diagnosis</h1>" in exp_html.text
+
+    exp_json = client.get(f"/api/v1/artifacts/{art_id}/export?format=json")
+    assert exp_json.status_code == 200
+    assert exp_json.json()["id"] == art_id
+
+    # Start interactive session -> synthesize v2, then send follow-up reply_user
+    responses = iter([
+        json.dumps({"action": "synthesize_report", "thought": "Done", "report_markdown": "# Interactive v2\nUpdated.", "memory_updates": []}),
+        json.dumps({"action": "reply_user", "thought": "Reply", "message_markdown": "Follow-up answered.", "memory_updates": []}),
+    ])
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: next(responses))
+
+    sse1 = client.post(f"/api/v1/reports/{rep_id}/agent/start", json={"scope": "night"})
+    assert sse1.status_code == 200
+    assert '"version": 2' in sse1.text
+
+    sessions = client.get(f"/api/v1/reports/{rep_id}/agent/sessions").json()
+    sid = sessions[0]["id"]
+
+    sse2 = client.post(f"/api/v1/agent/sessions/{sid}/message", json={"message": "Explain v2", "request_new_report": False})
+    assert sse2.status_code == 200
+    assert '"type": "assistant_message"' in sse2.text
+    assert "Follow-up answered." in sse2.text
+
+    # Delete v1 artifact
+    del_res = client.delete(f"/api/v1/artifacts/{art_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["status"] == "deleted"
+    remaining = client.get(f"/api/v1/reports/{rep_id}/artifacts").json()["artifacts"]
+    assert len(remaining) == 1
+    assert remaining[0]["version"] == 2
+

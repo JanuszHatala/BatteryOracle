@@ -593,6 +593,19 @@ def build_executive_digest_for_agent(
         r_strs = [f"{r['router_name']} ({r['brand']} {r['model']}, DTIM={r.get('specs', {}).get('dtim_support', '?')[:45]})" for r in routers[:2]]
         lines.append("• Active Wi-Fi Routers: " + "; ".join(r_strs))
 
+    if report.get("id"):
+        try:
+            saved_arts = db.list_report_artifacts(int(report["id"]))
+            if saved_arts:
+                art_summary = ", ".join(
+                    f"{a['scope']} v{a['version']} ({a['mode']})" for a in saved_arts[:6]
+                )
+                lines.append(
+                    f"• Saved AI Reports for #{report['id']}: {art_summary} [use inspect_saved_diagnoses to read]"
+                )
+        except Exception:
+            pass
+
     return "\n".join(lines), kpis
 
 

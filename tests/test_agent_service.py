@@ -217,3 +217,94 @@ def test_extract_json_action_with_nested_markdown_fences():
     assert parsed["action"] == "synthesize_report"
     assert "```bash\nadb shell dumpsys deviceidle\n```" in parsed["report_markdown"]
     assert len(parsed["memory_updates"]) == 1
+
+
+def test_artifact_versioning_followup_and_delete(monkeypatch):
+    rid = _seed_report()
+    # Seed a legacy One-Shot analysis in analyses_json -> auto-seeds as v1
+    db.update_report_analysis(rid, "# Legacy One-Shot\nInitial finding.", "One-shot", scope="night", meta={"mode": "one_shot"})
+    arts_init = db.list_report_artifacts(rid, scope="night")
+    assert len(arts_init) == 1
+    assert arts_init[0]["version"] == 1
+    assert arts_init[0]["mode"] == "one_shot"
+
+    # Interactive synthesis -> creates v2 and persists open_hypotheses along the way
+    responses = iter([
+        json.dumps({
+            "action": "ask_user",
+            "thought": "Need one pivotal answer",
+            "open_hypotheses": ["Android reverted mobile_data_always_on"],
+            "findings_so_far": "GMS FGS drain observed.",
+            "questions": [{"id": "q1", "topic": "ADB", "question": "Did you disable mobile_data_always_on?", "options": ["Yes", "No"]}],
+        }),
+        json.dumps({
+            "action": "synthesize_report",
+            "thought": "Writing v2",
+            "report_markdown": "# Interactive Report v2\nConfirmed revert.",
+            "memory_updates": [],
+        }),
+    ])
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: next(responses))
+
+    ev1 = _parse_sse(list(agent_service.start_investigation_stream(rid, scope="night")))
+    sid = next(e["session_id"] for e in ev1 if e["type"] == "session_created")
+    sess_mid = db.get_agent_session(sid)
+    assert sess_mid["hypotheses"] == ["Android reverted mobile_data_always_on"]
+    assert "OPEN HYPOTHESES" in agent_service._build_conversation_context(sess_mid)
+
+    ev2 = _parse_sse(list(agent_service.submit_answers_stream(sid, [{"question_id": "q1", "answer": "Yes"}])))
+    comp_ev = next(e for e in ev2 if e["type"] == "completed")
+    assert comp_ev["artifact"]["version"] == 2
+
+    # Follow-up reply_user -> keeps version at v2, appends message
+    monkeypatch.setattr(
+        llm_manager,
+        "call_llm_tracked",
+        lambda *args, **kwargs: json.dumps({
+            "action": "reply_user",
+            "thought": "Answering question about v2",
+            "message_markdown": "In v2, the GMS FGS drain was 15.0 mAh.",
+            "memory_updates": [],
+        }),
+    )
+    ev3 = _parse_sse(list(agent_service.send_followup_message_stream(sid, "How much did GMS drain?", request_new_report=False)))
+    assert any(e["type"] == "assistant_message" for e in ev3)
+    assert len(db.list_report_artifacts(rid, scope="night")) == 2
+
+    # Follow-up request_new_report=True -> creates v3
+    monkeypatch.setattr(
+        llm_manager,
+        "call_llm_tracked",
+        lambda *args, **kwargs: json.dumps({
+            "action": "synthesize_report",
+            "thought": "Generating v3",
+            "report_markdown": "# Revised Report v3\nUpdated with extra note.",
+            "memory_updates": [],
+        }),
+    )
+    ev4 = _parse_sse(list(agent_service.send_followup_message_stream(sid, "Please revise the report", request_new_report=True)))
+    comp_ev3 = next(e for e in ev4 if e["type"] == "completed")
+    assert comp_ev3["artifact"]["version"] == 3
+    v3_id = comp_ev3["artifact"]["id"]
+
+    # Delete v3 -> analyses_json[night] syncs back to v2
+    assert db.delete_report_artifact(v3_id) is True
+    rep_after = db.get_report_by_id(rid)
+    assert rep_after["analyses"]["night"]["version"] == 2
+    assert "Interactive Report v2" in rep_after["analyses"]["night"]["text"]
+
+
+def test_inspect_saved_diagnoses_and_digest_index():
+    import telemetry_service
+    rid = _seed_report()
+    db.create_report_artifact(rid, "night", "# Night v1\nOne-shot summary.", mode="one_shot")
+    db.create_report_artifact(rid, "night", "# Night v2\nInteractive summary.", mode="interactive")
+    rep = db.get_report_by_id(rid)
+
+    digest, _ = telemetry_service.build_executive_digest_for_agent(rep, scope="night")
+    assert "Saved AI Reports for #" in digest
+    assert "night v2 (interactive)" in digest
+
+    out = agent_tools.execute_tool("inspect_saved_diagnoses", {"scope": "night", "version": 1}, rep, scope="night")
+    assert "Night v1" in out
+    assert "One-shot summary." in out

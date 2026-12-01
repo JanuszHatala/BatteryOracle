@@ -58,6 +58,19 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "default_policy": "auto",
         "args_schema": {"query": "string", "category": "optional string", "include_archived": "optional bool"},
     },
+    "inspect_saved_diagnoses": {
+        "id": "inspect_saved_diagnoses",
+        "name": "Inspect Saved AI Reports",
+        "description": "List or read previously generated One-Shot or Interactive AI diagnostic reports (and their versions) for this report or another report ID.",
+        "category": "history",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {
+            "report_id": "optional int (defaults to current report)",
+            "scope": "optional string (all|night|screen_off|custom)",
+            "version": "optional int (defaults to latest)",
+        },
+    },
     "web_search": {
         "id": "web_search",
         "name": "Internet Web Search",
@@ -300,6 +313,50 @@ def execute_tool(
                 f"- [{h['category']}] {h['entity_key']}: {h['summary']} "
                 f"(occ={h['occurrence_count']}, status={h['status']}, last=R#{h.get('last_seen_report_id')})"
             )
+        return _cap_output("\n".join(lines))
+
+    elif tool_id == "inspect_saved_diagnoses":
+        raw_rid = args.get("report_id")
+        try:
+            target_rid = int(raw_rid) if raw_rid is not None else int(report["id"])
+        except Exception:
+            return f"Invalid report_id: {raw_rid}"
+        req_scope = (args.get("scope") or "").strip().lower() or None
+        req_ver = args.get("version")
+        if req_ver is not None:
+            try:
+                req_ver = int(req_ver)
+            except Exception:
+                return f"Invalid version: {req_ver}"
+
+        if target_rid != report.get("id"):
+            target_rep = db.get_report_by_id(target_rid)
+            if not target_rep:
+                return f"Report #{target_rid} not found."
+
+        artifacts = db.list_report_artifacts(target_rid, scope=req_scope)
+        if not artifacts:
+            scope_note = f" for scope '{req_scope}'" if req_scope else ""
+            return f"No saved AI diagnostic reports found for Report #{target_rid}{scope_note}."
+
+        lines = [f"[Saved AI Reports for Report #{target_rid} ({len(artifacts)} versions)]"]
+        for a in artifacts[:10]:
+            lines.append(
+                f"- {a['scope']} v{a['version']} ({a['mode']}, {a['created_at']}): {a['title']}"
+            )
+
+        selected = None
+        if req_ver is not None:
+            selected = next((a for a in artifacts if a["version"] == req_ver), None)
+            if not selected:
+                lines.append(f"\nRequested version v{req_ver} not found; showing latest available.")
+        if not selected:
+            selected = artifacts[0]
+
+        lines.append(
+            f"\n--- Content of {selected['scope']} v{selected['version']} ({selected['mode']}) ---\n"
+            f"{selected.get('content_md', '')}"
+        )
         return _cap_output("\n".join(lines))
 
     elif tool_id == "web_search":

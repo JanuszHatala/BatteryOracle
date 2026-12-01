@@ -18,6 +18,8 @@ interface ReportWorkspaceProps {
   nightEndHour?: number;
   activeScope?: AnalysisScope;
   onScopeChange?: (scope: AnalysisScope) => void;
+  initialOpenArtifactId?: number | null;
+  onClearInitialArtifact?: () => void;
 }
 
 export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
@@ -26,7 +28,9 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   nightStartHour = 23,
   nightEndHour = 7,
   activeScope,
-  onScopeChange
+  onScopeChange,
+  initialOpenArtifactId,
+  onClearInitialArtifact
 }) => {
   const { showError } = useDialog();
   const [internalScope, setInternalScope] = useState<AnalysisScope>('all');
@@ -269,6 +273,10 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
           (scope === 'all' ? report.initial_analysis : undefined)
         }
         analysisMode={report.analyses?.[scope]?.mode}
+        artifactId={report.analyses?.[scope]?.artifact_id}
+        artifactVersion={report.analyses?.[scope]?.version}
+        initialOpenArtifactId={initialOpenArtifactId}
+        onClearInitialArtifact={onClearInitialArtifact}
         isDiagnosing={isDiagnosing}
         onDiagnose={handleDiagnose}
         onExportMarkdown={handleExportMarkdown}
