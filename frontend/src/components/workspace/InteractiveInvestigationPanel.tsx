@@ -214,7 +214,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
   const [modelLabel, setModelLabel] = useState<string>('');
   const [steps, setSteps] = useState<InvestigationStep[]>([]);
-  const [traceExpanded, setTraceExpanded] = useState<boolean>(false);
+  const [expandedAccordions, setExpandedAccordions] = useState<Record<string, boolean>>({});
   const [expandedRawSteps, setExpandedRawSteps] = useState<Record<string, boolean>>({});
   const [questions, setQuestions] = useState<AgentQuestion[]>([]);
   const [findingsSoFar, setFindingsSoFar] = useState<string>('');
@@ -223,7 +223,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [contextStats, setContextStats] = useState<ContextStats | null>(null);
   const [memoryUpdates, setMemoryUpdates] = useState<Array<Record<string, any>>>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
-  const [qaHistory, setQaHistory] = useState<Array<{ round: number; answers: AgentAnswerItem[]; compacted?: boolean }>>([]);
+  const [qaHistory, setQaHistory] = useState<Array<{ round: number; answers: AgentAnswerItem[]; steps?: Array<Record<string, any>>; uiSteps?: InvestigationStep[]; compacted?: boolean }>>([]);
 
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
@@ -354,6 +354,49 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     ]);
   };
 
+  const mapRawTraceToSteps = (rawTrace: Array<Record<string, any>>, idPrefix: string): InvestigationStep[] => {
+    return (rawTrace || [])
+      .filter((t) => t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step')
+      .map((t, i) => {
+        if (t.type === 'compacted') {
+          return {
+            id: `${idPrefix}-${i}`,
+            kind: 'compacted' as const,
+            title: `Compacted context (~${t.before || '?'} -> ~${t.after || '?'} tokens)`,
+            provider: t.provider,
+            model: t.model,
+            status: 'done' as const
+          };
+        }
+        if (t.type === 'reasoning_step') {
+          return {
+            id: `${idPrefix}-${i}`,
+            kind: 'reasoning' as const,
+            title: ACTION_FRIENDLY_LABEL[t.action] || 'Analyzed evidence',
+            detail: t.thought || undefined,
+            provider: t.provider,
+            model: t.model,
+            status: 'done' as const
+          };
+        }
+        const tMeta = getToolMeta(t.tool);
+        const rawOut = typeof t.output === 'string' ? t.output : undefined;
+        return {
+          id: `${idPrefix}-${i}`,
+          kind: 'tool' as const,
+          toolName: t.tool,
+          title: tMeta.done,
+          detail: formatToolArgsFriendly(t.tool, t.args) || undefined,
+          resultPreview: summarizeToolOutputFriendly(rawOut) || undefined,
+          rawArgs: t.args,
+          rawOutput: rawOut,
+          provider: t.provider,
+          model: t.model,
+          status: 'done' as const
+        };
+      });
+  };
+
   const restoreFromSession = (sess: AgentSession, loadedArtifacts: ReportArtifact[]) => {
     setSessionId(sess.id);
     if (sess.model_used) {
@@ -374,58 +417,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setQaHistory(sess.qa_history || []);
     setFindingsSoFar(sess.findings_summary || '');
 
-    const restoredSteps: InvestigationStep[] = (sess.trace || [])
-      .filter((t) => t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step')
-      .map((t, i) => {
-        if (t.type === 'compacted') {
-          return {
-            id: `restored-${sess.id}-${i}`,
-            kind: 'compacted' as const,
-            title: `Compacted context (~${t.before || '?'} -> ~${t.after || '?'} tokens)`,
-            provider: t.provider,
-            model: t.model,
-            status: 'done' as const
-          };
-        }
-        if (t.type === 'reasoning_step') {
-          return {
-            id: `restored-${sess.id}-${i}`,
-            kind: 'reasoning' as const,
-            title: ACTION_FRIENDLY_LABEL[t.action] || 'Analyzed evidence',
-            detail: t.thought || undefined,
-            provider: t.provider,
-            model: t.model,
-            status: 'done' as const
-          };
-        }
-        const tMeta = getToolMeta(t.tool);
-        const rawOut = typeof t.output === 'string' ? t.output : undefined;
-        return {
-          id: `restored-${sess.id}-${i}`,
-          kind: 'tool' as const,
-          toolName: t.tool,
-          title: tMeta.done,
-          detail: formatToolArgsFriendly(t.tool, t.args) || undefined,
-          resultPreview: summarizeToolOutputFriendly(rawOut) || undefined,
-          rawArgs: t.args,
-          rawOutput: rawOut,
-          provider: t.provider,
-          model: t.model,
-          status: 'done' as const
-        };
-      });
-    if (sess.status === 'error' && restoredErr) {
-      restoredSteps.push({
-        id: `restored-${sess.id}-err`,
-        kind: 'error',
-        title: restoredErr.title || 'Investigation paused',
-        detail: summarizeErrorFriendly(restoredErr),
-        rawOutput: restoredErr.raw_error,
-        status: 'done'
-      });
-    }
-    setSteps(restoredSteps);
-    setTraceExpanded(false);
+    const rawTrace = sess.trace || [];
+    const hasTurnAttached = rawTrace.some((t) => Boolean(t.turn_attached));
+    const unattachedTrace = rawTrace.filter((t) => !t.turn_attached);
 
     let restoredMsgs: AgentMessage[] = [...(sess.messages || [])];
     // Backward compatibility: if legacy completed session has no messages, synthesize artifact card
@@ -445,6 +439,30 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         }];
       }
     }
+
+    // Legacy fallback: attach unattached trace to first artifact/reply if session already completed before turn_attached existed
+    let currentTurnSteps: InvestigationStep[] = [];
+    if (!hasTurnAttached && sess.status === 'completed' && restoredMsgs.length > 0 && rawTrace.length > 0) {
+      const firstAgentIdx = restoredMsgs.findIndex((m) => m.type === 'artifact' || m.type === 'reply');
+      if (firstAgentIdx !== -1 && !(restoredMsgs[firstAgentIdx].steps && restoredMsgs[firstAgentIdx].steps!.length > 0)) {
+        restoredMsgs[firstAgentIdx] = { ...restoredMsgs[firstAgentIdx], steps: rawTrace };
+      }
+    } else {
+      currentTurnSteps = mapRawTraceToSteps(unattachedTrace, `restored-${sess.id}`);
+    }
+
+    if (sess.status === 'error' && restoredErr) {
+      currentTurnSteps.push({
+        id: `restored-${sess.id}-err`,
+        kind: 'error',
+        title: restoredErr.title || 'Investigation paused',
+        detail: summarizeErrorFriendly(restoredErr),
+        rawOutput: restoredErr.raw_error,
+        status: 'done'
+      });
+    }
+    setSteps(currentTurnSteps);
+    setExpandedAccordions({});
     setMessages(restoredMsgs);
 
     if (sess.status === 'awaiting_user' && (sess.pending_questions || []).length > 0) {
@@ -577,19 +595,18 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setStatus('awaiting_user');
     } else if (ev.type === 'assistant_message') {
       markAllStepsDone();
-      setTraceExpanded(false);
       if (ev.session?.messages) {
         setMessages(ev.session.messages);
       } else if (ev.message && typeof ev.message === 'object') {
         setMessages((prev) => [...prev, ev.message as AgentMessage]);
       }
+      setSteps([]);
       if (ev.memory_updates) {
         setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates);
       }
       setStatus('completed');
     } else if (ev.type === 'completed') {
       markAllStepsDone();
-      setTraceExpanded(false);
       setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates || []);
       if (ev.session?.messages) {
         setMessages(ev.session.messages);
@@ -608,6 +625,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           }
         ]);
       }
+      setSteps([]);
       setStatus('completed');
       refreshArtifacts();
       onCompleted();
@@ -642,7 +660,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const handleStart = async () => {
     setStatus('running');
     setSteps([]);
-    setTraceExpanded(false);
+    setExpandedAccordions({});
     setQuestions([]);
     setPendingApproval(null);
     setMemoryUpdates([]);
@@ -806,7 +824,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         notes: chosen ? typed : ''
       };
     });
-    setQaHistory((prev) => [...prev, { round: prev.length + 1, answers: payload }]);
+    const finishedTurnSteps = steps.filter((s) => s.status === 'done');
+    setQaHistory((prev) => [...prev, { round: prev.length + 1, answers: payload, uiSteps: finishedTurnSteps }]);
+    setSteps([]);
     setQuestions([]);
     try {
       await api.submitAgentAnswersStream(sessionId, payload, forceFinalize, handleStreamEvent);
@@ -851,6 +871,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
     const finalMsg = text || 'Please generate an updated, revised diagnostic report version incorporating our discussion.';
     setFollowupInput('');
+    setSteps([]);
     setMessages((prev) => [
       ...prev,
       { role: 'user', type: 'message', content: finalMsg, created_at: new Date().toISOString() }
@@ -881,15 +902,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         const beforeTot = res.before_total_tokens ?? 0;
         const afterTot = res.after_total_tokens ?? res.context_stats?.total_used ?? beforeTot;
         const pctAfter = res.context_stats?.usage_pct_of_budget ?? '';
-        pushActiveStep(
-          {
-            kind: 'compacted',
-            title: `Compacted context (~${res.before_tokens_est} -> ~${res.after_tokens_est} tokens)`,
-            provider: res.provider,
-            model: res.model
-          },
-          'done'
-        );
         showNotice({
           title: 'Context Compacted',
           variant: 'success',
@@ -901,7 +913,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             (res.model ? `\nCompactor model: ${formatShortModel(res.model)}` : '')
         });
       } else {
-        pushActiveStep({ kind: 'compacted', title: res.reason || 'Context already compact' }, 'done');
         showNotice({
           title: 'Context Already Compact',
           variant: 'info',
@@ -1021,6 +1032,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setEditingMsgIdx(null);
     setEditingMsgText('');
     setLastError(null);
+    setSteps([]);
     setMessages((prev) => [
       ...prev.slice(0, idx),
       {
@@ -1049,6 +1061,90 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const latestScopeArtifact = scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
+
+  const renderStepIcon = (kind: InvestigationStep['kind']) => {
+    if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
+    if (kind === 'tool') return <Search className="w-3.5 h-3.5 mt-0.5 text-cyan-400 shrink-0" />;
+    if (kind === 'compacted') return <Minimize2 className="w-3.5 h-3.5 mt-0.5 text-emerald-400 shrink-0" />;
+    if (kind === 'error') return <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-rose-400 shrink-0" />;
+    return <Bot className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />;
+  };
+
+  const renderActivityAccordion = (accordionKey: string, stepList: InvestigationStep[]) => {
+    if (!stepList || stepList.length === 0) return null;
+    const isExpanded = Boolean(expandedAccordions[accordionKey]);
+    const toolLabels = Array.from(
+      new Set(stepList.filter((s) => s.kind === 'tool' && s.toolName).map((s) => getToolMeta(s.toolName).label))
+    );
+    const summaryLabel = `${stepList.length} step${stepList.length === 1 ? '' : 's'} completed` +
+      (toolLabels.length > 0 ? ` · Checked ${toolLabels.join(', ')}` : '');
+
+    return (
+      <div className="rounded-lg border border-slate-800/80 bg-slate-900/50">
+        <button
+          type="button"
+          onClick={() => setExpandedAccordions((prev) => ({ ...prev, [accordionKey]: !prev[accordionKey] }))}
+          className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200 transition"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            {isExpanded ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+            <span className="truncate font-medium">Agent Activity · {summaryLabel}</span>
+          </div>
+          <span className="text-[11px] text-slate-500 shrink-0 ml-2">
+            {isExpanded ? 'Hide' : 'Details'}
+          </span>
+        </button>
+        {isExpanded && (
+          <div className="border-t border-slate-800/80 p-2 space-y-1.5 max-h-72 overflow-y-auto text-xs">
+            {stepList.map((item) => {
+              const hasRaw = Boolean(item.rawArgs || item.rawOutput);
+              const isRawOpen = Boolean(expandedRawSteps[item.id]);
+              return (
+                <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-950/60 px-2.5 py-2 rounded border border-slate-800/60">
+                  {renderStepIcon(item.kind)}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className={`font-medium ${item.kind === 'error' ? 'text-rose-300' : 'text-slate-200'}`}>
+                          {item.title}
+                        </span>
+                        {item.model && (
+                          <span
+                            title={item.provider ? `${item.provider}: ${item.model}` : item.model}
+                            className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800"
+                          >
+                            {formatShortModel(item.model)}
+                          </span>
+                        )}
+                      </div>
+                      {hasRaw && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedRawSteps((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                          className="text-[10px] text-slate-500 hover:text-slate-300 underline shrink-0"
+                        >
+                          {isRawOpen ? 'Hide raw' : 'Technical'}
+                        </button>
+                      )}
+                    </div>
+                    {item.detail && <div className="text-slate-400 break-words">{item.detail}</div>}
+                    {item.resultPreview && <div className="text-slate-400/90 text-[11px] break-words">{item.resultPreview}</div>}
+                    {hasRaw && isRawOpen && (
+                      <pre className="mt-1.5 p-2 rounded bg-slate-900/90 border border-slate-800 text-[10px] text-slate-400 overflow-x-auto max-h-40 whitespace-pre-wrap break-words">
+                        {item.rawArgs ? `Args: ${JSON.stringify(item.rawArgs, null, 2)}\n` : ''}
+                        {item.rawOutput ? item.rawOutput : ''}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   if (canvasArtifact) {
     const versionsForCanvasScope = artifacts.filter((a) => a.scope === canvasArtifact.scope);
@@ -1388,109 +1484,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Progressive Collapsible Agent Steps */}
-      {(() => {
-        const activeStep = steps.find((s) => s.status === 'in_progress');
-        const doneSteps = steps.filter((s) => s.status === 'done');
-        const toolLabels = Array.from(
-          new Set(doneSteps.filter((s) => s.kind === 'tool' && s.toolName).map((s) => getToolMeta(s.toolName).label))
-        );
-        const summaryLabel = `${doneSteps.length} step${doneSteps.length === 1 ? '' : 's'} completed` +
-          (toolLabels.length > 0 ? ` · Checked ${toolLabels.join(', ')}` : '');
-
-        const renderStepIcon = (kind: InvestigationStep['kind']) => {
-          if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
-          if (kind === 'tool') return <Search className="w-3.5 h-3.5 mt-0.5 text-cyan-400 shrink-0" />;
-          if (kind === 'compacted') return <Minimize2 className="w-3.5 h-3.5 mt-0.5 text-emerald-400 shrink-0" />;
-          if (kind === 'error') return <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-rose-400 shrink-0" />;
-          return <Bot className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />;
-        };
-
-        return (
-          <div className="space-y-2">
-            {doneSteps.length > 0 && (
-              <div className="rounded-lg border border-slate-800/80 bg-slate-900/50">
-                <button
-                  type="button"
-                  onClick={() => setTraceExpanded((v) => !v)}
-                  className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200 transition"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {traceExpanded ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
-                    <span className="truncate font-medium">Agent Activity · {summaryLabel}</span>
-                  </div>
-                  <span className="text-[11px] text-slate-500 shrink-0 ml-2">
-                    {traceExpanded ? 'Hide' : 'Details'}
-                  </span>
-                </button>
-                {traceExpanded && (
-                  <div className="border-t border-slate-800/80 p-2 space-y-1.5 max-h-72 overflow-y-auto text-xs">
-                    {doneSteps.map((item) => {
-                      const hasRaw = Boolean(item.rawArgs || item.rawOutput);
-                      const isRawOpen = Boolean(expandedRawSteps[item.id]);
-                      return (
-                        <div key={item.id} className="flex items-start gap-2 text-slate-300 bg-slate-950/60 px-2.5 py-2 rounded border border-slate-800/60">
-                          {renderStepIcon(item.kind)}
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                <span className={`font-medium ${item.kind === 'error' ? 'text-rose-300' : 'text-slate-200'}`}>
-                                  {item.title}
-                                </span>
-                                {item.model && (
-                                  <span
-                                    title={item.provider ? `${item.provider}: ${item.model}` : item.model}
-                                    className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800"
-                                  >
-                                    {formatShortModel(item.model)}
-                                  </span>
-                                )}
-                              </div>
-                              {hasRaw && (
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedRawSteps((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                                  className="text-[10px] text-slate-500 hover:text-slate-300 underline shrink-0"
-                                >
-                                  {isRawOpen ? 'Hide raw' : 'Technical'}
-                                </button>
-                              )}
-                            </div>
-                            {item.detail && <div className="text-slate-400 break-words">{item.detail}</div>}
-                            {item.resultPreview && <div className="text-slate-400/90 text-[11px] break-words">{item.resultPreview}</div>}
-                            {hasRaw && isRawOpen && (
-                              <pre className="mt-1.5 p-2 rounded bg-slate-900/90 border border-slate-800 text-[10px] text-slate-400 overflow-x-auto max-h-40 whitespace-pre-wrap break-words">
-                                {item.rawArgs ? `Args: ${JSON.stringify(item.rawArgs, null, 2)}\n` : ''}
-                                {item.rawOutput ? item.rawOutput : ''}
-                              </pre>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
-      {/* Compact Q&A History Recap */}
-      {qaHistory.length > 0 && status !== 'awaiting_user' && (
-        <div className="p-2.5 rounded-lg bg-slate-900/50 border border-slate-800/80 space-y-1.5 text-xs">
-          <div className="text-[11px] font-medium text-slate-400">Clarifications Provided ({qaHistory.length} round{qaHistory.length === 1 ? '' : 's'}):</div>
-          {qaHistory.map((rnd) => (
-            <div key={rnd.round} className="space-y-0.5 text-slate-300">
-              {rnd.answers.map((a, idx) => (
-                <div key={idx} className="truncate">
-                  <span className="text-indigo-300 font-medium">Q:</span> {a.question}{' '}
-                  <span className="text-emerald-300 font-medium">A:</span> {a.answer}{a.notes ? ` (${a.notes})` : ''}
+      {/* Chronological Q&A Rounds */}
+      {qaHistory.length > 0 && (
+        <div className="space-y-2">
+          {qaHistory.map((rnd) => {
+            const rndSteps = rnd.uiSteps || (rnd.steps ? mapRawTraceToSteps(rnd.steps, `qa-${rnd.round}`) : []);
+            return (
+              <div key={`qa-rnd-${rnd.round}`} className="space-y-1.5">
+                {renderActivityAccordion(`qa-${rnd.round}`, rndSteps)}
+                <div className="p-2.5 rounded-lg bg-slate-900/50 border border-slate-800/80 space-y-1 text-xs">
+                  <div className="text-[11px] font-medium text-slate-400">Clarifications (Round {rnd.round}):</div>
+                  {rnd.answers.map((a, idx) => (
+                    <div key={idx} className="text-slate-300">
+                      <span className="text-indigo-300 font-medium">Q:</span> {a.question}{' '}
+                      <span className="text-emerald-300 font-medium">A:</span> {a.answer}{a.notes ? ` (${a.notes})` : ''}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -1499,11 +1512,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         <div className="space-y-2.5">
           {messages.map((msg, idx) => {
             if (msg.type === 'artifact') {
+              const artSteps = msg.steps ? mapRawTraceToSteps(msg.steps, `msg-${idx}`) : [];
               return (
-                <div
-                  key={`art-${msg.artifact_id || idx}`}
-                  className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3"
-                >
+                <div key={`art-wrap-${msg.artifact_id || idx}`} className="space-y-1.5">
+                  {renderActivityAccordion(`msg-${idx}`, artSteps)}
+                  <div
+                    className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3"
+                  >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1550,6 +1565,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                </div>
                 </div>
               );
             }
@@ -1657,15 +1673,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             }
 
             const isSummary = msg.type === 'summary';
+            const msgSteps = !isSummary && msg.steps ? mapRawTraceToSteps(msg.steps, `msg-${idx}`) : [];
             return (
-              <div
-                key={`a-${idx}`}
-                className={`p-3 rounded-lg text-xs text-slate-200 space-y-1.5 group border ${
-                  isSummary
-                    ? 'bg-emerald-950/20 border-emerald-500/35'
-                    : 'bg-slate-900/75 border-slate-800'
-                }`}
-              >
+              <div key={`a-wrap-${idx}`} className="space-y-1.5">
+                {renderActivityAccordion(`msg-${idx}`, msgSteps)}
+                <div
+                  className={`p-3 rounded-lg text-xs text-slate-200 space-y-1.5 group border ${
+                    isSummary
+                      ? 'bg-emerald-950/20 border-emerald-500/35'
+                      : 'bg-slate-900/75 border-slate-800'
+                  }`}
+                >
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`text-[10px] font-semibold uppercase tracking-wider ${
@@ -1697,14 +1715,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 <div className="prose prose-invert prose-xs max-w-none">
                   <MarkdownView content={msg.content || ''} />
                 </div>
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
-      {/* Live Turn Area (bottom of thread): Active Step, Tool Approval, Error Recovery, Adaptive Questions */}
+      {/* Live Turn Area (bottom of thread): Current Turn Activity, Active Step, Tool Approval, Error Recovery, Adaptive Questions */}
       <div ref={liveTurnRef} className="space-y-3">
+        {renderActivityAccordion('current-turn', steps.filter((s) => s.status === 'done'))}
         {status === 'running' && (() => {
           const activeStep = steps.find((s) => s.status === 'in_progress');
           return activeStep ? (

@@ -304,6 +304,37 @@ def _recompute_session_context_stats(session: Dict[str, Any]) -> Dict[str, Any]:
     return ctx
 
 
+def _collect_and_mark_turn_steps(trace: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Collect unattached trace entries for the completed turn and mark them turn_attached=True."""
+    collected: List[Dict[str, Any]] = []
+    for item in trace:
+        if item.get("turn_attached"):
+            continue
+        t_type = item.get("type")
+        if t_type not in ("reasoning_step", "tool_result", "compacted"):
+            continue
+        snap: Dict[str, Any] = {
+            "type": t_type,
+            "provider": item.get("provider"),
+            "model": item.get("model"),
+            "created_at": item.get("created_at"),
+        }
+        if t_type == "reasoning_step":
+            snap["action"] = item.get("action")
+            snap["thought"] = item.get("thought")
+        elif t_type == "tool_result":
+            snap["tool"] = item.get("tool")
+            snap["args"] = item.get("args")
+            out = item.get("output")
+            snap["output"] = str(out)[:600] if out is not None else ""
+        elif t_type == "compacted":
+            snap["before"] = item.get("before")
+            snap["after"] = item.get("after")
+        collected.append(snap)
+        item["turn_attached"] = True
+    return collected
+
+
 def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> Dict[str, Any]:
     """Compact active raw tool outputs, Q&A history, and messages into working_digest using the Compactor role."""
     session = db.get_agent_session(session_id)
@@ -401,6 +432,7 @@ def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> D
         "provider": comp_cfg["provider"],
         "model": comp_cfg["model"],
         "created_at": datetime.now().isoformat(),
+        "turn_attached": keep_recent_messages == 0,
     })
 
     updated = db.update_agent_session(
@@ -578,10 +610,14 @@ def truncate_session_messages(session_id: int, from_index: int) -> Dict[str, Any
 
     kept = messages[:from_index]
     removed_count = len(messages) - from_index
+    trace = list(session.get("trace") or [])
+    for item in trace:
+        item["turn_attached"] = True
 
     updated = db.update_agent_session(
         session_id,
         messages=kept,
+        trace=trace,
         last_error={},
         status="completed",
     )
@@ -636,7 +672,10 @@ def edit_message_and_rerun_stream(
         "edited": True,
         "compacted": False,
     })
-    db.update_agent_session(session_id, status="investigating", messages=kept, last_error={})
+    trace = list(session.get("trace") or [])
+    for item in trace:
+        item["turn_attached"] = True
+    db.update_agent_session(session_id, status="investigating", messages=kept, trace=trace, last_error={})
     try:
         yield from _run_agent_loop_stream(
             session_id,
@@ -900,6 +939,7 @@ def _run_agent_loop_stream(
                     session_id,
                     status="awaiting_approval",
                     pending_tool_approval=pending,
+                    trace=trace,
                     context_stats=ctx_stats,
                 )
                 yield _sse_line({
@@ -979,6 +1019,7 @@ def _run_agent_loop_stream(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=False
             )
             now_iso = datetime.now().isoformat()
+            turn_steps = _collect_and_mark_turn_steps(trace)
             messages = list((db.get_agent_session(session_id) or {}).get("messages") or [])
             msg_entry = {
                 "role": "assistant",
@@ -986,6 +1027,7 @@ def _run_agent_loop_stream(
                 "content": clean_msg,
                 "provider": agent_cfg["provider"],
                 "model": model_id,
+                "steps": turn_steps,
                 "created_at": now_iso,
                 "compacted": False,
             }
@@ -1048,6 +1090,7 @@ def _run_agent_loop_stream(
                     "version": artifact["version"],
                 },
             )
+            turn_steps = _collect_and_mark_turn_steps(trace)
             messages = list((db.get_agent_session(session_id) or {}).get("messages") or [])
             messages.append({
                 "role": "assistant",
@@ -1059,6 +1102,7 @@ def _run_agent_loop_stream(
                 "mode": "interactive",
                 "provider": agent_cfg["provider"],
                 "model": model_id,
+                "steps": turn_steps,
                 "created_at": artifact["created_at"],
                 "compacted": False,
             })
@@ -1174,11 +1218,18 @@ def submit_answers_stream(
             "notes": a.get("notes", ""),
         })
 
+    trace = list(session.get("trace") or [])
+    turn_steps = _collect_and_mark_turn_steps(trace)
     qa_history = list(session.get("qa_history") or [])
     if enriched_answers:
-        qa_history.append({"round": len(qa_history) + 1, "answers": enriched_answers, "compacted": False})
+        qa_history.append({
+            "round": len(qa_history) + 1,
+            "answers": enriched_answers,
+            "steps": turn_steps,
+            "compacted": False,
+        })
 
-    db.update_agent_session(session_id, status="investigating", qa_history=qa_history, pending_questions=[], last_error={})
+    db.update_agent_session(session_id, status="investigating", qa_history=qa_history, trace=trace, pending_questions=[], last_error={})
     try:
         yield from _run_agent_loop_stream(session_id, report, force_finalize=force_finalize)
     except Exception as e:

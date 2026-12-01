@@ -266,7 +266,13 @@ def test_artifact_versioning_followup_and_delete(monkeypatch):
     comp_ev = next(e for e in ev2 if e["type"] == "completed")
     assert comp_ev["artifact"]["version"] == 2
 
-    # Follow-up reply_user -> keeps version at v2, appends message
+    sess_after_v2 = db.get_agent_session(sid)
+    assert len(sess_after_v2["qa_history"]) == 1
+    assert len(sess_after_v2["qa_history"][0].get("steps") or []) >= 1
+    assert len(sess_after_v2["messages"][-1].get("steps") or []) >= 1
+    assert all(t.get("turn_attached") for t in sess_after_v2["trace"] if t.get("type") in ("reasoning_step", "tool_result"))
+
+    # Follow-up reply_user -> keeps version at v2, appends message with only follow-up steps
     monkeypatch.setattr(
         llm_manager,
         "call_llm_tracked",

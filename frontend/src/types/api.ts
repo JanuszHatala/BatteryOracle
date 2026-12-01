@@ -46,6 +46,7 @@ export interface AgentMessage {
   mode?: string;
   provider?: string;
   model?: string;
+  steps?: Array<Record<string, any>>;
   created_at?: string;
   edited?: boolean;
   compacted?: boolean;
@@ -412,7 +413,7 @@ export interface AgentSession {
   last_error?: AiErrorDetail | Record<string, any>;
   tool_policies?: Record<string, 'auto' | 'ask' | 'disabled'>;
   trace: Array<Record<string, any>>;
-  qa_history: Array<{ round: number; answers: AgentAnswerItem[]; compacted?: boolean }>;
+  qa_history: Array<{ round: number; answers: AgentAnswerItem[]; steps?: Array<Record<string, any>>; compacted?: boolean }>;
   pending_questions: AgentQuestion[];
   pending_tool_approval?: { tool?: string; args?: Record<string, any>; thought?: string };
   working_digest?: string;
