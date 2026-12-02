@@ -3,6 +3,8 @@
 For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTES.md).
 
 ## [Unreleased]
+- **Agentic UX, Brain & Theme:** Emitted Autonomous Agent Brain updates as individual chronological steps in Agent Activity, added an expandable Agent Brain drawer beneath Context Occupancy with direct link to the Brain Manager, pinned the investigation close button (`X`) to the top-right corner, and added an app-wide Dark/Light theme switcher (`ThemeContext` + `Header` + `SettingsModal`).
+- **Workspace & Performance:** Moved root bugreport archives into `bugreports/` (with profiles in `bugreports/profiles/`), cleaned up obsolete root scratch files, added `--only-missing` and progress logging to `backfill_reports.py`, and optimized `parser.py` (`extract_battery_history` + `replace_uids_safely`) for ~20x faster bugreport parsing and backfill (~3.3s/report vs ~69s/report).
 - **CI / Governance:** Optimized GitHub Actions storage, triggers, and local-first rules (`3e57632`, PR #3).
 - **Knowledge Base:** Initialized `docs/kb/` (`INDEX.md`, `FEATURES.md`, `BACKLOG.md`, `DECISIONS.md`, `CHANGELOG.md`), root `RELEASE_NOTES.md`, and `.agents/rules/knowledge-base.md`.
 

@@ -831,3 +831,18 @@ def test_session_models_update_and_retry_endpoints(client, monkeypatch):
     app_sess = client.post(f"/api/v1/agent/sessions/{sid}/approve-tool", json={"decision": "allow_session"})
     assert app_sess.status_code == 200
 
+
+def test_app_theme_setting_persists(client):
+    res = client.get("/api/v1/settings")
+    assert res.status_code == 200
+    assert res.json()["app_theme"] == "dark"
+
+    upd = client.post("/api/v1/settings", json={"app_theme": "light"})
+    assert upd.status_code == 200
+    assert upd.json()["app_theme"] == "light"
+
+    res2 = client.get("/api/v1/settings")
+    assert res2.status_code == 200
+    assert res2.json()["app_theme"] == "light"
+
+

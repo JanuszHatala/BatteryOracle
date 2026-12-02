@@ -11,11 +11,14 @@ import {
   AgentSession,
   AiErrorDetail,
   Settings,
-  ModelItemDetail
+  ModelItemDetail,
+  AgentMemoryItem,
+  DeviceBrainCard
 } from '../../types/api';
 import { Button } from '../ui/Button';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useDialog } from '../ui/DialogContext';
+import { useTheme } from '../ui/ThemeContext';
 import { ReportCanvas } from './ReportCanvas';
 import {
   Bot,
@@ -105,6 +108,15 @@ const ACTION_FRIENDLY_LABEL: Record<string, string> = {
   synthesize_report: 'Drafted diagnostic report'
 };
 
+const BRAIN_CATEGORY_LABELS: Record<string, string> = {
+  os_revert_indicator: 'OS Revert Indicator',
+  executed_adb: 'Executed ADB Command',
+  ineffective_mitigation: 'Ineffective Mitigation',
+  user_preference: 'User Preference',
+  environment_fact: 'Environment Fact',
+  recurring_culprit: 'Recurring Culprit'
+};
+
 function getToolMeta(toolName?: string) {
   if (!toolName) {
     return { label: 'Diagnostic check', running: 'Running diagnostic check', done: 'Completed diagnostic check' };
@@ -181,7 +193,7 @@ interface InteractiveInvestigationPanelProps {
 
 interface InvestigationStep {
   id: string;
-  kind: 'init' | 'reasoning' | 'tool' | 'compacted' | 'error';
+  kind: 'init' | 'reasoning' | 'tool' | 'compacted' | 'brain' | 'error';
   title: string;
   detail?: string;
   resultPreview?: string;
@@ -208,6 +220,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   onInspectBrain
 }) => {
   const { showError, confirm, showNotice } = useDialog();
+  const { theme } = useTheme();
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const liveTurnRef = useRef<HTMLDivElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
@@ -278,6 +291,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [lastError, setLastError] = useState<AiErrorDetail | null>(null);
 
   const [showModelConfig, setShowModelConfig] = useState(false);
+  const [showBrainDrawer, setShowBrainDrawer] = useState(false);
+  const [brainCard, setBrainCard] = useState<DeviceBrainCard | null>(null);
+  const [brainMemories, setBrainMemories] = useState<AgentMemoryItem[]>([]);
+  const [loadingBrain, setLoadingBrain] = useState(false);
   const [globalSettings, setGlobalSettings] = useState<Settings | null>(null);
   const [modelsCache, setModelsCache] = useState<Record<string, ModelItemDetail[]>>({});
   const [loadingModelsFor, setLoadingModelsFor] = useState<string | null>(null);
@@ -356,8 +373,21 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const mapRawTraceToSteps = (rawTrace: Array<Record<string, any>>, idPrefix: string): InvestigationStep[] => {
     return (rawTrace || [])
-      .filter((t) => t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step')
+      .filter((t) => t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step' || t.type === 'brain_update')
       .map((t, i) => {
+        if (t.type === 'brain_update') {
+          const catLabel = BRAIN_CATEGORY_LABELS[t.category] || String(t.category || 'memory').replace(/_/g, ' ');
+          return {
+            id: `${idPrefix}-${i}`,
+            kind: 'brain' as const,
+            title: `Updated Agent Brain · ${catLabel}: ${t.entity_key || 'entry'}`,
+            detail: t.summary || undefined,
+            resultPreview: t.occurrence_count ? `Observed ${t.occurrence_count}x` : undefined,
+            provider: t.provider,
+            model: t.model,
+            status: 'done' as const
+          };
+        }
         if (t.type === 'compacted') {
           return {
             id: `${idPrefix}-${i}`,
@@ -574,6 +604,20 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         {
           kind: 'compacted',
           title: `Context compacted (~${ev.before} -> ~${ev.after} tokens)`,
+          provider: ev.provider,
+          model: ev.model
+        },
+        'done'
+      );
+    } else if (ev.type === 'brain_update' && ev.memory) {
+      const m = ev.memory;
+      const catLabel = BRAIN_CATEGORY_LABELS[m.category] || String(m.category || 'memory').replace(/_/g, ' ');
+      pushActiveStep(
+        {
+          kind: 'brain',
+          title: `Updated Agent Brain · ${catLabel}: ${m.entity_key}`,
+          detail: m.summary,
+          resultPreview: m.occurrence_count ? `Observed ${m.occurrence_count}x` : undefined,
           provider: ev.provider,
           model: ev.model
         },
@@ -1058,6 +1102,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   };
 
   const deviceKey = (deviceInfo || '').split('|')[0].trim() || 'Android Device';
+
+  const loadBrainSummary = useCallback(async () => {
+    setLoadingBrain(true);
+    try {
+      const res = await api.getAgentBrain({ device_key: deviceKey, status: 'active' });
+      setBrainCard((res.cards || [])[0] || null);
+      setBrainMemories(res.memories || []);
+    } catch {
+      // ignore non-fatal brain load error
+    } finally {
+      setLoadingBrain(false);
+    }
+  }, [deviceKey]);
+
+  useEffect(() => {
+    if (showBrainDrawer) {
+      loadBrainSummary();
+    }
+  }, [showBrainDrawer, loadBrainSummary, memoryUpdates.length]);
+
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const latestScopeArtifact = scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
@@ -1066,6 +1130,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
     if (kind === 'tool') return <Search className="w-3.5 h-3.5 mt-0.5 text-cyan-400 shrink-0" />;
     if (kind === 'compacted') return <Minimize2 className="w-3.5 h-3.5 mt-0.5 text-emerald-400 shrink-0" />;
+    if (kind === 'brain') return <Brain className="w-3.5 h-3.5 mt-0.5 text-amber-400 shrink-0" />;
     if (kind === 'error') return <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-rose-400 shrink-0" />;
     return <Bot className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />;
   };
@@ -1076,8 +1141,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     const toolLabels = Array.from(
       new Set(stepList.filter((s) => s.kind === 'tool' && s.toolName).map((s) => getToolMeta(s.toolName).label))
     );
+    const brainCount = stepList.filter((s) => s.kind === 'brain').length;
     const summaryLabel = `${stepList.length} step${stepList.length === 1 ? '' : 's'} completed` +
-      (toolLabels.length > 0 ? ` · Checked ${toolLabels.join(', ')}` : '');
+      (toolLabels.length > 0 ? ` · Checked ${toolLabels.join(', ')}` : '') +
+      (brainCount > 0 ? ` · ${brainCount} Brain update${brainCount === 1 ? '' : 's'}` : '');
 
     return (
       <div className="rounded-lg border border-slate-800/80 bg-slate-900/50">
@@ -1162,65 +1229,62 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   return (
     <div className="rounded-xl border border-indigo-500/30 bg-slate-950/80 p-4 space-y-4">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2">
-          <Bot className="w-5 h-5 text-indigo-400" />
-          <span className="font-semibold text-sm text-slate-100">Interactive Agentic Investigation</span>
-          {modelLabel && (
-            <button
-              type="button"
-              onClick={() => setShowModelConfig((v) => !v)}
-              title="Click to switch Agent or Compactor model for this report"
-              className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1 transition"
-            >
-              <Cpu className="w-3 h-3 text-indigo-400" />
-              <span>{modelLabel}</span>
-            </button>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button variant="outline" size="sm" onClick={() => setShowModelConfig((v) => !v)}>
-            <Cpu className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-            Models
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setShowLibrary((v) => !v)}>
-            <FolderOpen className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-            Artifacts ({artifacts.length})
-          </Button>
-          {sessionId && (
-            <>
-              <Button variant="outline" size="sm" onClick={handleCompact} disabled={compacting || status === 'running'}>
-                <Minimize2 className="w-3.5 h-3.5 mr-1" />
-                {compacting ? 'Compacting...' : '/compact'}
-              </Button>
-              <Button variant="outline" size="sm" onClick={handleSummarize} disabled={summarizing || status === 'running'}>
-                <FileText className="w-3.5 h-3.5 mr-1" />
-                {summarizing ? 'Summarizing...' : '/summarize'}
-              </Button>
-            </>
-          )}
-          <Button variant="outline" size="sm" onClick={() => setShowToolConfig((v) => !v)}>
-            <Sliders className="w-3.5 h-3.5 mr-1" />
-            Tools
-          </Button>
-          {onInspectBrain && (
-            <Button variant="outline" size="sm" onClick={() => onInspectBrain(deviceKey)}>
-              <Brain className="w-3.5 h-3.5 mr-1 text-amber-400" />
-              Brain
+      <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Bot className="w-5 h-5 text-indigo-400 shrink-0" />
+            <span className="font-semibold text-sm text-slate-100">Interactive Agentic Investigation</span>
+            {modelLabel && (
+              <button
+                type="button"
+                onClick={() => setShowModelConfig((v) => !v)}
+                title="Click to switch Agent or Compactor model for this report"
+                className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1 transition"
+              >
+                <Cpu className="w-3 h-3 text-indigo-400" />
+                <span>{modelLabel}</span>
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => setShowModelConfig((v) => !v)}>
+              <Cpu className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+              Models
             </Button>
-          )}
-          <Button variant="outline" size="sm" onClick={handleStart} disabled={status === 'running'} title="Start a fresh investigation session">
-            <RefreshCw className="w-3.5 h-3.5 mr-1" />
-            New Run
-          </Button>
-          <button
-            onClick={onClose}
-            className="p-1 text-slate-400 hover:text-slate-200 rounded"
-            title="Close Investigation Panel"
-          >
-            <X className="w-4 h-4" />
-          </button>
+            <Button variant="outline" size="sm" onClick={() => setShowLibrary((v) => !v)}>
+              <FolderOpen className="w-3.5 h-3.5 mr-1 text-indigo-400" />
+              Artifacts ({artifacts.length})
+            </Button>
+            {sessionId && (
+              <>
+                <Button variant="outline" size="sm" onClick={handleCompact} disabled={compacting || status === 'running'}>
+                  <Minimize2 className="w-3.5 h-3.5 mr-1" />
+                  {compacting ? 'Compacting...' : '/compact'}
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleSummarize} disabled={summarizing || status === 'running'}>
+                  <FileText className="w-3.5 h-3.5 mr-1" />
+                  {summarizing ? 'Summarizing...' : '/summarize'}
+                </Button>
+              </>
+            )}
+            <Button variant="outline" size="sm" onClick={() => setShowToolConfig((v) => !v)}>
+              <Sliders className="w-3.5 h-3.5 mr-1" />
+              Tools
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleStart} disabled={status === 'running'} title="Start a fresh investigation session">
+              <RefreshCw className="w-3.5 h-3.5 mr-1" />
+              New Run
+            </Button>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="shrink-0 p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-md transition"
+          title="Close Investigation Panel"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Session Models Override Drawer */}
@@ -1476,13 +1540,91 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
             <span>Sys: {contextStats.buckets.system_tools}t</span>
             <span className="text-indigo-400">Tel: {contextStats.buckets.telemetry_digest}t</span>
-            <span className="text-amber-400">Brain: {contextStats.buckets.agent_brain}t</span>
+            <button
+              type="button"
+              onClick={() => setShowBrainDrawer((v) => !v)}
+              className="text-amber-400 hover:underline cursor-pointer"
+              title="Toggle Agent Brain Summary"
+            >
+              Brain: {contextStats.buckets.agent_brain}t
+            </button>
             <span className="text-emerald-400">Digest: {contextStats.buckets.working_digest}t</span>
             <span className="text-cyan-400">Tools: {contextStats.buckets.tool_outputs}t</span>
             <span className="text-purple-400">Q&A: {contextStats.buckets.qa_history}t</span>
           </div>
         </div>
       )}
+
+      {/* Expandable Agent Brain Summary Drawer (right beneath Context Occupancy) */}
+      <div className="rounded-lg border border-amber-500/20 bg-slate-900/50">
+        <button
+          type="button"
+          onClick={() => setShowBrainDrawer((v) => !v)}
+          className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-300 hover:text-slate-100 transition"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            {showBrainDrawer ? <ChevronDown className="w-3.5 h-3.5 shrink-0 text-amber-400" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0 text-amber-400" />}
+            <Brain className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="font-medium truncate">Agent Brain · {deviceKey}</span>
+            {memoryUpdates.length > 0 && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                {memoryUpdates.length} update{memoryUpdates.length === 1 ? '' : 's'} this session
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-slate-400 shrink-0 ml-2">
+            {showBrainDrawer ? 'Hide' : 'Details'}
+          </span>
+        </button>
+
+        {showBrainDrawer && (
+          <div className="border-t border-slate-800/80 p-3 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-slate-400">
+                {brainCard
+                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories`
+                  : loadingBrain
+                  ? 'Loading device memory...'
+                  : 'No persistent memories recorded for this device yet.'}
+              </div>
+              {onInspectBrain && (
+                <Button variant="outline" size="sm" onClick={() => onInspectBrain(deviceKey)}>
+                  <ExternalLink className="w-3 h-3 mr-1 text-amber-400" />
+                  Open Full Brain Manager
+                </Button>
+              )}
+            </div>
+
+            {brainCard?.card_markdown && (
+              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 max-h-48 overflow-y-auto">
+                <MarkdownView compact content={brainCard.card_markdown} />
+              </div>
+            )}
+
+            {brainMemories.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-slate-400">
+                  Recent Active Memories ({Math.min(6, brainMemories.length)} of {brainMemories.length}):
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {brainMemories.slice(0, 6).map((m) => (
+                    <div key={m.id} className="p-2 rounded bg-slate-950/60 border border-slate-800/80 space-y-0.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                          {BRAIN_CATEGORY_LABELS[m.category] || m.category}
+                        </span>
+                        <span className="text-[10px] text-slate-400">{m.occurrence_count}x</span>
+                      </div>
+                      <div className="font-medium text-slate-200 truncate">{m.entity_key}</div>
+                      <div className="text-[11px] text-slate-400 line-clamp-2">{m.summary}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Chronological Q&A Rounds */}
       {qaHistory.length > 0 && (
@@ -1712,7 +1854,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     </button>
                   </div>
                 </div>
-                <div className="prose prose-invert prose-xs max-w-none">
+                <div className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-xs max-w-none`}>
                   <MarkdownView content={msg.content || ''} />
                 </div>
                 </div>
@@ -1914,20 +2056,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           </div>
         )}
       </div>
-
-      {/* Autonomous Brain Updates Strip */}
-      {status === 'completed' && memoryUpdates.length > 0 && (
-        <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1">
-          <div className="text-[11px] text-slate-400 font-medium">Autonomous Agent Brain Updates ({memoryUpdates.length}):</div>
-          <div className="flex flex-wrap gap-1.5">
-            {memoryUpdates.map((m, i) => (
-              <span key={i} className="text-[11px] px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-amber-300">
-                [{m.category}] {m.entity_key} ({m.occurrence_count}x)
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Continuous Post-Report Chat Composer */}
       {(status === 'completed' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval')) && sessionId && (

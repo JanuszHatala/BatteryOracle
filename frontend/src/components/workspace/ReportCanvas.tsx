@@ -13,6 +13,7 @@ import {
 import { ReportArtifact } from '../../types/api';
 import { api } from '../../api/client';
 import { Button } from '../ui/Button';
+import { useTheme } from '../ui/ThemeContext';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useDialog } from '../ui/DialogContext';
 
@@ -32,6 +33,7 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
   onDeleteArtifact
 }) => {
   const { confirm } = useDialog();
+  const { theme } = useTheme();
   const [copiedMd, setCopiedMd] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
@@ -241,7 +243,7 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
       </div>
 
       {/* Full-Pane Markdown Canvas */}
-      <div className="p-6 overflow-y-auto max-h-[75vh] prose prose-invert prose-sm max-w-none text-slate-200">
+      <div className={`p-6 overflow-y-auto max-h-[75vh] prose ${theme === 'dark' ? 'prose-invert' : ''} prose-sm max-w-none text-slate-200`}>
         <MarkdownView content={artifact.content_md || ''} />
       </div>
     </div>

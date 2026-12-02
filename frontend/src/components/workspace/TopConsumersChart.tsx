@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Card } from '../ui/Card';
+import { useTheme } from '../ui/ThemeContext';
 import {
   ResponsiveContainer,
   BarChart,
@@ -31,6 +32,8 @@ const COLORS = [
 ];
 
 export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers }) => {
+  const { theme } = useTheme();
+  const isLight = theme === 'light';
   const [chartType, setChartType] = useState<'bar' | 'pie'>('bar');
 
   if (!consumers || consumers.length === 0) {
@@ -95,7 +98,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
               <YAxis
                 type="category"
                 dataKey="component"
-                stroke="#94a3b8"
+                stroke={isLight ? '#475569' : '#94a3b8'}
                 fontSize={11}
                 tickLine={false}
                 width={110}
@@ -105,14 +108,14 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#0f172a',
-                  borderColor: '#334155',
+                  backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                  borderColor: isLight ? '#cbd5e1' : '#334155',
                   borderRadius: '0.5rem',
                   fontSize: '12px',
-                  color: '#f8fafc'
+                  color: isLight ? '#0f172a' : '#f8fafc'
                 }}
-                itemStyle={{ color: '#f1f5f9' }}
-                labelStyle={{ color: '#94a3b8' }}
+                itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+                labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
                 formatter={(val: any) => [`${val} mAh`, 'Drain']}
               />
               <Bar dataKey="mahRounded" radius={[0, 4, 4, 0]}>
@@ -139,18 +142,18 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
               </Pie>
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#0f172a',
-                  borderColor: '#334155',
+                  backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                  borderColor: isLight ? '#cbd5e1' : '#334155',
                   borderRadius: '0.5rem',
                   fontSize: '12px',
-                  color: '#f8fafc'
+                  color: isLight ? '#0f172a' : '#f8fafc'
                 }}
-                itemStyle={{ color: '#f1f5f9' }}
-                labelStyle={{ color: '#94a3b8' }}
+                itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+                labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
                 formatter={(val: any) => [`${val} mAh`, 'Drain']}
               />
               <Legend
-                wrapperStyle={{ fontSize: '11px', color: '#94a3b8' }}
+                wrapperStyle={{ fontSize: '11px', color: isLight ? '#475569' : '#94a3b8' }}
                 formatter={(value: string) =>
                   value && value.length > 18 ? `${value.slice(0, 16)}…` : value
                 }

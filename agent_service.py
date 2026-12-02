@@ -311,7 +311,7 @@ def _collect_and_mark_turn_steps(trace: List[Dict[str, Any]]) -> List[Dict[str, 
         if item.get("turn_attached"):
             continue
         t_type = item.get("type")
-        if t_type not in ("reasoning_step", "tool_result", "compacted"):
+        if t_type not in ("reasoning_step", "tool_result", "compacted", "brain_update"):
             continue
         snap: Dict[str, Any] = {
             "type": t_type,
@@ -330,6 +330,12 @@ def _collect_and_mark_turn_steps(trace: List[Dict[str, Any]]) -> List[Dict[str, 
         elif t_type == "compacted":
             snap["before"] = item.get("before")
             snap["after"] = item.get("after")
+        elif t_type == "brain_update":
+            snap["memory_id"] = item.get("memory_id")
+            snap["category"] = item.get("category")
+            snap["entity_key"] = item.get("entity_key")
+            snap["summary"] = item.get("summary")
+            snap["occurrence_count"] = item.get("occurrence_count", 1)
         collected.append(snap)
         item["turn_attached"] = True
     return collected
@@ -363,6 +369,12 @@ def _snapshot_trace_item(item: Dict[str, Any]) -> Dict[str, Any]:
     elif t_type == "compacted":
         snap["before"] = item.get("before")
         snap["after"] = item.get("after")
+    elif t_type == "brain_update":
+        snap["memory_id"] = item.get("memory_id")
+        snap["category"] = item.get("category")
+        snap["entity_key"] = item.get("entity_key")
+        snap["summary"] = item.get("summary")
+        snap["occurrence_count"] = item.get("occurrence_count", 1)
     return snap
 
 
@@ -443,6 +455,34 @@ def normalize_legacy_session_turns(session: Dict[str, Any]) -> Dict[str, Any]:
             changed = True
         elif latest_user_dt and t_dt and t_dt < latest_user_dt:
             t["turn_attached"] = True
+            changed = True
+
+    # Backfill legacy memory_updates into the first assistant message's steps if not already present
+    legacy_memories = list(session.get("memory_updates") or [])
+    if legacy_memories and agent_indices:
+        has_brain_step = any(t.get("type") == "brain_update" for t in trace) or any(
+            st.get("type") == "brain_update"
+            for idx in agent_indices
+            for st in (messages[idx].get("steps") or [])
+        )
+        if not has_brain_step:
+            target_idx = next((idx for idx in agent_indices if messages[idx].get("type") == "artifact"), agent_indices[0])
+            target_steps = list(messages[target_idx].get("steps") or [])
+            for m in legacy_memories:
+                if not isinstance(m, dict) or not m.get("entity_key"):
+                    continue
+                target_steps.append({
+                    "type": "brain_update",
+                    "memory_id": m.get("id"),
+                    "category": m.get("category"),
+                    "entity_key": m.get("entity_key"),
+                    "summary": m.get("summary"),
+                    "occurrence_count": m.get("occurrence_count", 1),
+                    "provider": messages[target_idx].get("provider") or session.get("provider_used"),
+                    "model": messages[target_idx].get("model") or session.get("model_used"),
+                    "created_at": messages[target_idx].get("created_at"),
+                })
+            messages[target_idx] = {**messages[target_idx], "steps": target_steps}
             changed = True
 
     if changed:
@@ -1136,6 +1176,25 @@ def _run_agent_loop_stream(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=False
             )
             now_iso = datetime.now().isoformat()
+            for m in applied_memories:
+                trace.append({
+                    "type": "brain_update",
+                    "memory_id": m.get("id"),
+                    "category": m.get("category"),
+                    "entity_key": m.get("entity_key"),
+                    "summary": m.get("summary"),
+                    "occurrence_count": m.get("occurrence_count", 1),
+                    "provider": agent_cfg["provider"],
+                    "model": model_id,
+                    "created_at": now_iso,
+                })
+                yield _sse_line({
+                    "type": "brain_update",
+                    "session_id": session_id,
+                    "memory": m,
+                    "provider": agent_cfg["provider"],
+                    "model": model_id,
+                })
             turn_steps = _collect_and_mark_turn_steps(trace)
             messages = list((db.get_agent_session(session_id) or {}).get("messages") or [])
             msg_entry = {
@@ -1184,6 +1243,25 @@ def _run_agent_loop_stream(
             )
 
             now_iso = datetime.now().isoformat()
+            for m in applied_memories:
+                trace.append({
+                    "type": "brain_update",
+                    "memory_id": m.get("id"),
+                    "category": m.get("category"),
+                    "entity_key": m.get("entity_key"),
+                    "summary": m.get("summary"),
+                    "occurrence_count": m.get("occurrence_count", 1),
+                    "provider": agent_cfg["provider"],
+                    "model": model_id,
+                    "created_at": now_iso,
+                })
+                yield _sse_line({
+                    "type": "brain_update",
+                    "session_id": session_id,
+                    "memory": m,
+                    "provider": agent_cfg["provider"],
+                    "model": model_id,
+                })
             artifact = db.create_report_artifact(
                 report_id=report["id"],
                 scope=scope,

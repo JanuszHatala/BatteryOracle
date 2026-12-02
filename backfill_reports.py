@@ -15,9 +15,13 @@ def _find_archive_for_report(report: Dict[str, Any], search_dir: str) -> Optiona
     fname = report.get("filename") or ""
     if not fname:
         return None
-    direct = os.path.join(search_dir, os.path.basename(fname))
+    basename = os.path.basename(fname)
+    direct = os.path.join(search_dir, basename)
     if os.path.exists(direct):
         return direct
+    fallback = os.path.join("bugreports", basename)
+    if os.path.exists(fallback):
+        return fallback
     if os.path.exists(fname):
         return fname
     return None
@@ -75,12 +79,13 @@ def _reparse_report_file(filepath: str, filename: str, timestamp_str: str) -> Di
 
 
 def backfill_existing_reports(
-    search_dir: str = ".",
+    search_dir: str = "bugreports",
     report_ids: Optional[List[int]] = None,
     limit: Optional[int] = None,
     backup: bool = False,
     dry_run: bool = False,
     fix_profiles: bool = True,
+    only_missing: bool = False,
 ) -> Dict[str, Any]:
     """Idempotently re-parse existing DB reports from local bugreport archives without altering user metadata or analyses."""
     db.init_db()
@@ -90,6 +95,22 @@ def backfill_existing_reports(
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = f"{db.DB_PATH}.bak.{ts}"
         shutil.copy2(db.DB_PATH, backup_path)
+
+    populated_ids = set()
+    if only_missing:
+        conn = db.get_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id FROM reports
+            WHERE structured_telemetry_json IS NOT NULL
+              AND structured_telemetry_json != ''
+              AND structured_telemetry_json != '{}'
+              AND timeline_events_json IS NOT NULL
+              AND timeline_events_json != ''
+              AND timeline_events_json != '[]'
+        """)
+        populated_ids = {row[0] for row in cur.fetchall()}
+        conn.close()
 
     summaries = db.get_all_reports_summary()
     if report_ids:
@@ -104,13 +125,20 @@ def backfill_existing_reports(
     failed = 0
     details: List[Dict[str, Any]] = []
 
-    for s in summaries:
+    total_count = len(summaries)
+    for idx, s in enumerate(summaries, 1):
         scanned += 1
         rid = s["id"]
+        if only_missing and rid in populated_ids:
+            skipped += 1
+            details.append({"id": rid, "filename": s.get("filename"), "status": "skipped", "reason": "already_populated"})
+            print(f"[{idx}/{total_count}] #{rid} {s.get('filename')}: skipped (already_populated)", flush=True)
+            continue
         archive_path = _find_archive_for_report(s, search_dir)
         if not archive_path:
             skipped += 1
             details.append({"id": rid, "filename": s.get("filename"), "status": "skipped", "reason": "archive_not_found"})
+            print(f"[{idx}/{total_count}] #{rid} {s.get('filename')}: skipped (archive_not_found)", flush=True)
             continue
 
         try:
@@ -141,9 +169,11 @@ def backfill_existing_reports(
                 "timeline_events_count": len(parsed["timeline_events"]),
                 "has_config": bool(parsed["config_snapshot"]),
             })
+            print(f"[{idx}/{total_count}] #{rid} {s.get('filename')}: {'dry_run' if dry_run else 'updated'} (events={len(parsed['timeline_events'])})", flush=True)
         except Exception as e:
             failed += 1
             details.append({"id": rid, "filename": s.get("filename"), "status": "failed", "reason": str(e)})
+            print(f"[{idx}/{total_count}] #{rid} {s.get('filename')}: failed ({e})", flush=True)
 
     profiles_updated = 0
     if fix_profiles:
@@ -176,11 +206,12 @@ def backfill_existing_reports(
 
 def main():
     ap = argparse.ArgumentParser(description="Backfill BatteryOracle SQLite reports from local bugreport archives.")
-    ap.add_argument("--dir", default=".", help="Directory containing bugreport .zip/.txt files")
+    ap.add_argument("--dir", default="bugreports", help="Directory containing bugreport .zip/.txt files")
     ap.add_argument("--limit", type=int, default=None, help="Maximum number of recent reports to process")
     ap.add_argument("--backup", action="store_true", help="Create timestamped DB backup before updating")
     ap.add_argument("--dry-run", action="store_true", help="Inspect without writing to DB")
     ap.add_argument("--no-fix-profiles", action="store_true", help="Skip re-parsing stored device profiles")
+    ap.add_argument("--only-missing", action="store_true", help="Skip reports that already have structured telemetry and timeline events")
     args = ap.parse_args()
 
     res = backfill_existing_reports(
@@ -189,6 +220,7 @@ def main():
         backup=args.backup,
         dry_run=args.dry_run,
         fix_profiles=not args.no_fix_profiles,
+        only_missing=args.only_missing,
     )
     print(f"Backup: {res['backup_path']}")
     print(f"Scanned: {res['scanned']} | Updated: {res['updated']} | Skipped: {res['skipped']} | Failed: {res['failed']} | Profiles Fixed: {res['profiles_updated']}")

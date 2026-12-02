@@ -14,6 +14,7 @@ import { DeviceProfileView } from './components/profiles/DeviceProfileView';
 import { MasterSynthesisView } from './components/synthesis/MasterSynthesisView';
 import { AccountingView } from './components/accounting/AccountingView';
 import { DialogProvider, useDialog } from './components/ui/DialogContext';
+import { ThemeProvider, useTheme } from './components/ui/ThemeContext';
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Zap, Loader2, PanelLeftOpen } from 'lucide-react';
 
@@ -25,6 +26,7 @@ function AppContent({
   setIsSettingsOpen: (open: boolean) => void;
 }) {
   const { showError } = useDialog();
+  const { syncFromSettings } = useTheme();
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
   const [currentReport, setCurrentReport] = useState<ReportDetail | null>(null);
@@ -40,6 +42,16 @@ function AppContent({
   });
   const [reportScope, setReportScope] = useState<AnalysisScope>('all');
   const [initialArtifactId, setInitialArtifactId] = useState<number | null>(null);
+  const [profileInitialSubTab, setProfileInitialSubTab] = useState<'audit' | 'wifi' | 'chat' | 'brain'>('audit');
+  const [profileInitialDeviceKey, setProfileInitialDeviceKey] = useState<string | undefined>(undefined);
+  const [brainNavNonce, setBrainNavNonce] = useState(0);
+
+  const handleInspectBrain = (devKey?: string) => {
+    setProfileInitialSubTab('brain');
+    setProfileInitialDeviceKey(devKey);
+    setBrainNavNonce((n) => n + 1);
+    setWorkspaceView('profile');
+  };
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = localStorage.getItem('battery_oracle_sidebar_width');
@@ -65,6 +77,7 @@ function AppContent({
       setReports(reps);
       if (s) {
         setSettings(s);
+        syncFromSettings(s.app_theme);
         if (localStorage.getItem('battery_oracle_sidebar_width') === null && s.sidebar_width) {
           setSidebarWidth(s.sidebar_width);
         }
@@ -279,7 +292,11 @@ function AppContent({
             </div>
           ) : workspaceView === 'profile' ? (
             <div className="flex-1 overflow-y-auto p-6">
-              <DeviceProfileView />
+              <DeviceProfileView
+                initialSubTab={profileInitialSubTab}
+                initialDeviceKey={profileInitialDeviceKey}
+                navNonce={brainNavNonce}
+              />
             </div>
           ) : workspaceView === 'master' ? (
             <div className="flex-1 overflow-y-auto p-6">
@@ -321,6 +338,7 @@ function AppContent({
                       onChangeEnterMode={handleChangeEnterMode}
                       initialOpenArtifactId={initialArtifactId}
                       onClearInitialArtifact={() => setInitialArtifactId(null)}
+                      onInspectBrain={handleInspectBrain}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         loadData();
@@ -359,6 +377,7 @@ function AppContent({
                       onChangeEnterMode={handleChangeEnterMode}
                       initialOpenArtifactId={initialArtifactId}
                       onClearInitialArtifact={() => setInitialArtifactId(null)}
+                      onInspectBrain={handleInspectBrain}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         loadData();
@@ -391,6 +410,7 @@ function AppContent({
                   onChangeEnterMode={handleChangeEnterMode}
                   initialOpenArtifactId={initialArtifactId}
                   onClearInitialArtifact={() => setInitialArtifactId(null)}
+                  onInspectBrain={handleInspectBrain}
                   onRefreshReport={() => {
                     if (selectedReportId) loadReportDetail(selectedReportId, true);
                     loadData();
@@ -447,7 +467,12 @@ function AppContent({
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         currentSettings={settings}
-        onSettingsUpdated={(newSettings) => setSettings(newSettings)}
+        onSettingsUpdated={(newSettings) => {
+          setSettings(newSettings);
+          if (newSettings.app_theme) {
+            syncFromSettings(newSettings.app_theme);
+          }
+        }}
       />
     </div>
   );
@@ -457,8 +482,10 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   return (
-    <DialogProvider onOpenSettings={() => setIsSettingsOpen(true)}>
-      <AppContent isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} />
-    </DialogProvider>
+    <ThemeProvider>
+      <DialogProvider onOpenSettings={() => setIsSettingsOpen(true)}>
+        <AppContent isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} />
+      </DialogProvider>
+    </ThemeProvider>
   );
 }

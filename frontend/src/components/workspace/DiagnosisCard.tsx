@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { Sparkles, RefreshCw, FileText, Download, Bot, ExternalLink } from 'lucide-react';
 import { MarkdownView } from '../ui/MarkdownView';
 import { InteractiveInvestigationPanel } from './InteractiveInvestigationPanel';
+import { useTheme } from '../ui/ThemeContext';
 
 interface DiagnosisCardProps {
   reportId: number;
@@ -23,6 +24,7 @@ interface DiagnosisCardProps {
   customEnd?: string;
   chatEnterMode?: 'newline' | 'send';
   onChangeEnterMode?: (mode: 'newline' | 'send') => void;
+  onInspectBrain?: (deviceKey?: string) => void;
 }
 
 const SCOPE_LABELS: Record<string, string> = {
@@ -49,8 +51,10 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
   customStart,
   customEnd,
   chatEnterMode,
-  onChangeEnterMode
+  onChangeEnterMode,
+  onInspectBrain
 }) => {
+  const { theme } = useTheme();
   const scopeLabel = SCOPE_LABELS[scope] || scope;
   const [showInteractive, setShowInteractive] = useState(Boolean(initialOpenArtifactId));
   const [requestedArtifactId, setRequestedArtifactId] = useState<number | null>(initialOpenArtifactId || null);
@@ -146,9 +150,10 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
             onInvestigationCompleted();
           }}
           onClose={() => setShowInteractive(false)}
+          onInspectBrain={onInspectBrain}
         />
       ) : (
-        <div className="prose prose-invert prose-sm max-w-none text-slate-300">
+        <div className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-sm max-w-none text-slate-300`}>
           {isDiagnosing ? (
             <div className="py-12 flex flex-col items-center justify-center space-y-3">
               <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />

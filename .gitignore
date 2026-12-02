@@ -26,6 +26,7 @@ data/*
 !requirements.txt
 *.log
 bugreport/
+bugreports/
 bugreport.zip
 bugreport-*.txt
 

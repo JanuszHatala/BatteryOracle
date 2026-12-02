@@ -22,6 +22,7 @@ interface ReportWorkspaceProps {
   onChangeEnterMode?: (mode: 'newline' | 'send') => void;
   initialOpenArtifactId?: number | null;
   onClearInitialArtifact?: () => void;
+  onInspectBrain?: (deviceKey?: string) => void;
 }
 
 export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
@@ -34,7 +35,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   chatEnterMode,
   onChangeEnterMode,
   initialOpenArtifactId,
-  onClearInitialArtifact
+  onClearInitialArtifact,
+  onInspectBrain
 }) => {
   const { showError } = useDialog();
   const [internalScope, setInternalScope] = useState<AnalysisScope>('all');
@@ -293,6 +295,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         scope={scope}
         customStart={customStart}
         customEnd={customEnd}
+        onInspectBrain={onInspectBrain}
       />
 
       {/* Edit Report Name & Description Modal */}

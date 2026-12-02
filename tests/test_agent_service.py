@@ -540,3 +540,55 @@ def test_normalize_legacy_session_turns_partitions_chronologically():
     unattached = [t for t in norm["trace"] if not t.get("turn_attached")]
     assert len(unattached) == 1
     assert unattached[0]["tool"] == "web_search"
+
+
+def test_brain_updates_emitted_as_activity_steps_and_legacy_backfill(monkeypatch):
+    rid = _seed_report()
+    responses = [
+        json.dumps({
+            "action": "synthesize_report",
+            "thought": "Record recurring culprit in Brain and draft report.",
+            "report_markdown": "## Diagnosis\nGMS drain.",
+            "memory_updates": [
+                {
+                    "category": "recurring_culprit",
+                    "entity_key": "com.google.android.gms",
+                    "summary": "High WakeLockTime across nights",
+                    "confidence": 0.9,
+                }
+            ],
+        })
+    ]
+
+    def fake_ask(*args, **kwargs):
+        return responses.pop(0)
+
+    monkeypatch.setattr(agent_service.llm_manager, "call_llm_tracked", fake_ask)
+
+    events = _parse_sse(list(agent_service.start_investigation_stream(rid, scope="night")))
+    brain_events = [e for e in events if e.get("type") == "brain_update"]
+    assert len(brain_events) == 1
+    assert brain_events[0]["memory"]["entity_key"] == "com.google.android.gms"
+
+    comp_ev = [e for e in events if e.get("type") == "completed"][0]
+    art_steps = comp_ev["session"]["messages"][0]["steps"]
+    brain_steps = [s for s in art_steps if s.get("type") == "brain_update"]
+    assert len(brain_steps) == 1
+    assert brain_steps[0]["entity_key"] == "com.google.android.gms"
+    assert brain_steps[0]["category"] == "recurring_culprit"
+
+    # Legacy session with memory_updates but no brain_update step gets backfilled
+    sess2 = db.create_agent_session(rid, scope="night")
+    updated2 = db.update_agent_session(
+        sess2["id"],
+        status="completed",
+        trace=[{"type": "reasoning_step", "action": "synthesize_report", "thought": "Done", "created_at": "2026-12-01T20:00:05"}],
+        messages=[{"role": "assistant", "type": "artifact", "artifact_id": 2, "version": 1, "title": "v1", "created_at": "2026-12-01T20:00:05"}],
+        memory_updates=[{"id": 10, "category": "user_preference", "entity_key": "doze_mode", "summary": "Prefers aggressive Doze", "occurrence_count": 2}],
+    )
+    norm2 = agent_service.normalize_legacy_session_turns(updated2)
+    norm_brain_steps = [s for s in norm2["messages"][0]["steps"] if s.get("type") == "brain_update"]
+    assert len(norm_brain_steps) == 1
+    assert norm_brain_steps[0]["entity_key"] == "doze_mode"
+    assert norm_brain_steps[0]["occurrence_count"] == 2
+

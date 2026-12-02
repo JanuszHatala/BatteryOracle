@@ -64,7 +64,17 @@ echo "=== PACKAGES_ENABLED ==="; pm list packages -e;
   echo "Done! Snapshot saved to $FILENAME"
 } || echo "Error: No Android device detected via ADB. Ensure USB debugging is enabled."`;
 
-export const DeviceProfileView: React.FC = () => {
+interface DeviceProfileViewProps {
+  initialSubTab?: 'audit' | 'wifi' | 'chat' | 'brain';
+  initialDeviceKey?: string;
+  navNonce?: number;
+}
+
+export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
+  initialSubTab = 'audit',
+  initialDeviceKey,
+  navNonce = 0
+}) => {
   const { showError, confirm } = useDialog();
   const [profiles, setProfiles] = useState<DeviceProfile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
@@ -73,7 +83,14 @@ export const DeviceProfileView: React.FC = () => {
 
   // Mode: 'single' | 'compare'
   const [viewMode, setViewMode] = useState<'single' | 'compare'>('single');
-  const [activeSubTab, setActiveSubTab] = useState<'audit' | 'wifi' | 'chat' | 'brain'>('audit');
+  const [activeSubTab, setActiveSubTab] = useState<'audit' | 'wifi' | 'chat' | 'brain'>(initialSubTab);
+
+  useEffect(() => {
+    if (navNonce > 0) {
+      setViewMode('single');
+      setActiveSubTab(initialSubTab);
+    }
+  }, [navNonce, initialSubTab]);
 
   // ADB instructions & Upload modal
   const [showAdbScript, setShowAdbScript] = useState(false);
@@ -1650,7 +1667,7 @@ export const DeviceProfileView: React.FC = () => {
 
               {/* SUB-TAB 4: AGENT BRAIN */}
               {activeSubTab === 'brain' && (
-                <AgentBrainPanel />
+                <AgentBrainPanel initialDeviceKey={initialDeviceKey} />
               )}
             </div>
           )}

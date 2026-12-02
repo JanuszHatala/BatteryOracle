@@ -5,6 +5,7 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { useTheme } from '../ui/ThemeContext';
 import { api } from '../../api/client';
 import {
   Settings,
@@ -85,6 +86,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSettingsUpdated
 }) => {
   const { showError, confirm } = useDialog();
+  const { theme, setTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<'llm' | 'agent' | 'prompts' | 'preferences'>('llm');
 
   // Tab 1: LLM Provider & Credentials state
@@ -115,6 +117,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nightStart, setNightStart] = useState(23);
   const [nightEnd, setNightEnd] = useState(7);
   const [enterMode, setEnterMode] = useState<'newline' | 'send'>('newline');
+  const [appTheme, setAppTheme] = useState<'dark' | 'light'>(theme);
 
   // Tab 4: Agentic Routing, Autonomy, Tools & Backfill state
   const [agentProvider, setAgentProvider] = useState('');
@@ -161,6 +164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNightStart(currentSettings.night_start_hour ?? 23);
       setNightEnd(currentSettings.night_end_hour ?? 7);
       setEnterMode(currentSettings.chat_enter_mode || 'newline');
+      setAppTheme(currentSettings.app_theme || theme || 'dark');
       setAgentProvider(currentSettings.agent_llm_provider || '');
       setAgentModel(currentSettings.agent_llm_model || '');
       setCompactorProvider(currentSettings.compactor_llm_provider || '');
@@ -420,6 +424,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         night_start_hour: Number(nightStart),
         night_end_hour: Number(nightEnd),
         chat_enter_mode: enterMode,
+        app_theme: appTheme,
         agent_llm_provider: agentProvider,
         agent_llm_model: agentModel.trim(),
         compactor_llm_provider: compactorProvider,
@@ -1186,6 +1191,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span className="text-[11px] text-slate-400">
                       Instant messaging style for quick prompts.
                     </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-slate-300 block mb-2">
+                App Theme
+              </label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700">
+                  <input
+                    type="radio"
+                    name="appTheme"
+                    value="dark"
+                    checked={appTheme === 'dark'}
+                    onChange={() => {
+                      setAppTheme('dark');
+                      setTheme('dark', false);
+                    }}
+                    className="mt-0.5 text-indigo-500 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-slate-200 block">Dark Mode</span>
+                    <span className="text-[11px] text-slate-400">Deep slate workspace for low-light environments.</span>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700">
+                  <input
+                    type="radio"
+                    name="appTheme"
+                    value="light"
+                    checked={appTheme === 'light'}
+                    onChange={() => {
+                      setAppTheme('light');
+                      setTheme('light', false);
+                    }}
+                    className="mt-0.5 text-indigo-500 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-slate-200 block">Light Mode</span>
+                    <span className="text-[11px] text-slate-400">Bright high-contrast surfaces for daytime reading.</span>
                   </div>
                 </label>
               </div>

@@ -13,9 +13,12 @@ import {
   FlaskConical,
   Coins,
   Bot,
-  Globe
+  Globe,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { Settings } from '../../types/api';
+import { useTheme } from '../ui/ThemeContext';
 
 export type ChatLayoutMode = 'split' | 'stacked' | 'floating' | 'hidden';
 export type WorkspaceViewMode = 'single' | 'compare' | 'profile' | 'master' | 'accounting';
@@ -49,6 +52,7 @@ export const Header: React.FC<HeaderProps> = ({
   chatLayout,
   onSelectChatLayout
 }) => {
+  const { theme, toggleTheme } = useTheme();
   return (
     <header className="min-h-14 py-1.5 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 select-none z-20 overflow-hidden">
       {/* Left: Brand Logo */}
@@ -156,6 +160,21 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Upload className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Upload</span>
+        </Button>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={toggleTheme}
+          className="text-xs px-2 shrink-0"
+          title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+        >
+          {theme === 'dark' ? (
+            <Sun className="w-3.5 h-3.5 text-amber-400" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 text-indigo-400" />
+          )}
         </Button>
 
         <Button

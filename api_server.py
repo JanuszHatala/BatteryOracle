@@ -892,6 +892,7 @@ def get_settings():
         night_start_hour=int(db.get_setting("night_start_hour", "23")),
         night_end_hour=int(db.get_setting("night_end_hour", "7")),
         chat_enter_mode=db.get_setting("chat_enter_mode", "newline"),
+        app_theme=db.get_setting("app_theme", "dark"),
         auto_diagnose_on_import=db.get_setting("auto_diagnose_on_import", "false").lower() == "true",
         active_llm_provider=prov,
         active_llm_model=mod,
@@ -925,6 +926,8 @@ def update_settings(req: schemas.SettingsUpdateRequest):
         db.set_setting("night_end_hour", str(req.night_end_hour))
     if req.chat_enter_mode is not None:
         db.set_setting("chat_enter_mode", req.chat_enter_mode)
+    if req.app_theme in ("dark", "light"):
+        db.set_setting("app_theme", req.app_theme)
     if req.auto_diagnose_on_import is not None:
         db.set_setting("auto_diagnose_on_import", "true" if req.auto_diagnose_on_import else "false")
     if req.sidebar_collapsed is not None:

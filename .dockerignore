@@ -6,6 +6,7 @@
 !requirements.txt
 *.log
 _trash
+bugreports
 __pycache__
 data
 node_modules

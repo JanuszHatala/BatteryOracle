@@ -177,6 +177,7 @@ class SettingsResponse(BaseModel):
     night_start_hour: int = 23
     night_end_hour: int = 7
     chat_enter_mode: str = "newline"
+    app_theme: str = "dark"
     auto_diagnose_on_import: bool = False
     active_llm_provider: str = "Google Gemini"
     active_llm_model: str = "gemini/gemini-3.8-flash"
@@ -204,6 +205,7 @@ class SettingsUpdateRequest(BaseModel):
     night_start_hour: Optional[int] = None
     night_end_hour: Optional[int] = None
     chat_enter_mode: Optional[str] = None
+    app_theme: Optional[str] = None
     auto_diagnose_on_import: Optional[bool] = None
     sidebar_collapsed: Optional[bool] = None
     sidebar_width: Optional[int] = None
@@ -384,7 +386,7 @@ class AccountingDashboardResponse(BaseModel):
 # --- Backfill, Interactive Agent & Agent Brain Schemas ---
 
 class BackfillRequest(BaseModel):
-    search_dir: str = "."
+    search_dir: str = "bugreports"
     limit: Optional[int] = None
     backup: bool = True
 

@@ -127,7 +127,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
         <button
           type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors border border-slate-700/60 text-[11px] font-medium cursor-pointer"
+          className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-slate-100 transition-colors border border-slate-700/60 text-[11px] font-medium cursor-pointer"
           title="Copy code snippet"
         >
           {copied ? (

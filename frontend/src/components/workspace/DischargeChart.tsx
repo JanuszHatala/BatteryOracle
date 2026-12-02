@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Card } from '../ui/Card';
+import { useTheme } from '../ui/ThemeContext';
 import {
   ResponsiveContainer,
   LineChart,
@@ -38,6 +39,8 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
   activeScope = 'all',
   hideNightShadingToggle = false
 }) => {
+  const { theme } = useTheme();
+  const isLight = theme === 'light';
   const [showNightShading, setShowNightShading] = useState(true);
   const [showScreenOffShading, setShowScreenOffShading] = useState(true);
 
@@ -245,7 +248,7 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
       <div className="flex-1 w-full min-h-0">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={formattedData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.5} />
+            <CartesianGrid strokeDasharray="3 3" stroke={isLight ? '#e2e8f0' : '#334155'} opacity={0.6} />
             <XAxis
               dataKey="idx"
               type="number"
@@ -265,13 +268,13 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
             />
             <Tooltip
               contentStyle={{
-                backgroundColor: '#0f172a',
-                borderColor: '#334155',
+                backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                borderColor: isLight ? '#cbd5e1' : '#334155',
                 borderRadius: '0.5rem',
                 fontSize: '12px',
-                color: '#f8fafc'
+                color: isLight ? '#0f172a' : '#f8fafc'
               }}
-              itemStyle={{ color: '#f1f5f9' }}
+              itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
               labelFormatter={(idx: any) => {
                 const pt = formattedData[Number(idx)];
                 if (!pt) return '';

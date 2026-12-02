@@ -181,6 +181,7 @@ export interface Settings {
   night_start_hour: number;
   night_end_hour: number;
   chat_enter_mode: 'newline' | 'send';
+  app_theme?: 'dark' | 'light';
   auto_diagnose_on_import?: boolean;
   active_llm_provider: string;
   active_llm_model: string;
@@ -436,6 +437,7 @@ export interface AgentStreamEvent {
     | 'tool_approval_required'
     | 'questions'
     | 'context_compacted'
+    | 'brain_update'
     | 'assistant_message'
     | 'completed'
     | 'error';
@@ -456,6 +458,7 @@ export interface AgentStreamEvent {
   after?: number;
   report_markdown?: string;
   artifact?: ReportArtifact;
+  memory?: { id?: number; category: string; entity_key: string; summary: string; occurrence_count?: number };
   memory_updates?: Array<Record<string, any>>;
   context_stats?: ContextStats;
   session?: AgentSession;

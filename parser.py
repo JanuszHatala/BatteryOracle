@@ -404,38 +404,48 @@ def replace_uids_safely(lines, uid_map):
             friendly = COMMON_APP_LABELS.get(raw_val, raw_val)
             lookup[uid] = f"{friendly} ({uid})"
 
-    re_uid_paren = re.compile(r'([a-zA-Z0-9_\.\-]+(?:\s+[a-zA-Z0-9_\.\-]+)*)\s*\((?:[^\(\)]*?\()?\s*(u\d+a\d+)\s*\)?\)')
-    re_sys_dup = re.compile(r'([a-zA-Z\s\/]+?)\s*\(\s*\1\s*\((UID\s+\d+)\)\s*\)')
+    re_has_u_uid = re.compile(r'u\d+a\d+')
+    re_uid_paren = re.compile(r'([a-zA-Z0-9_.\-]+(?: [a-zA-Z0-9_.\-]+)*)\s*\((?:[^()]*?\()?\s*(u\d+a\d+)\s*\)?\)')
+    re_sys_dup = re.compile(r'([a-zA-Z\s/]+?)\s*\(\s*\1\s*\((UID\s+\d+)\)\s*\)')
+    re_direct_uid = re.compile(r'(?<!\()\b(?:UID|Uid)\s+([a-zA-Z0-9_]+)\b(?!\))')
+    re_wl_uid = re.compile(r'\bWake lock\s+([a-zA-Z0-9_]+)\b')
+
+    def sub_fn(m):
+        prefix = m.group(1).strip()
+        uid = m.group(2)
+        if uid in lookup:
+            if prefix.lower().startswith("wake lock"):
+                return f"{prefix[:9]} {lookup[uid]}"
+            return lookup[uid]
+        lbl = COMMON_APP_LABELS.get(prefix, prefix)
+        return f"{lbl} ({uid})"
+
+    def sub_direct(m):
+        uid = m.group(1)
+        return lookup[uid] if uid in lookup else m.group(0)
+
+    def sub_wl(m):
+        uid = m.group(1)
+        return f"Wake lock {lookup[uid]}" if uid in lookup else m.group(0)
 
     for line in lines:
-        nl = re_sys_dup.sub(r'\1 (\2)', line)
+        nl = re_sys_dup.sub(r'\1 (\2)', line) if '(UID ' in line else line
 
-        # Check if line already starts with "<Friendly> (<uid>):" to keep idempotency for labels with '/'
-        already_labeled = False
-        for uid, target in lookup.items():
-            if not uid.isdigit() and f"{target}:" in nl:
-                already_labeled = True
-                break
+        if '(' in nl:
+            u_uids = re_has_u_uid.findall(nl)
+            if u_uids:
+                already_labeled = any(
+                    u in lookup and f"{lookup[u]}:" in nl for u in u_uids
+                )
+                if not already_labeled:
+                    nl = re_uid_paren.sub(sub_fn, nl)
 
-        if not already_labeled:
-            def sub_fn(m):
-                prefix = m.group(1).strip()
-                uid = m.group(2)
-                if uid in lookup:
-                    if prefix.lower().startswith("wake lock"):
-                        return f"{prefix[:9]} {lookup[uid]}"
-                    return lookup[uid]
-                lbl = COMMON_APP_LABELS.get(prefix, prefix)
-                return f"{lbl} ({uid})"
-
-            nl = re_uid_paren.sub(sub_fn, nl)
-        # Direct replacement for UID u0a... / Uid u0a... / UID 1000 in raw power breakdown lines
-        for uid, target in lookup.items():
-            pat = re.compile(rf'(?<!\()\b(?:UID|Uid)\s+{re.escape(uid)}\b(?!\))')
-            nl = pat.sub(target, nl)
-            pat_wl = re.compile(rf'\bWake lock\s+{re.escape(uid)}\b')
-            nl = pat_wl.sub(f"Wake lock {target}", nl)
-        nl = re_sys_dup.sub(r'\1 (\2)', nl)
+        if 'UID ' in nl or 'Uid ' in nl:
+            nl = re_direct_uid.sub(sub_direct, nl)
+        if 'Wake lock ' in nl:
+            nl = re_wl_uid.sub(sub_wl, nl)
+        if '(UID ' in nl:
+            nl = re_sys_dup.sub(r'\1 (\2)', nl)
         new_lines.append(nl)
     return new_lines
 
@@ -1084,7 +1094,7 @@ def extract_battery_history(filepath, base_year="2026"):
     last_charging = None
     current_screen = "off"
     current_charging = "no"
-    last_point = None
+    last_point_raw = None
     
     history_regex = re.compile(r'^\s+(\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d{3})\s+[a-f0-9]{8}')
     
@@ -1113,13 +1123,13 @@ def extract_battery_history(filepath, base_year="2026"):
 
                         lvl = int(match.group(2))
                         time_str = f"{base_year}-" + match.group(1)
-                        try:
-                            t = pd.to_datetime(time_str)
-                            last_point = (t, lvl, current_screen, current_charging)
-                            # Record when level, screen state, or charging state changes
-                            if 0 <= lvl <= 100 and (
-                                lvl != last_level or current_screen != last_screen or current_charging != last_charging
-                            ):
+                        last_point_raw = (time_str, lvl, current_screen, current_charging)
+                        # Record when level, screen state, or charging state changes
+                        if 0 <= lvl <= 100 and (
+                            lvl != last_level or current_screen != last_screen or current_charging != last_charging
+                        ):
+                            try:
+                                t = pd.to_datetime(time_str)
                                 timeline["Time"].append(t)
                                 timeline["Level"].append(lvl)
                                 timeline["Screen"].append(current_screen)
@@ -1127,17 +1137,21 @@ def extract_battery_history(filepath, base_year="2026"):
                                 last_level = lvl
                                 last_screen = current_screen
                                 last_charging = current_charging
-                        except Exception:
-                            pass
+                            except Exception:
+                                pass
                         
     # Ensure the true final entry of the timeline is always retained
-    if last_point is not None:
-        final_t, final_lvl, final_scr, final_chg = last_point
-        if not timeline["Time"] or timeline["Time"][-1] != final_t:
-            timeline["Time"].append(final_t)
-            timeline["Level"].append(final_lvl)
-            timeline["Screen"].append(final_scr)
-            timeline["Charging"].append(final_chg)
+    if last_point_raw is not None:
+        final_ts, final_lvl, final_scr, final_chg = last_point_raw
+        try:
+            final_t = pd.to_datetime(final_ts)
+            if not timeline["Time"] or timeline["Time"][-1] != final_t:
+                timeline["Time"].append(final_t)
+                timeline["Level"].append(final_lvl)
+                timeline["Screen"].append(final_scr)
+                timeline["Charging"].append(final_chg)
+        except Exception:
+            pass
 
     df = pd.DataFrame(timeline)
     if not df.empty:
