@@ -223,6 +223,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const { showError, confirm, showNotice } = useDialog();
   const { theme } = useTheme();
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const liveTurnRef = useRef<HTMLDivElement>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
@@ -261,6 +262,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       followupTextareaRef.current.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
     }
   }, [followupInput]);
+
+  useEffect(() => {
+    const el = editTextareaRef.current;
+    if (el && editingMsgIdx !== null) {
+      el.style.height = 'auto';
+      const maxHeight = window.innerHeight * 0.45;
+      el.style.height = `${Math.min(el.scrollHeight + 4, maxHeight)}px`;
+    }
+  }, [editingMsgIdx, editingMsgText]);
 
   useEffect(() => {
     if (status === 'awaiting_approval' || status === 'awaiting_user' || status === 'error') {
@@ -1721,6 +1731,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div key={`u-edit-${idx}`} className="flex justify-end">
                     <div className="w-full max-w-[90%] rounded-xl bg-slate-900 border border-indigo-500/60 p-3 space-y-2 shadow-lg">
                       <textarea
+                        ref={editTextareaRef}
                         value={editingMsgText}
                         onChange={(e) => setEditingMsgText(e.target.value)}
                         onKeyDown={(e) => {
@@ -1741,7 +1752,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                         }}
                         rows={3}
                         autoFocus
-                        className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-slate-100 focus:outline-none focus:border-indigo-500 resize-y"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs leading-relaxed text-slate-100 focus:outline-none focus:border-indigo-500 resize-y"
                       />
                       {followingCount > 0 && (
                         <div className="text-[11px] text-amber-300/90">
