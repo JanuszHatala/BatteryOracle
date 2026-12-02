@@ -142,9 +142,12 @@ RULES:
 3. DIGEST BEFORE CONCLUDING: After receiving user answers, DO NOT blindly jump to `synthesize_report`. First check whether an answer introduces a new clue, contradiction, or hypothesis (e.g., user says they repeatedly ran ADB commands -> call `compare_with_previous_reports` or `inspect_system_settings` to verify OS reverts; user names a specific app/router/firmware -> call `inspect_package_details` or `web_search`). Only synthesize when material hypotheses are resolved.
 4. HYPOTHESIS TRACKING: Optionally include `"open_hypotheses": ["..."]` (0-3 short strings) in `tool_call` or `ask_user` responses to preserve your working theories across turns.
 5. POST-REPORT CONVERSATION (`reply_user`): Once a report artifact exists and the user sends a follow-up message, default to `reply_user` (calling tools first if needed) anchored to the latest report version. Only emit `synthesize_report` (creating a new version) when the user asks to regenerate/revise the report OR new facts materially invalidate the latest report's conclusions.
-6. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
-7. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
-8. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
+6. HISTORICAL & CAUSALITY RIGOR: Whenever the user compares reports, asks about a drain trend, or asks whether previously recommended ADB commands/settings caused a change:
+   - Call `compare_with_previous_reports(count=4)` (or higher) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain.
+   - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
+7. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
+8. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
+9. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
    Option A (call a tool):
    {{"action": "tool_call", "tool": "<tool_id>", "args": {{...}}, "thought": "<short reason>", "open_hypotheses": ["<optional>"]}}
    Option B (ask user 1..N clarifying questions):

@@ -130,12 +130,13 @@ function getToolMeta(toolName?: string) {
 
 function formatToolArgsFriendly(_toolName?: string, args?: Record<string, any>): string {
   if (!args || Object.keys(args).length === 0) return '';
-  if (args.package_or_uid) return `Target: ${args.package_or_uid}`;
+  const repSuffix = args.report_id ? ` (Report #${args.report_id})` : '';
+  if (args.package_or_uid) return `Target: ${args.package_or_uid}${repSuffix}`;
   if (Array.isArray(args.keys)) {
-    return args.keys.length > 0 ? `Settings: ${args.keys.join(', ')}` : 'Key power settings';
+    return (args.keys.length > 0 ? `Settings: ${args.keys.join(', ')}` : 'Key power settings') + repSuffix;
   }
   if (args.filter_text) {
-    return `Filter: "${args.filter_text}"${args.limit ? ` (up to ${args.limit} events)` : ''}`;
+    return `Filter: "${args.filter_text}"${args.limit ? ` (up to ${args.limit} events)` : ''}${repSuffix}`;
   }
   if (args.count !== undefined) return `Last ${args.count} reports`;
   if (args.query) return `Query: "${args.query}"`;

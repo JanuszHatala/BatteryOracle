@@ -16,38 +16,43 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "inspect_package_details": {
         "id": "inspect_package_details",
         "name": "Inspect Package Config & Power",
-        "description": "Look up exact AppOps (RUN_IN_BACKGROUND, RUN_ANY_IN_BACKGROUND, WAKE_LOCK, START_FOREGROUND), Standby Bucket, Doze whitelist, mAh breakdown, and partial wakelocks for a package or UID.",
+        "description": "Look up exact AppOps (RUN_IN_BACKGROUND, RUN_ANY_IN_BACKGROUND, WAKE_LOCK, START_FOREGROUND), Standby Bucket, Doze whitelist, mAh breakdown, and partial wakelocks for a package or UID in the current or a previous report.",
         "category": "telemetry",
         "requires_network": False,
         "default_policy": "auto",
-        "args_schema": {"package_or_uid": "string"},
+        "args_schema": {"package_or_uid": "string", "report_id": "optional int (defaults to current report)"},
     },
     "inspect_system_settings": {
         "id": "inspect_system_settings",
         "name": "Inspect System Settings & Doze",
-        "description": "Query point-in-time global/secure/system settings, Doze timers, and NetPolicy from the bugreport snapshot.",
+        "description": "Query point-in-time global/secure/system settings, Doze timers, and NetPolicy from the current or a previous bugreport snapshot.",
         "category": "telemetry",
         "requires_network": False,
         "default_policy": "auto",
-        "args_schema": {"keys": "optional list of setting names or substring filter"},
+        "args_schema": {"keys": "optional list of setting names or substring filter", "report_id": "optional int (defaults to current report)"},
     },
     "query_timeline_window": {
         "id": "query_timeline_window",
         "name": "Query Timeline Events",
-        "description": "Filter persisted Battery History events (wakeups, wakelocks, jobs, gps, screen) inside the active window by package/tag.",
+        "description": "Filter persisted Battery History events (wakeups, wakelocks, jobs, gps, screen) inside the active or historical window by package/tag.",
         "category": "telemetry",
         "requires_network": False,
         "default_policy": "auto",
-        "args_schema": {"filter_text": "optional string", "limit": "optional int (default 15)"},
+        "args_schema": {
+            "filter_text": "optional string",
+            "limit": "optional int (default 15)",
+            "report_id": "optional int (defaults to current report)",
+            "scope": "optional string (all|night|screen_off)",
+        },
     },
     "compare_with_previous_reports": {
         "id": "compare_with_previous_reports",
         "name": "Compare With Previous Reports",
-        "description": "Diff config snapshots, standby rates, and top drainers against previous reports for this device, including calendar dates and elapsed time gaps.",
+        "description": "Compare scoped KPIs, charging flag, top draining apps, top kernel wakeup reasons, and exact config diffs (Doze whitelist, Global/Secure settings, AppOps, Standby Buckets) against previous reports for this device.",
         "category": "history",
         "requires_network": False,
         "default_policy": "auto",
-        "args_schema": {"count": "optional int (default 3, max 8)"},
+        "args_schema": {"count": "optional int (default 4, max 8)"},
     },
     "search_brain": {
         "id": "search_brain",
@@ -140,10 +145,82 @@ def list_tools_with_policies() -> List[Dict[str, Any]]:
     ]
 
 
-def _cap_output(text: str) -> str:
-    if len(text) <= MAX_TOOL_OUTPUT_CHARS:
+def _cap_output(text: str, limit: int = MAX_TOOL_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
         return text
-    return text[: MAX_TOOL_OUTPUT_CHARS - 35] + "\n... [truncated for token economy]"
+    return text[: limit - 35] + "\n... [truncated for token economy]"
+
+
+def _resolve_target_report(report: Dict[str, Any], args: Dict[str, Any]):
+    raw_rid = args.get("report_id")
+    if raw_rid is None or raw_rid == "":
+        return report, None
+    try:
+        target_id = int(raw_rid)
+    except Exception:
+        return None, f"Invalid report_id: {raw_rid}"
+    if target_id == report.get("id"):
+        return report, None
+    target = db.get_report_by_id(target_id)
+    if not target:
+        return None, f"Report #{target_id} not found in database."
+    return target, None
+
+
+def _diff_config_snapshots(prev_cfg: Dict[str, Any], cur_cfg: Dict[str, Any]) -> List[str]:
+    if not prev_cfg or not cur_cfg:
+        return ["Config diff: unavailable (missing snapshot on one report)"]
+    lines: List[str] = []
+
+    prev_wl = set((prev_cfg.get("doze") or {}).get("whitelist_user_apps") or [])
+    cur_wl = set((cur_cfg.get("doze") or {}).get("whitelist_user_apps") or [])
+    added_wl = sorted(cur_wl - prev_wl)
+    removed_wl = sorted(prev_wl - cur_wl)
+    if added_wl or removed_wl:
+        parts = []
+        if added_wl:
+            parts.append(f"+{added_wl}")
+        if removed_wl:
+            parts.append(f"-{removed_wl}")
+        lines.append("  Doze user WL diff: " + ", ".join(parts))
+
+    setting_diffs: List[str] = []
+    for ns in ("global", "secure"):
+        ps = (prev_cfg.get("settings") or {}).get(ns) or {}
+        cs = (cur_cfg.get("settings") or {}).get(ns) or {}
+        for k in sorted(set(ps) | set(cs)):
+            if ps.get(k) != cs.get(k):
+                setting_diffs.append(f"{ns}.{k}: {ps.get(k)!r} -> {cs.get(k)!r}")
+    if setting_diffs:
+        lines.append("  Settings diffs: " + "; ".join(setting_diffs[:6]) + (f" (+{len(setting_diffs) - 6} more)" if len(setting_diffs) > 6 else ""))
+    else:
+        lines.append("  Settings diffs: none")
+
+    p_ops = (prev_cfg.get("appops") or {}).get("packages") or {}
+    c_ops = (cur_cfg.get("appops") or {}).get("packages") or {}
+    op_diffs: List[str] = []
+    for pkg in sorted(set(p_ops) | set(c_ops)):
+        if p_ops.get(pkg) != c_ops.get(pkg):
+            op_diffs.append(f"{pkg}: {p_ops.get(pkg)} -> {c_ops.get(pkg)}")
+    if op_diffs:
+        lines.append("  AppOps diffs: " + "; ".join(op_diffs[:8]) + (f" (+{len(op_diffs) - 8} more)" if len(op_diffs) > 8 else ""))
+    else:
+        lines.append("  AppOps diffs: none")
+
+    p_bkt = prev_cfg.get("standby_buckets") or {}
+    c_bkt = cur_cfg.get("standby_buckets") or {}
+    bkt_shifts: List[tuple] = []
+    for pkg in sorted(set(p_bkt) | set(c_bkt)):
+        pl = (p_bkt.get(pkg) or {}).get("label")
+        cl = (c_bkt.get(pkg) or {}).get("label")
+        if pl != cl:
+            prio = 0 if (pl in ("RESTRICTED", "EXEMPTED") or cl in ("RESTRICTED", "EXEMPTED")) else 1
+            bkt_shifts.append((prio, f"{pkg}: {pl or '?'} -> {cl or '?'}"))
+    if bkt_shifts:
+        bkt_shifts.sort(key=lambda x: x[0])
+        sample = ", ".join(s for _, s in bkt_shifts[:5])
+        lines.append(f"  Standby Bucket shifts ({len(bkt_shifts)}): {sample}" + (f" (+{len(bkt_shifts) - 5} more)" if len(bkt_shifts) > 5 else ""))
+    return lines
 
 
 def execute_tool(
@@ -161,9 +238,12 @@ def execute_tool(
         target = str(args.get("package_or_uid") or args.get("package") or "").strip().lower()
         if not target:
             return "Error: package_or_uid argument is required."
+        target_report, err = _resolve_target_report(report, args)
+        if err:
+            return err
 
-        cfg = report.get("config_snapshot") or {}
-        st = report.get("structured_telemetry") or {}
+        cfg = target_report.get("config_snapshot") or {}
+        st = target_report.get("structured_telemetry") or {}
         appops_pkgs = (cfg.get("appops") or {}).get("packages") or {}
         buckets = cfg.get("standby_buckets") or {}
         wl_users = set((cfg.get("doze") or {}).get("whitelist_user_apps") or [])
@@ -180,7 +260,7 @@ def execute_tool(
                 if a.get("package") and "." in a["package"]:
                     matched_pkgs.append(a["package"])
 
-        lines = [f"[Package Inspection: '{target}']"]
+        lines = [f"[Package Inspection R#{target_report['id']}: '{target}']"]
         for a in matched_apps[:3]:
             lines.append(
                 f"Power: {a['friendly']} ({a['uid']}, pkg={a['package']}) | total={a['total_mah']} mAh "
@@ -209,9 +289,12 @@ def execute_tool(
 
     elif tool_id == "inspect_system_settings":
         keys_arg = args.get("keys")
-        cfg = report.get("config_snapshot") or {}
+        target_report, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        cfg = target_report.get("config_snapshot") or {}
         if not cfg:
-            return "No bugreport-native config_snapshot extracted for this report."
+            return f"No bugreport-native config_snapshot extracted for R#{target_report['id']}."
         settings = cfg.get("settings") or {}
         doze = cfg.get("doze") or {}
         netp = cfg.get("netpolicy") or {}
@@ -222,7 +305,7 @@ def execute_tool(
         elif isinstance(keys_arg, str) and keys_arg.strip():
             filter_terms = [k.lower().strip() for k in keys_arg.split(",") if k.strip()]
 
-        lines = [f"[System Settings Snapshot (DozeDeep={doze.get('deep_enabled')}, UserWL={doze.get('whitelist_user_apps')}, RestrictBG={netp.get('restrict_background')})]"]
+        lines = [f"[System Settings Snapshot R#{target_report['id']} (DozeDeep={doze.get('deep_enabled')}, UserWL={doze.get('whitelist_user_apps')}, RestrictBG={netp.get('restrict_background')})]"]
         if doze.get("timers"):
             lines.append(f"Doze Timers: {json.dumps(doze['timers'])}")
         for ns in ("global", "secure", "system"):
@@ -234,14 +317,24 @@ def execute_tool(
     elif tool_id == "query_timeline_window":
         filter_text = str(args.get("filter_text") or "").lower().strip()
         limit = min(30, max(5, int(args.get("limit", 15))))
-        events = report.get("timeline_events") or []
+        target_report, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        events = target_report.get("timeline_events") or []
         if not events:
-            return "No persisted timeline events available for this report."
+            return f"No persisted timeline events available for R#{target_report['id']}."
 
+        is_other = target_report.get("id") != report.get("id")
+        eff_scope = str(args.get("scope") or scope).strip().lower() or scope
+        if is_other and eff_scope == "custom":
+            eff_scope = "night"
         s_dt, e_dt, _ = telemetry_service.get_effective_telemetry_bounds(
-            report, scope=scope, custom_start_str=custom_start, custom_end_str=custom_end
+            target_report,
+            scope=eff_scope,
+            custom_start_str=None if is_other else custom_start,
+            custom_end_str=None if is_other else custom_end,
         )
-        uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
+        uid_map = parser.extract_uid_mapping_from_text(target_report.get("summary_text", ""))
         matched = []
         for ev in events:
             t_str = ev.get("time_str", "")
@@ -260,12 +353,12 @@ def execute_tool(
                     expanded += f" {pkg}"
             if not filter_text or filter_text in expanded.lower():
                 matched.append(f"{t_str[5:19]} L{ev.get('level')}: {', '.join(tokens[:4])}")
-        lines = [f"[Timeline Events in {scope} matching '{filter_text or 'ALL'}': {len(matched)} total]"]
+        lines = [f"[Timeline Events R#{target_report['id']} in {eff_scope} matching '{filter_text or 'ALL'}': {len(matched)} total]"]
         lines.extend(matched[:limit])
         return _cap_output("\n".join(lines))
 
     elif tool_id == "compare_with_previous_reports":
-        count = min(8, max(1, int(args.get("count", 3))))
+        count = min(8, max(1, int(args.get("count", 4))))
         cur_id = report["id"]
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         summaries = db.get_all_reports_summary()
@@ -280,26 +373,53 @@ def execute_tool(
         prev_reports = [r for r in prev_reports if r]
         cur_ts = agent_brain._parse_report_ts(report.get("timestamp_str", ""))
 
-        lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key}]"]
+        def _fmt_report_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
+            payload = telemetry_service.build_telemetry_payload(rep, scope=scope)
+            k = payload.get("kpis") or {}
+            block = [
+                f"{label_prefix}: rate={k.get('rate_per_hr', 0):.2f}%/hr, drop={k.get('drop_pct', 0)}%, "
+                f"screen_off={k.get('screen_off_rate_per_hr', k.get('rate_per_hr', 0)):.2f}%/hr, "
+                f"charging={bool(k.get('charging_detected'))}"
+            ]
+            st = rep.get("structured_telemetry") or {}
+            apps = [a for a in (st.get("apps") or []) if (a.get("total_mah") or 0) > 0][:4]
+            if apps:
+                app_strs = []
+                for a in apps:
+                    nm = a.get("package") or a.get("friendly") or a.get("uid")
+                    extra = f", fgs={a.get('fgs_mah'):.1f}" if (a.get("fgs_mah") or 0) >= 5 else ""
+                    app_strs.append(f"{nm} ({a.get('total_mah', 0):.1f}mAh{extra})")
+                block.append("    Top apps: " + ", ".join(app_strs))
+            wakes = (st.get("wakeup_reasons") or [])[:3]
+            if wakes:
+                wake_strs = [
+                    f"{w.get('reason') or w.get('name')} ({w.get('count', 0)}x, {w.get('duration_str', '?')})"
+                    for w in wakes
+                ]
+                block.append("    Top wakeups: " + "; ".join(wake_strs))
+            cfg = rep.get("config_snapshot") or {}
+            if cfg.get("source") == "bugreport":
+                mob = ((cfg.get("settings") or {}).get("global") or {}).get("mobile_data_always_on", "?")
+                wl = (cfg.get("doze") or {}).get("whitelist_user_apps") or []
+                run_any = (cfg.get("appops") or {}).get("run_any_in_background_ignore") or []
+                block.append(f"    Config: mobile_data_always_on={mob}, doze_user_wl={wl}, appops_run_any_ignore={len(run_any)}")
+            return block
+
+        lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key} ({scope})]"]
+        lines.extend(_fmt_report_block(report, f"- CURRENT R#{cur_id} [{report.get('timestamp_str')}]"))
+        if prev_reports:
+            lines.append(f"  Config Diff R#{prev_reports[0]['id']} -> R#{cur_id}:")
+            lines.extend(_diff_config_snapshots(prev_reports[0].get("config_snapshot") or {}, report.get("config_snapshot") or {}))
+
         for pr in prev_reports:
             pr_ts = agent_brain._parse_report_ts(pr.get("timestamp_str", ""))
             gap_str = ""
             if cur_ts and pr_ts:
                 delta_h = round((cur_ts - pr_ts).total_seconds() / 3600.0, 1)
                 gap_str = f" ({delta_h}h earlier)"
-            payload = telemetry_service.build_telemetry_payload(pr, scope=scope)
-            k = payload.get("kpis") or {}
-            lines.append(
-                f"- R#{pr['id']} {pr.get('custom_name')} [{pr.get('timestamp_str')}{gap_str}]: "
-                f"rate={k.get('rate_per_hr', 0):.2f}%/hr, drop={k.get('drop_pct', 0)}%, "
-                f"screen_off_rate={k.get('screen_off_rate_per_hr', k.get('rate_per_hr', 0)):.2f}%/hr"
-            )
-            p_cfg = pr.get("config_snapshot") or {}
-            if p_cfg.get("source") == "bugreport":
-                mob = ((p_cfg.get("settings") or {}).get("global") or {}).get("mobile_data_always_on", "?")
-                wl = (p_cfg.get("doze") or {}).get("whitelist_user_apps") or []
-                lines.append(f"    Config: mobile_data_always_on={mob}, doze_user_wl={wl}")
-        return _cap_output("\n".join(lines))
+            lines.extend(_fmt_report_block(pr, f"- R#{pr['id']} {pr.get('custom_name')} [{pr.get('timestamp_str')}{gap_str}]"))
+
+        return _cap_output("\n".join(lines), limit=2800)
 
     elif tool_id == "search_brain":
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))

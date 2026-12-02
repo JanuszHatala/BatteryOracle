@@ -592,3 +592,148 @@ def test_brain_updates_emitted_as_activity_steps_and_legacy_backfill(monkeypatch
     assert norm_brain_steps[0]["entity_key"] == "doze_mode"
     assert norm_brain_steps[0]["occurrence_count"] == 2
 
+
+def test_compare_with_previous_reports_includes_apps_wakeups_and_config_diff():
+    r1_id = db.save_report(
+        file_hash="cmp_hash_1",
+        filename="20261201_bugreport.zip",
+        custom_name="Day 1",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 01 07 00 00",
+        device_info="Google Blazer | Android 16",
+        summary_text="Estimated Power Use:\n  Uid u0a149: 9.4 mAh\n",
+        chart_df=pd.DataFrame({"Component": ["Google"], "mAh": [9.4]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-11-30 23:00:00", "2026-12-01 06:00:00"]),
+            "Level": [90, 83],
+            "Screen": ["off", "off"],
+            "Charging": ["no", "no"],
+        }),
+        config_snapshot={
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "1"}, "secure": {}},
+            "doze": {"deep_enabled": True, "whitelist_user_apps": ["com.example.keep", "com.example.old"]},
+            "appops": {
+                "run_any_in_background_ignore": ["com.google.android.googlequicksearchbox"],
+                "packages": {"com.google.android.googlequicksearchbox": {"RUN_ANY_IN_BACKGROUND": "ignore"}},
+            },
+            "standby_buckets": {"com.example.app": {"code": 10, "label": "ACTIVE"}},
+        },
+        structured_telemetry={
+            "apps": [{"uid": "u0a149", "package": "com.google.android.googlequicksearchbox", "friendly": "Google App", "total_mah": 9.4, "fgs_mah": 1.0, "fg_mah": 1.0, "bg_mah": 7.4, "cached_mah": 0.0, "screen_off_mah": 6.0}],
+            "wakeup_reasons": [{"reason": "1238 dhdpcie_host_wake", "count": 40108, "duration_str": "6h 42m"}],
+            "partial_wakelocks": [],
+        },
+    )
+    r2_id = db.save_report(
+        file_hash="cmp_hash_2",
+        filename="20261202_bugreport.zip",
+        custom_name="Day 2",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 02 07 00 00",
+        device_info="Google Blazer | Android 16",
+        summary_text="Estimated Power Use:\n  Uid 1021: 54.3 mAh\n",
+        chart_df=pd.DataFrame({"Component": ["GPS"], "mAh": [54.3]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-12-01 23:00:00", "2026-12-02 06:00:00"]),
+            "Level": [100, 82],
+            "Screen": ["off", "off"],
+            "Charging": ["yes", "no"],
+        }),
+        config_snapshot={
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "0"}, "secure": {}},
+            "doze": {"deep_enabled": True, "whitelist_user_apps": ["com.example.keep"]},
+            "appops": {
+                "run_any_in_background_ignore": ["com.google.android.googlequicksearchbox", "com.example.new"],
+                "packages": {
+                    "com.google.android.googlequicksearchbox": {"RUN_ANY_IN_BACKGROUND": "ignore"},
+                    "com.example.new": {"RUN_ANY_IN_BACKGROUND": "ignore"},
+                },
+            },
+            "standby_buckets": {"com.example.app": {"code": 45, "label": "RESTRICTED"}},
+        },
+        structured_telemetry={
+            "apps": [{"uid": "1021", "package": "GPS / Location (UID 1021)", "friendly": "GPS / Location", "total_mah": 54.3, "fgs_mah": 0.0, "fg_mah": 0.0, "bg_mah": 54.3, "cached_mah": 0.0, "screen_off_mah": 50.0}],
+            "wakeup_reasons": [{"reason": "1238 dhdpcie_host_wake", "count": 19243, "duration_str": "2h 40m"}],
+            "partial_wakelocks": [],
+        },
+    )
+
+    r2 = db.get_report_by_id(r2_id)
+    out = agent_tools.execute_tool("compare_with_previous_reports", {"count": 4}, r2, scope="night")
+    assert f"CURRENT R#{r2_id}" in out
+    assert f"R#{r1_id}" in out
+    assert "charging=True" in out
+    assert "GPS / Location (UID 1021) (54.3mAh)" in out
+    assert "com.google.android.googlequicksearchbox (9.4mAh)" in out
+    assert "1238 dhdpcie_host_wake (40108x, 6h 42m)" in out
+    assert "Doze user WL diff: -['com.example.old']" in out
+    assert "global.mobile_data_always_on: '1' -> '0'" in out
+    assert "com.example.new" in out
+    assert "com.example.app: ACTIVE -> RESTRICTED" in out
+
+
+def test_deep_tools_support_historical_report_id():
+    r1_id = db.save_report(
+        file_hash="hist_hash_1",
+        filename="20261201_hist.zip",
+        custom_name="Hist 1",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 01 07 00 00",
+        device_info="Google Blazer | Android 16",
+        summary_text="Estimated Power Use:\n  Uid u0a149: 9.4 mAh\n",
+        chart_df=pd.DataFrame({"Component": ["Google"], "mAh": [9.4]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-11-30 23:00:00", "2026-12-01 06:00:00"]),
+            "Level": [90, 83],
+            "Screen": ["off", "off"],
+            "Charging": ["no", "no"],
+        }),
+        config_snapshot={
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "1"}, "secure": {}, "system": {}},
+            "doze": {"deep_enabled": True, "whitelist_user_apps": ["com.example.hist"]},
+            "appops": {"packages": {"com.example.hist": {"RUN_ANY_IN_BACKGROUND": "ignore"}}},
+            "standby_buckets": {"com.example.hist": {"code": 10, "label": "ACTIVE"}},
+        },
+        structured_telemetry={
+            "apps": [{"uid": "u0a149", "package": "com.example.hist", "friendly": "Hist App", "total_mah": 12.5, "fg_mah": 0.0, "bg_mah": 12.5, "fgs_mah": 0.0, "cached_mah": 0.0, "screen_off_mah": 12.5}],
+            "partial_wakelocks": [],
+        },
+        timeline_events=[{"time_str": "2026-12-01T01:15:00", "level": 88, "tokens": ["+wake_lock=u0a149:HistSync"]}],
+    )
+    r2_id = db.save_report(
+        file_hash="hist_hash_2",
+        filename="20261202_cur.zip",
+        custom_name="Hist 2",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 02 07 00 00",
+        device_info="Google Blazer | Android 16",
+        summary_text="Estimated Power Use:\n",
+        chart_df=pd.DataFrame(),
+        history_df=pd.DataFrame(),
+        config_snapshot={"source": "bugreport", "settings": {"global": {"mobile_data_always_on": "0"}}, "doze": {}, "appops": {"packages": {}}},
+    )
+    r2 = db.get_report_by_id(r2_id)
+
+    pkg_out = agent_tools.execute_tool("inspect_package_details", {"package_or_uid": "com.example.hist", "report_id": r1_id}, r2, scope="night")
+    assert f"[Package Inspection R#{r1_id}" in pkg_out
+    assert "total=12.5 mAh" in pkg_out
+
+    cfg_out = agent_tools.execute_tool("inspect_system_settings", {"keys": ["mobile_data_always_on"], "report_id": r1_id}, r2, scope="night")
+    assert f"Snapshot R#{r1_id}" in cfg_out
+    assert "global.mobile_data_always_on = 1" in cfg_out
+
+    tl_out = agent_tools.execute_tool("query_timeline_window", {"filter_text": "histsync", "report_id": r1_id, "scope": "night"}, r2, scope="night")
+    assert f"[Timeline Events R#{r1_id} in night" in tl_out
+    assert "HistSync" in tl_out
+
+    missing_out = agent_tools.execute_tool("inspect_package_details", {"package_or_uid": "com.example.hist", "report_id": 999999}, r2, scope="night")
+    assert "not found" in missing_out
+
+

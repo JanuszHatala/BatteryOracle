@@ -3,6 +3,7 @@
 For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTES.md).
 
 ## [Unreleased]
+- **Historical Comparison & Cross-Report Tools:** Enriched `compare_with_previous_reports` in `agent_tools.py` with per-report charging status, top draining apps, top kernel wakeups, and automatic config diffs (Doze whitelist, Global/Secure settings, AppOps, Standby Buckets); added optional `report_id` targeting to `inspect_package_details`, `inspect_system_settings`, and `query_timeline_window`; and added historical causality verification rules in `agent_service.py`.
 - **Agentic UX, Brain & Theme:** Emitted Autonomous Agent Brain updates as individual chronological steps in Agent Activity, added an expandable Agent Brain drawer beneath Context Occupancy with direct link to the Brain Manager, pinned the investigation close button (`X`) to the top-right corner, and added an app-wide Dark/Light theme switcher (`ThemeContext` + `Header` + `SettingsModal`).
 - **Workspace & Performance:** Moved root bugreport archives into `bugreports/` (with profiles in `bugreports/profiles/`), cleaned up obsolete root scratch files, added `--only-missing` and progress logging to `backfill_reports.py`, and optimized `parser.py` (`extract_battery_history` + `replace_uids_safely`) for ~20x faster bugreport parsing and backfill (~3.3s/report vs ~69s/report).
 - **CI / Governance:** Optimized GitHub Actions storage, triggers, and local-first rules (`3e57632`, PR #3).
