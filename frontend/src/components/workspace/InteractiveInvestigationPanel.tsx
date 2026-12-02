@@ -2075,7 +2075,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             </div>
           )}
           <div className="space-y-1.5">
-            <div className="relative bg-slate-900 border border-slate-700/80 rounded-xl focus-within:border-indigo-500 transition-colors shadow-inner">
+            <div className="bg-slate-900 border border-slate-700/80 rounded-xl focus-within:border-indigo-500 transition-colors shadow-inner flex flex-col">
               <textarea
                 ref={followupTextareaRef}
                 value={followupInput}
@@ -2100,9 +2100,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 placeholder="Ask a follow-up about the report, request tweaks, or type /compact..."
                 rows={2}
                 disabled={status === 'running'}
-                className="w-full bg-transparent p-3 pr-24 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
+                className="w-full bg-transparent px-3 pt-3 pb-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
               />
-              <div className="absolute right-2 bottom-2 flex items-center gap-1.5">
+              <div className="flex items-center justify-end gap-1.5 px-2.5 pb-2 pt-1">
                 <Button
                   variant="outline"
                   size="sm"

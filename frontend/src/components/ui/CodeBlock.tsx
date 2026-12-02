@@ -145,7 +145,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
       </div>
 
       {/* Code Body */}
-      <div className="p-3.5 overflow-x-auto text-xs font-mono leading-relaxed text-indigo-100/90 selection:bg-indigo-600/40">
+      <div className="p-3.5 overflow-x-auto text-xs font-mono leading-relaxed text-slate-100 selection:bg-indigo-600/40">
         <pre className="m-0 p-0 bg-transparent border-0 font-mono">
           <code>{rawCode}</code>
         </pre>
