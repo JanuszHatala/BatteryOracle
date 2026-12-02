@@ -737,3 +737,38 @@ def test_deep_tools_support_historical_report_id():
     assert "not found" in missing_out
 
 
+def test_compare_with_previous_reports_returns_all_ten_without_truncating_table():
+    rids = []
+    for day in range(1, 12):
+        rid = db.save_report(
+            file_hash=f"ten_hash_{day}",
+            filename=f"202611{day:02d}_bugreport.zip",
+            custom_name=f"Day {day}",
+            description="",
+            initial_analysis="",
+            timestamp_str=f"2026 11 {day:02d} 07 {day:02d} 00",
+            device_info="Google Blazer | Android 16",
+            summary_text="Estimated Power Use:\n",
+            chart_df=pd.DataFrame({"Component": ["Android System"], "mAh": [50.0 + day]}),
+            history_df=pd.DataFrame({
+                "Time": pd.to_datetime([f"2026-11-{day:02d} 00:00:00", f"2026-11-{day:02d} 06:00:00"]),
+                "Level": [90, 80],
+                "Screen": ["off", "off"],
+                "Charging": ["no", "no"],
+            }),
+            config_snapshot={"source": "bugreport", "settings": {"global": {"mobile_data_always_on": "1"}}, "doze": {}, "appops": {}},
+            structured_telemetry={
+                "apps": [{"uid": "1000", "package": "Android System", "friendly": "Android System", "total_mah": 50.0 + day, "fgs_mah": 0.0, "fg_mah": 0.0, "bg_mah": 50.0, "cached_mah": 0.0, "screen_off_mah": 50.0}],
+                "wakeup_reasons": [{"reason": "1238 dhdpcie_host_wake", "count": 1000 * day, "duration_str": "1h 10m 0s"}],
+                "partial_wakelocks": [],
+            },
+        )
+        rids.append(rid)
+
+    cur = db.get_report_by_id(rids[-1])
+    out = agent_tools.execute_tool("compare_with_previous_reports", {"count": 10}, cur, scope="night")
+    for idx, rid in enumerate(rids, 1):
+        assert f"R#{rid} [2026-11-{idx:02d} 07:{idx:02d}]" in out
+
+
+

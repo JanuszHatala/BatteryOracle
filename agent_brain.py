@@ -86,7 +86,16 @@ def rebuild_core_device_card(device_key: str) -> Dict[str, Any]:
         occ = int(m.get("occurrence_count", 1))
         pin_tag = "[PIN] " if m.get("pinned") else ""
         occ_tag = f" ({occ}x)" if occ > 1 else ""
-        last_rep = f" [R#{m['last_seen_report_id']}]" if m.get("last_seen_report_id") else ""
+        raw_dt = str(m.get("updated_at") or m.get("created_at") or "").strip()
+        date_tag = raw_dt[:10] if len(raw_dt) >= 10 else ""
+        if m.get("last_seen_report_id") and date_tag:
+            last_rep = f" [R#{m['last_seen_report_id']} · {date_tag}]"
+        elif m.get("last_seen_report_id"):
+            last_rep = f" [R#{m['last_seen_report_id']}]"
+        elif date_tag:
+            last_rep = f" [{date_tag}]"
+        else:
+            last_rep = ""
         line = f"- {pin_tag}[{cat}] {m['entity_key']}: {m['summary']}{occ_tag}{last_rep}"
         line_tok = llm_manager.estimate_tokens(line)
         if used_tokens + line_tok > TIER1_MAX_TOKENS:

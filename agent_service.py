@@ -145,6 +145,7 @@ RULES:
 6. HISTORICAL & CAUSALITY RIGOR: Whenever the user compares reports, asks about a drain trend, or asks whether previously recommended ADB commands/settings caused a change:
    - Call `compare_with_previous_reports(count=4)` (or higher) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain.
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
+   - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
 7. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
 8. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
 9. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:

@@ -52,7 +52,7 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "category": "history",
         "requires_network": False,
         "default_policy": "auto",
-        "args_schema": {"count": "optional int (default 4, max 8)"},
+        "args_schema": {"count": "optional int (default 4, max 15)"},
     },
     "search_brain": {
         "id": "search_brain",
@@ -358,7 +358,7 @@ def execute_tool(
         return _cap_output("\n".join(lines))
 
     elif tool_id == "compare_with_previous_reports":
-        count = min(8, max(1, int(args.get("count", 4))))
+        count = min(15, max(1, int(args.get("count", 4))))
         cur_id = report["id"]
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         summaries = db.get_all_reports_summary()
@@ -373,7 +373,43 @@ def execute_tool(
         prev_reports = [r for r in prev_reports if r]
         cur_ts = agent_brain._parse_report_ts(report.get("timestamp_str", ""))
 
-        def _fmt_report_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
+        def _fmt_short_ts(ts_str: str) -> str:
+            dt = agent_brain._parse_report_ts(ts_str or "")
+            if dt:
+                return dt.strftime("%Y-%m-%d %H:%M")
+            parts = str(ts_str or "").strip().split()
+            if len(parts) >= 5:
+                return f"{parts[0]}-{parts[1]}-{parts[2]} {parts[3]}:{parts[4]}"
+            return str(ts_str or "?")
+
+        def _fmt_short_wakeup(w: Dict[str, Any]) -> str:
+            reason = str(w.get("reason") or w.get("name") or "?")
+            reason = re.sub(r'^Abort:\s*Pending Wakeup Sources:\s*', '', reason).strip()
+            dur = re.sub(r'\s*\d+ms$', '', str(w.get("duration_str") or "?")).strip()
+            return f"{reason} ({w.get('count', 0)}x, {dur})"
+
+        def _fmt_summary_line(rep: Dict[str, Any], is_current: bool = False) -> str:
+            payload = telemetry_service.build_telemetry_payload(rep, scope=scope)
+            k = payload.get("kpis") or {}
+            ts_short = _fmt_short_ts(rep.get("timestamp_str", ""))
+            tag = "CURRENT " if is_current else ""
+            dur = float(k.get("duration_hrs", 0) or 0)
+            chg = "Y" if k.get("charging_detected") else "N"
+            st = rep.get("structured_telemetry") or {}
+            apps = [a for a in (st.get("apps") or []) if (a.get("total_mah") or 0) > 0][:2]
+            top_app_str = ", ".join(
+                f"{(a.get('package') or a.get('friendly') or a.get('uid')).split('.')[-1]}({a.get('total_mah', 0):.0f}mAh)"
+                for a in apps
+            ) or "none"
+            wakes = (st.get("wakeup_reasons") or [])[:1]
+            wake_str = _fmt_short_wakeup(wakes[0]) if wakes else "none"
+            return (
+                f"- {tag}R#{rep['id']} [{ts_short}]: rate={k.get('rate_per_hr', 0):.2f}%/hr, "
+                f"drop={k.get('drop_pct', 0)}% ({dur:.1f}h), screen_off={k.get('screen_off_rate_per_hr', k.get('rate_per_hr', 0)):.2f}%/hr, "
+                f"chg={chg} | top={top_app_str} | wake={wake_str}"
+            )
+
+        def _fmt_detail_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
             payload = telemetry_service.build_telemetry_payload(rep, scope=scope)
             k = payload.get("kpis") or {}
             block = [
@@ -392,11 +428,7 @@ def execute_tool(
                 block.append("    Top apps: " + ", ".join(app_strs))
             wakes = (st.get("wakeup_reasons") or [])[:3]
             if wakes:
-                wake_strs = [
-                    f"{w.get('reason') or w.get('name')} ({w.get('count', 0)}x, {w.get('duration_str', '?')})"
-                    for w in wakes
-                ]
-                block.append("    Top wakeups: " + "; ".join(wake_strs))
+                block.append("    Top wakeups: " + "; ".join(_fmt_short_wakeup(w) for w in wakes))
             cfg = rep.get("config_snapshot") or {}
             if cfg.get("source") == "bugreport":
                 mob = ((cfg.get("settings") or {}).get("global") or {}).get("mobile_data_always_on", "?")
@@ -405,21 +437,28 @@ def execute_tool(
                 block.append(f"    Config: mobile_data_always_on={mob}, doze_user_wl={wl}, appops_run_any_ignore={len(run_any)}")
             return block
 
+        # Tier 1: Compact 1-line summary for ALL requested reports first (never truncated)
         lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key} ({scope})]"]
-        lines.extend(_fmt_report_block(report, f"- CURRENT R#{cur_id} [{report.get('timestamp_str')}]"))
+        lines.append(_fmt_summary_line(report, is_current=True))
+        for pr in prev_reports:
+            lines.append(_fmt_summary_line(pr, is_current=False))
+
+        # Tier 2: Config diff + detailed breakdown for CURRENT and up to 3 most recent previous reports
         if prev_reports:
-            lines.append(f"  Config Diff R#{prev_reports[0]['id']} -> R#{cur_id}:")
+            lines.append(f"\n[Config Diff R#{prev_reports[0]['id']} -> R#{cur_id}]")
             lines.extend(_diff_config_snapshots(prev_reports[0].get("config_snapshot") or {}, report.get("config_snapshot") or {}))
 
-        for pr in prev_reports:
+        lines.append("\n[Detailed Breakdown (Recent Reports)]")
+        lines.extend(_fmt_detail_block(report, f"- CURRENT R#{cur_id} [{_fmt_short_ts(report.get('timestamp_str', ''))}]"))
+        for pr in prev_reports[:3]:
             pr_ts = agent_brain._parse_report_ts(pr.get("timestamp_str", ""))
             gap_str = ""
             if cur_ts and pr_ts:
                 delta_h = round((cur_ts - pr_ts).total_seconds() / 3600.0, 1)
                 gap_str = f" ({delta_h}h earlier)"
-            lines.extend(_fmt_report_block(pr, f"- R#{pr['id']} {pr.get('custom_name')} [{pr.get('timestamp_str')}{gap_str}]"))
+            lines.extend(_fmt_detail_block(pr, f"- R#{pr['id']} [{_fmt_short_ts(pr.get('timestamp_str', ''))}{gap_str}]"))
 
-        return _cap_output("\n".join(lines), limit=2800)
+        return _cap_output("\n".join(lines), limit=4200)
 
     elif tool_id == "search_brain":
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))

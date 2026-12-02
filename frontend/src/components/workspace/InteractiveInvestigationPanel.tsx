@@ -44,6 +44,7 @@ import {
   CornerDownLeft,
   Trash2,
   Pencil,
+  Pin,
   X
 } from 'lucide-react';
 
@@ -61,6 +62,23 @@ const SESSION_PROVIDERS = [
 function formatShortModel(model?: string): string {
   if (!model) return '';
   return model.replace(/^gemini\//, '').replace(/^openrouter\//, '');
+}
+
+function formatFriendlyTimestamp(raw?: string | null): string {
+  if (!raw) return '';
+  const normalized = raw.trim().replace(' ', 'T');
+  const d = new Date(normalized);
+  if (isNaN(d.getTime())) return raw;
+  const now = new Date();
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
 }
 
 const TOOL_FRIENDLY_META: Record<string, { label: string; running: string; done: string }> = {
@@ -303,6 +321,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const [showModelConfig, setShowModelConfig] = useState(false);
   const [showBrainDrawer, setShowBrainDrawer] = useState(false);
+  const [showRawBrainCard, setShowRawBrainCard] = useState(false);
   const [brainCard, setBrainCard] = useState<DeviceBrainCard | null>(null);
   const [brainMemories, setBrainMemories] = useState<AgentMemoryItem[]>([]);
   const [loadingBrain, setLoadingBrain] = useState(false);
@@ -1593,20 +1612,27 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-slate-400">
                 {brainCard
-                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories`
+                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories${brainCard.updated_at ? ` · Updated ${formatFriendlyTimestamp(brainCard.updated_at)}` : ''}`
                   : loadingBrain
                   ? 'Loading device memory...'
                   : 'No persistent memories recorded for this device yet.'}
               </div>
-              {onInspectBrain && (
-                <Button variant="outline" size="sm" onClick={() => onInspectBrain(deviceKey)}>
-                  <ExternalLink className="w-3 h-3 mr-1 text-amber-400" />
-                  Open Full Brain Manager
-                </Button>
-              )}
+              <div className="flex items-center gap-1.5">
+                {brainCard?.card_markdown && (
+                  <Button variant="ghost" size="sm" onClick={() => setShowRawBrainCard((v) => !v)}>
+                    {showRawBrainCard ? 'Hide Raw Card' : 'Raw Tier-1 Card'}
+                  </Button>
+                )}
+                {onInspectBrain && (
+                  <Button variant="outline" size="sm" onClick={() => onInspectBrain(deviceKey)}>
+                    <ExternalLink className="w-3 h-3 mr-1 text-amber-400" />
+                    Open Full Brain Manager
+                  </Button>
+                )}
+              </div>
             </div>
 
-            {brainCard?.card_markdown && (
+            {showRawBrainCard && brainCard?.card_markdown && (
               <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 max-h-48 overflow-y-auto">
                 <MarkdownView compact content={brainCard.card_markdown} />
               </div>
@@ -1615,21 +1641,41 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             {brainMemories.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium text-slate-400">
-                  Recent Active Memories ({Math.min(6, brainMemories.length)} of {brainMemories.length}):
+                  Active Brain Memories ({brainMemories.length}):
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {brainMemories.slice(0, 6).map((m) => (
-                    <div key={m.id} className="p-2 rounded bg-slate-950/60 border border-slate-800/80 space-y-0.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                          {BRAIN_CATEGORY_LABELS[m.category] || m.category}
-                        </span>
-                        <span className="text-[10px] text-slate-400">{m.occurrence_count}x</span>
-                      </div>
-                      <div className="font-medium text-slate-200 truncate">{m.entity_key}</div>
-                      <div className="text-[11px] text-slate-400 line-clamp-2">{m.summary}</div>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-0.5">
+                  {[...brainMemories]
+                    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.last_seen_report_id || 0) - (a.last_seen_report_id || 0))
+                    .map((m) => {
+                      const rawTs = m.updated_at || m.created_at;
+                      const friendlyTs = formatFriendlyTimestamp(rawTs);
+                      return (
+                        <div key={m.id} className="p-2 rounded bg-slate-950/60 border border-slate-800/80 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              {Boolean(m.pinned) && (
+                                <span title="Pinned to Tier-1 Core Card">
+                                  <Pin className="w-3 h-3 text-amber-400 shrink-0" />
+                                </span>
+                              )}
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 truncate">
+                                {BRAIN_CATEGORY_LABELS[m.category] || m.category}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              {m.occurrence_count}x{m.last_seen_report_id ? ` · R#${m.last_seen_report_id}` : ''}
+                            </span>
+                          </div>
+                          <div className="font-medium text-slate-200 truncate" title={m.entity_key}>{m.entity_key}</div>
+                          <div className="text-[11px] text-slate-400 line-clamp-2">{m.summary}</div>
+                          {friendlyTs && (
+                            <div className="text-[10px] text-slate-500" title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}>
+                              Updated {friendlyTs}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             )}

@@ -20,6 +20,23 @@ const CATEGORY_LABELS: Record<string, string> = {
   recurring_culprit: 'Recurring Culprit'
 };
 
+function formatFriendlyTimestamp(raw?: string | null): string {
+  if (!raw) return '';
+  const normalized = raw.trim().replace(' ', 'T');
+  const d = new Date(normalized);
+  if (isNaN(d.getTime())) return raw;
+  const now = new Date();
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+}
+
 export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceKey }) => {
   const { showError, confirm } = useDialog();
   const [cards, setCards] = useState<DeviceBrainCard[]>([]);
@@ -150,7 +167,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                   <Brain className="w-5 h-5 text-amber-400" />
                   <span className="font-semibold text-slate-100">Tier-1 Core Device Card: {c.device_key}</span>
                   <span className="text-xs px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                    {c.token_estimate} / 450 tokens · {c.active_memory_count} active
+                    {c.token_estimate} / 450 tokens · {c.active_memory_count} active{c.updated_at ? ` · Updated ${formatFriendlyTimestamp(c.updated_at)}` : ''}
                   </span>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => handleCompact(c.device_key)} disabled={compacting}>
@@ -254,6 +271,14 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                     <span className="font-mono text-slate-300">{m.entity_key}</span>
                     <span className="text-slate-500">· {m.occurrence_count}x · {m.device_key}</span>
                     {m.last_seen_report_id && <span className="text-slate-500">· R#{m.last_seen_report_id}</span>}
+                    {(m.updated_at || m.created_at) && (
+                      <span
+                        className="text-slate-500"
+                        title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}
+                      >
+                        · {formatFriendlyTimestamp(m.updated_at || m.created_at)}
+                      </span>
+                    )}
                     {m.status === 'archived' && <span className="text-amber-400">· Archived</span>}
                   </div>
                   {editingId === m.id ? (
