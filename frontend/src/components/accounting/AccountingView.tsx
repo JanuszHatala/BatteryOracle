@@ -4,6 +4,7 @@ import { AccountingDashboardResponse } from '../../types/api';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { useTheme } from '../ui/ThemeContext';
+import { formatLocalDate } from '../../utils/datetime';
 import {
   ResponsiveContainer,
   BarChart,
@@ -353,7 +354,7 @@ export const AccountingView: React.FC = () => {
                 <tbody className="divide-y divide-slate-800/60 font-mono">
                   {overTime.map((d, idx) => (
                     <tr key={idx} className="hover:bg-slate-900/50">
-                      <td className="py-2 px-3 text-slate-200">{d.date}</td>
+                      <td className="py-2 px-3 text-slate-200">{formatLocalDate(d.date)}</td>
                       <td className="py-2 px-3 text-slate-400">{d.model}</td>
                       <td className="py-2 px-3 text-slate-300">
                         {(d.prompt_tokens || 0).toLocaleString()}

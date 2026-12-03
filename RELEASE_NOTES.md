@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.5 - 2026-12-03
+
+### Changes & Improvements
+- **Unified Date & Time Display:** Standardized every date and time across the reports sidebar, comparison table, scope windows, KPI clamp card, token accounting table, master synthesis intervals, and tooltips into one consistent, human-readable 24-hour format.
+
+---
+
 ## Version 2.0.4 - 2026-12-03
 
 ### Changes & Improvements

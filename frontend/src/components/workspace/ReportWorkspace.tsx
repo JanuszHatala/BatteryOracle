@@ -58,7 +58,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   onOpenInCanvas
 }) => {
   const { showError } = useDialog();
-  const { formatDateTime } = useTimezone();
+  const { formatDateTime, deviceTimezone } = useTimezone();
   const [internalScope, setInternalScope] = useState<AnalysisScope>('all');
   const scope = activeScope ?? internalScope;
   const setScope = onScopeChange ?? setInternalScope;
@@ -235,13 +235,13 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
             </span>
           )}
           {report.timestamp_str && (
-            <span className="inline-flex items-center gap-1" title={`Captured: ${report.timestamp_str}`}>
+            <span className="inline-flex items-center gap-1" title={`Captured: ${formatBugreportTimestamp(report.timestamp_str)}`}>
               <Calendar className="w-3 h-3 text-slate-500" />
               {formatBugreportTimestamp(report.timestamp_str)}
             </span>
           )}
           {report.created_at && (
-            <span className="inline-flex items-center gap-1" title={`Imported (UTC): ${report.created_at}`}>
+            <span className="inline-flex items-center gap-1" title={`Imported (${deviceTimezone}): ${formatDateTime(report.created_at, { includeYear: true })}`}>
               <Clock className="w-3 h-3 text-slate-500" />
               Imported {formatDateTime(report.created_at, { includeYear: true })}
             </span>

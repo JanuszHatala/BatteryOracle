@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-03
+- **Unified Date & Time Formatting:** Added `parseLocalTimestamp`, `formatLocalDateTime`, `formatLocalDate`, `formatLocalTime`, and `formatLocalDateRange` to `frontend/src/utils/datetime.ts`, and unified all date/time displays and tooltips across `Sidebar.tsx`, `ComparativeView.tsx`, `ScopeSelector.tsx`, `KpiGrid.tsx`, `AccountingView.tsx`, `MasterSynthesisView.tsx`, `InteractiveInvestigationPanel.tsx`, `AgentBrainPanel.tsx`, and `ReportWorkspace.tsx` (`Dec 3, 2026, 10:46` / `Dec 3, 22:00` / `24h` clock).
+
 ## [2.0.4] - 2026-12-03
 - **Compact Report Header Card & Timestamp Formatting:** Redesigned `ReportWorkspace.tsx` report header card to reduce vertical height, scale down the report title (`text-base`), separate device model chip from build/capacity metadata, display user-friendly local capture timestamps (`formatBugreportTimestamp` in `datetime.ts`) and full import date+time (`formatDateTime` with `includeYear`), and replace the empty notes footer and bulky `Edit Details` button with compact top-right `+ Note` / pencil icon actions.
 

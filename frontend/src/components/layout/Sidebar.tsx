@@ -3,6 +3,7 @@ import { ReportSummary } from '../../types/api';
 import { Input } from '../ui/Input';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { formatLocalDateTime } from '../../utils/datetime';
 import {
   Search,
   Trash2,
@@ -82,7 +83,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return (
       r.custom_name.toLowerCase().includes(q) ||
       (r.device_info && r.device_info.toLowerCase().includes(q)) ||
-      (r.timestamp_str && r.timestamp_str.toLowerCase().includes(q))
+      (r.timestamp_str && (
+        r.timestamp_str.toLowerCase().includes(q) ||
+        formatLocalDateTime(r.timestamp_str).toLowerCase().includes(q)
+      ))
     );
   });
 
@@ -224,9 +228,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 mb-1.5">
-                  <span className="flex items-center gap-1 shrink-0">
+                  <span className="flex items-center gap-1 shrink-0" title={r.timestamp_str || undefined}>
                     <Calendar className="w-3 h-3 text-slate-500 shrink-0" />
-                    <span>{r.timestamp_str || 'N/A'}</span>
+                    <span>{r.timestamp_str ? formatLocalDateTime(r.timestamp_str) : 'N/A'}</span>
                   </span>
                   {r.device_info && (
                     <span className="flex items-center gap-1 truncate text-slate-500 min-w-0 max-w-full">

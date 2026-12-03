@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
 import { useTimezone } from '../ui/TimezoneContext';
+import { formatLocalDateRange } from '../../utils/datetime';
 import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { MarkdownView } from '../ui/MarkdownView';
 import {
@@ -90,7 +91,7 @@ export const MasterSynthesisView: React.FC = () => {
             <span>🧠 Master Synthesis & Optimization Blueprint</span>
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Holistic cross-report retrospective across all {scorecard.length} imported bugreports ({data?.date_range || 'All Sessions'}).
+            Holistic cross-report retrospective across all {scorecard.length} imported bugreports ({data?.date_range ? formatLocalDateRange(data.date_range) : 'All Sessions'}).
           </p>
         </div>
 
@@ -172,7 +173,7 @@ export const MasterSynthesisView: React.FC = () => {
                     <td className="py-2 px-3 font-sans font-medium text-slate-200">
                       {row.session_name}
                     </td>
-                    <td className="py-2 px-3 text-slate-400">{row.recorded_interval}</td>
+                    <td className="py-2 px-3 text-slate-400">{formatLocalDateRange(row.recorded_interval)}</td>
                     <td className="py-2 px-3 text-slate-300">{row.full_drop_rate}</td>
                     <td className="py-2 px-3 text-amber-300 font-semibold">
                       {row.night_standby_rate}

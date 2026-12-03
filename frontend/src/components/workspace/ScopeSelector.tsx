@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Sliders, RotateCcw, Save, Clock, ChevronDown, ChevronRight } from 'lucide-react';
+import { formatLocalDateTime } from '../../utils/datetime';
 
 export type AnalysisScope = 'night' | 'all' | 'screen_off' | 'custom';
 
@@ -65,7 +66,7 @@ function toDatetimeLocalValue(iso?: string | null): string {
 
 function formatReadableTs(iso?: string | null): string {
   if (!iso) return 'N/A';
-  return iso.replace('T', ' ').slice(0, 16);
+  return formatLocalDateTime(iso, { includeYear: false });
 }
 
 export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
@@ -264,7 +265,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
                 {/* Bedtime Start */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-300">
-                    🌙 Bedtime (Start): <span className="font-mono text-indigo-300">{nightStartInput.replace('T', ' ')}</span>
+                    🌙 Bedtime (Start): <span className="font-mono text-indigo-300">{formatReadableTs(nightStartInput)}</span>
                   </label>
                   <input
                     type="datetime-local"
@@ -290,7 +291,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
                 {/* Wake-up End */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-300">
-                    ☀️ Wake-up (End): <span className="font-mono text-indigo-300">{nightEndInput.replace('T', ' ')}</span>
+                    ☀️ Wake-up (End): <span className="font-mono text-indigo-300">{formatReadableTs(nightEndInput)}</span>
                   </label>
                   <input
                     type="datetime-local"
@@ -366,7 +367,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-slate-300">
-                Start Time: <span className="font-mono text-indigo-300">{customStartInput.replace('T', ' ')}</span>
+                Start Time: <span className="font-mono text-indigo-300">{formatReadableTs(customStartInput)}</span>
               </label>
               <input
                 type="datetime-local"
@@ -391,7 +392,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
 
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-slate-300">
-                End Time: <span className="font-mono text-indigo-300">{customEndInput.replace('T', ' ')}</span>
+                End Time: <span className="font-mono text-indigo-300">{formatReadableTs(customEndInput)}</span>
               </label>
               <input
                 type="datetime-local"

@@ -2227,7 +2227,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                           <div className="font-medium text-slate-200 truncate" title={m.entity_key}>{m.entity_key}</div>
                           <div className="text-[11px] text-slate-400 line-clamp-2">{m.summary}</div>
                           {friendlyTs && (
-                            <div className="text-[10px] text-slate-500" title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}>
+                            <div
+                              className="text-[10px] text-slate-500"
+                              title={`Created: ${m.created_at ? formatDateTime(m.created_at, { includeYear: true }) : '?'} | Updated: ${m.updated_at ? formatDateTime(m.updated_at, { includeYear: true }) : '?'}`}
+                            >
                               Updated {friendlyTs}
                             </div>
                           )}

@@ -92,29 +92,109 @@ export function formatTime(raw?: string | null, timeZone?: string): string {
 }
 
 /**
+ * Parse a device-local wall-clock timestamp (`YYYY MM DD HH MM SS`, `YYYY-MM-DD HH:MM[:SS]`,
+ * `YYYY-MM-DDTHH:MM[:SS]`, or date-only `YYYY-MM-DD`) without UTC shifting.
+ */
+export function parseLocalTimestamp(raw?: string | null): { date: Date; hasTime: boolean } | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const dtMatch = trimmed.match(
+    /^(\d{4})[\s-](\d{2})[\s-](\d{2})[\sT](\d{2})[\s:](\d{2})(?:[\s:](\d{2}))?(?:\.\d+)?$/
+  );
+  if (dtMatch) {
+    const d = new Date(
+      Number(dtMatch[1]),
+      Number(dtMatch[2]) - 1,
+      Number(dtMatch[3]),
+      Number(dtMatch[4]),
+      Number(dtMatch[5]),
+      Number(dtMatch[6] || '0')
+    );
+    return isNaN(d.getTime()) ? null : { date: d, hasTime: true };
+  }
+
+  const dMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dMatch) {
+    const d = new Date(Number(dMatch[1]), Number(dMatch[2]) - 1, Number(dMatch[3]));
+    return isNaN(d.getTime()) ? null : { date: d, hasTime: false };
+  }
+
+  return null;
+}
+
+/**
+ * Format a device-local wall-clock timestamp in user-friendly format (`Dec 3, 2026, 10:46`).
+ */
+export function formatLocalDateTime(
+  raw?: string | null,
+  opts?: { includeYear?: boolean }
+): string {
+  if (!raw) return '';
+  const parsed = parseLocalTimestamp(raw);
+  if (!parsed) return raw.trim();
+  const showYear = opts?.includeYear ?? true;
+  const formatOpts: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+    ...(showYear ? { year: 'numeric' } : {}),
+    ...(parsed.hasTime ? { hour: '2-digit', minute: '2-digit', hour12: false } : {})
+  };
+  return new Intl.DateTimeFormat(undefined, formatOpts).format(parsed.date);
+}
+
+/**
+ * Format a device-local wall-clock date only (`Dec 3, 2026`).
+ */
+export function formatLocalDate(raw?: string | null): string {
+  if (!raw) return '';
+  const parsed = parseLocalTimestamp(raw);
+  if (!parsed) return raw.trim();
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  }).format(parsed.date);
+}
+
+/**
+ * Format a device-local wall-clock time as `HH:MM`.
+ */
+export function formatLocalTime(raw?: string | null): string {
+  if (!raw) return '';
+  const parsed = parseLocalTimestamp(raw);
+  if (!parsed || !parsed.hasTime) return raw.trim();
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(parsed.date);
+}
+
+/**
+ * Format a local date or datetime range (`A -> B`, `A → B`, or `A to B`).
+ */
+export function formatLocalDateRange(raw?: string | null): string {
+  if (!raw) return '';
+  const parts = raw.trim().split(/\s*(?:→|->|\bto\b)\s*/i).filter(Boolean);
+  if (parts.length !== 2) {
+    return formatLocalDateTime(raw);
+  }
+  const formatted = parts.map((p) => {
+    const parsed = parseLocalTimestamp(p);
+    if (!parsed) return p;
+    return parsed.hasTime
+      ? formatLocalDateTime(p, { includeYear: false })
+      : formatLocalDate(p);
+  });
+  return `${formatted[0]} → ${formatted[1]}`;
+}
+
+/**
  * Format a bugreport filename/capture timestamp (`YYYY MM DD HH MM SS` or `YYYY-MM-DD HH:MM[:SS]`)
  * as user-friendly local wall-clock time without UTC shifting.
  */
 export function formatBugreportTimestamp(raw?: string | null): string {
-  if (!raw) return '';
-  const trimmed = raw.trim();
-  const m = trimmed.match(/^(\d{4})[\s-](\d{2})[\s-](\d{2})[\sT](\d{2})[\s:](\d{2})(?:[\s:](\d{2}))?$/);
-  if (!m) return trimmed;
-  const d = new Date(
-    Number(m[1]),
-    Number(m[2]) - 1,
-    Number(m[3]),
-    Number(m[4]),
-    Number(m[5]),
-    Number(m[6] || '0')
-  );
-  if (isNaN(d.getTime())) return trimmed;
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  }).format(d);
+  return formatLocalDateTime(raw, { includeYear: true });
 }

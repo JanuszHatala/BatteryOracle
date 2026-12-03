@@ -260,7 +260,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                     {(m.updated_at || m.created_at) && (
                       <span
                         className="text-slate-500"
-                        title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}
+                        title={`Created: ${m.created_at ? formatDateTime(m.created_at, { includeYear: true }) : '?'} | Updated: ${m.updated_at ? formatDateTime(m.updated_at, { includeYear: true }) : '?'}`}
                       >
                         · {formatDateTime(m.updated_at || m.created_at)}
                       </span>

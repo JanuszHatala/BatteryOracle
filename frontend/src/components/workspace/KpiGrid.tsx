@@ -3,6 +3,7 @@ import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { KpiMetrics, PowerComponent } from '../../types/api';
 import { Battery, Zap, Clock, ShieldAlert, Cpu } from 'lucide-react';
+import { formatLocalDate, formatLocalTime } from '../../utils/datetime';
 
 interface KpiGridProps {
   kpis: KpiMetrics;
@@ -84,12 +85,12 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
         </div>
         <div>
           <div className="text-sm font-semibold text-slate-200 truncate">
-            {kpis.start_time ? kpis.start_time.split(' ')[1] || kpis.start_time : '00:00'}
+            {kpis.start_time ? formatLocalTime(kpis.start_time) : '00:00'}
             <span className="mx-1 text-slate-500">→</span>
-            {kpis.end_time ? kpis.end_time.split(' ')[1] || kpis.end_time : '00:00'}
+            {kpis.end_time ? formatLocalTime(kpis.end_time) : '00:00'}
           </div>
           <div className="mt-1 text-xs text-slate-400 truncate">
-            {kpis.start_time ? kpis.start_time.split(' ')[0] : ''}
+            {kpis.start_time ? formatLocalDate(kpis.start_time) : ''}
           </div>
         </div>
       </Card>
