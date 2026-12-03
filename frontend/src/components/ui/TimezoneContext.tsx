@@ -8,7 +8,7 @@ import {
 interface TimezoneContextValue {
   deviceTimezone: string;
   setDeviceTimezone: (tz: string) => void;
-  formatDateTime: (raw?: string | null, opts?: { includeSeconds?: boolean }) => string;
+  formatDateTime: (raw?: string | null, opts?: { includeSeconds?: boolean; includeYear?: boolean }) => string;
   formatDate: (raw?: string | null) => string;
   formatTime: (raw?: string | null) => string;
 }
@@ -32,7 +32,7 @@ export const TimezoneProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const formatDateTime = useCallback(
-    (raw?: string | null, opts?: { includeSeconds?: boolean }) =>
+    (raw?: string | null, opts?: { includeSeconds?: boolean; includeYear?: boolean }) =>
       formatDateTimeUtil(raw, deviceTimezone, opts),
     [deviceTimezone]
   );

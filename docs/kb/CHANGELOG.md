@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-03
+- **Compact Report Header Card & Timestamp Formatting:** Redesigned `ReportWorkspace.tsx` report header card to reduce vertical height, scale down the report title (`text-base`), separate device model chip from build/capacity metadata, display user-friendly local capture timestamps (`formatBugreportTimestamp` in `datetime.ts`) and full import date+time (`formatDateTime` with `includeYear`), and replace the empty notes footer and bulky `Edit Details` button with compact top-right `+ Note` / pencil icon actions.
+
 ## [2.0.3] - 2026-12-03
 - **Agent UI/UX & Docked Panels:** Slimmed `InteractiveInvestigationPanel.tsx` header to a single row with a compact clickable Context Occupancy ring pill + hover breakdown tooltip, moved action buttons (`Models`, `Artifacts`, `Tools`, `Brain`, `More...` overflow menu) into a compact bottom toolbar on the left of `Revise` and `Send` right beneath the composer, and docked all 5 expandable panels (`models`, `artifacts`, `tools`, `brain`, `context`) directly above the bottom bar so they are always visible regardless of conversation scroll position.
 - **User-Friendly Stats Reset Banner:** Separated `warning_message` (concise user-facing post-charge reset copy) from `llm_warning_message` in `parser.py` (`evaluate_stats_coverage`) and `telemetry_service.py`, and updated the alert prefix in `ReportWorkspace.tsx`.

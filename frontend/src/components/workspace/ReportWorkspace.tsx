@@ -9,8 +9,32 @@ import { api } from '../../api/client';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
 import { useTimezone } from '../ui/TimezoneContext';
-import { Smartphone, Calendar, FileText, Cpu, Edit3, AlignLeft, AlertTriangle, Activity, Wifi, Radio } from 'lucide-react';
+import { formatBugreportTimestamp } from '../../utils/datetime';
+import { Smartphone, Calendar, FileText, Cpu, Edit3, AlignLeft, AlertTriangle, Activity, Wifi, Radio, Clock, Battery } from 'lucide-react';
 import { EditReportModal } from './EditReportModal';
+
+function parseDeviceInfo(raw?: string | null): {
+  model: string;
+  build: string | null;
+  capacity: string | null;
+} {
+  if (!raw) return { model: 'Android Device', build: null, capacity: null };
+  const parts = raw.split('|').map((p) => p.trim()).filter(Boolean);
+  const model = parts[0] || 'Android Device';
+  let build: string | null = null;
+  let capacity: string | null = null;
+  for (const part of parts.slice(1)) {
+    const lower = part.toLowerCase();
+    if (lower.startsWith('build:')) {
+      build = part.slice(6).trim();
+    } else if (lower.startsWith('capacity:')) {
+      const capStr = part.slice(9).trim();
+      const numMatch = capStr.match(/^(\d+)\s*mAh$/i);
+      capacity = numMatch ? `${Number(numMatch[1]).toLocaleString()} mAh` : capStr;
+    }
+  }
+  return { model, build, capacity };
+}
 
 interface ReportWorkspaceProps {
   report: ReportDetail;
@@ -34,7 +58,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   onOpenInCanvas
 }) => {
   const { showError } = useDialog();
-  const { formatDate } = useTimezone();
+  const { formatDateTime } = useTimezone();
   const [internalScope, setInternalScope] = useState<AnalysisScope>('all');
   const scope = activeScope ?? internalScope;
   const setScope = onScopeChange ?? setInternalScope;
@@ -149,85 +173,99 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   }));
 
   const topDrainer = telemetry?.components && telemetry.components.length > 0 ? telemetry.components[0] : null;
+  const deviceMeta = parseDeviceInfo(report.device_info);
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Device Info & Metadata Banner */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-indigo-600/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
-              <Smartphone className="w-6 h-6" />
+    <div className="space-y-5 pb-12">
+      {/* Compact Device Info & Metadata Header Card */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 shadow-sm">
+        {/* Row 1: Title + Model Chip + Compact Edit/Note Actions */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-lg bg-indigo-600/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
+              <Smartphone className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold text-slate-100">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base font-semibold text-slate-100 leading-snug break-words">
                   {report.custom_name || report.filename}
                 </h1>
-                <Badge variant="scope">
-                  {report.device_info || 'Android Device'}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-4 mt-1 text-xs text-slate-400">
-                <span className="flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-slate-500" />
-                  {report.filename}
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 whitespace-nowrap">
+                  {deviceMeta.model}
                 </span>
-                {report.timestamp_str && (
-                  <span className="flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                    {report.timestamp_str}
-                  </span>
-                )}
-                {report.created_at && (
-                  <span className="flex items-center gap-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-slate-500" />
-                    Imported: {formatDate(report.created_at)}
-                  </span>
-                )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!report.description && (
+              <button
+                type="button"
+                onClick={() => setIsEditModalOpen(true)}
+                className="h-7 px-2 rounded-md text-[11px] font-medium text-indigo-400 hover:bg-indigo-500/10 border border-transparent hover:border-indigo-500/30 transition cursor-pointer"
+                title="Add experiment notes"
+              >
+                + Note
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsEditModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 hover:text-white border border-slate-700 transition-colors shadow-sm"
-              title="Edit report name and description notes"
+              className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-100 bg-slate-800/70 hover:bg-slate-700 border border-slate-700/80 transition cursor-pointer"
+              title="Edit report name and notes"
+              aria-label="Edit report details"
             >
               <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Edit Details</span>
             </button>
           </div>
         </div>
 
-        {/* Notes / Description Section */}
-        {report.description ? (
-          <div className="mt-4 pt-3.5 border-t border-slate-800/80 flex items-start gap-2.5 text-xs text-slate-300 bg-slate-950/50 px-3.5 py-2.5 rounded-lg border border-slate-800/60">
-            <AlignLeft className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <span className="font-semibold text-slate-400 mr-2 uppercase text-[10px] tracking-wider">Experiment Notes:</span>
-              <span className="text-slate-200 leading-relaxed italic">{report.description}</span>
+        {/* Row 2: Compact Specs, Timestamps & Filename Strip */}
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mt-2 pt-2 border-t border-slate-800/60 text-[11px] text-slate-400">
+          {deviceMeta.build && (
+            <span className="inline-flex items-center gap-1">
+              <Cpu className="w-3 h-3 text-slate-500" />
+              Build {deviceMeta.build}
+            </span>
+          )}
+          {deviceMeta.capacity && (
+            <span className="inline-flex items-center gap-1">
+              <Battery className="w-3 h-3 text-emerald-400/80" />
+              {deviceMeta.capacity}
+            </span>
+          )}
+          {report.timestamp_str && (
+            <span className="inline-flex items-center gap-1" title={`Captured: ${report.timestamp_str}`}>
+              <Calendar className="w-3 h-3 text-slate-500" />
+              {formatBugreportTimestamp(report.timestamp_str)}
+            </span>
+          )}
+          {report.created_at && (
+            <span className="inline-flex items-center gap-1" title={`Imported (UTC): ${report.created_at}`}>
+              <Clock className="w-3 h-3 text-slate-500" />
+              Imported {formatDateTime(report.created_at, { includeYear: true })}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 text-slate-500 truncate max-w-[220px]" title={report.filename}>
+            <FileText className="w-3 h-3 shrink-0" />
+            <span className="truncate">{report.filename}</span>
+          </span>
+        </div>
+
+        {/* Row 3: Notes (only shown when non-empty) */}
+        {report.description && (
+          <div className="mt-2 pt-2 border-t border-slate-800/60 flex items-start gap-2 text-xs text-slate-300">
+            <AlignLeft className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0 leading-relaxed italic text-slate-200">
+              {report.description}
             </div>
             <button
               type="button"
               onClick={() => setIsEditModalOpen(true)}
-              className="text-slate-500 hover:text-indigo-400 p-0.5 transition-colors shrink-0"
+              className="text-slate-500 hover:text-indigo-400 p-0.5 transition-colors shrink-0 cursor-pointer"
               title="Edit notes"
             >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          <div className="mt-3.5 pt-2.5 border-t border-slate-800/40 flex items-center justify-between text-xs text-slate-500">
-            <span className="italic">No description notes added for this report.</span>
-            <button
-              type="button"
-              onClick={() => setIsEditModalOpen(true)}
-              className="text-indigo-400 hover:text-indigo-300 hover:underline text-[11px] font-medium"
-            >
-              + Add Notes
+              <Edit3 className="w-3 h-3" />
             </button>
           </div>
         )}

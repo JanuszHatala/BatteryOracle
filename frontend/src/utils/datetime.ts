@@ -20,17 +20,18 @@ export function parseUtcTimestamp(raw?: string | null): Date | null {
 export function formatDateTime(
   raw?: string | null,
   timeZone?: string,
-  opts?: { includeSeconds?: boolean }
+  opts?: { includeSeconds?: boolean; includeYear?: boolean }
 ): string {
   if (!raw) return '';
   const d = parseUtcTimestamp(raw);
   if (!d) return raw;
   const now = new Date();
   const sameYear = d.getUTCFullYear() === now.getUTCFullYear();
+  const showYear = opts?.includeYear ?? !sameYear;
   const formatOpts: Intl.DateTimeFormatOptions = {
     month: 'short',
     day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
+    ...(showYear ? { year: 'numeric' } : {}),
     hour: '2-digit',
     minute: '2-digit',
     ...(opts?.includeSeconds ? { second: '2-digit' } : {}),
@@ -88,4 +89,32 @@ export function formatTime(raw?: string | null, timeZone?: string): string {
   } catch {
     return new Intl.DateTimeFormat(undefined, formatOpts).format(d);
   }
+}
+
+/**
+ * Format a bugreport filename/capture timestamp (`YYYY MM DD HH MM SS` or `YYYY-MM-DD HH:MM[:SS]`)
+ * as user-friendly local wall-clock time without UTC shifting.
+ */
+export function formatBugreportTimestamp(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^(\d{4})[\s-](\d{2})[\s-](\d{2})[\sT](\d{2})[\s:](\d{2})(?:[\s:](\d{2}))?$/);
+  if (!m) return trimmed;
+  const d = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6] || '0')
+  );
+  if (isNaN(d.getTime())) return trimmed;
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(d);
 }

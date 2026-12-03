@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.4 - 2026-12-03
+
+### Changes & Improvements
+- **Compact Report Header Card:** Reduced the height of the report header card, refined the title size, separated device model from build and battery capacity details, and moved edit and note actions into compact top-right controls while hiding empty notes placeholders.
+- **Readable Capture & Import Timestamps:** Formatted bug report capture timestamps in a friendly date-and-time style and added import time alongside the import date.
+
+---
+
 ## Version 2.0.3 - 2026-12-03
 
 ### Changes & Improvements
