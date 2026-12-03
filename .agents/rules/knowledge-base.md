@@ -13,11 +13,12 @@
    - Record non-obvious architectural, schema, or dependency choices as a new `ADR-NNN` entry in `docs/kb/DECISIONS.md`.
    - When work is deferred for later, add or update an entry in `docs/kb/BACKLOG.md` immediately; prune items once shipped.
 
-3. **On Every Released / Published Version (Version Bump, Release PR, or `v*.*.*` Tag):**
+3. **On Every Completed Implementation With a Successful Build / Released Version (Version Bump, Release PR, or `v*.*.*` Tag):**
+   - Increment the 3-segment SemVer patch number (`MAJOR.MINOR.PATCH`, e.g., `2.0.0` -> `2.0.1`) on every completed implementation with a successful build.
    - Update `RELEASE_NOTES.md` with a new section describing the released version in plain user language (New, Changes & Improvements, Fixes; zero class, method, variable, or file names).
    - Update `docs/kb/INDEX.md` (`Current Version`).
    - Update `docs/kb/CHANGELOG.md` by moving `[Unreleased]` entries into a dated `## [<version>] - YYYY-MM-DD` section and linking to `../../RELEASE_NOTES.md`.
-   - Keep the version string synchronized across `api_server.py` (FastAPI `version` and `/api/v1/health`), `frontend/package.json`, `docs/kb/INDEX.md`, `docs/kb/CHANGELOG.md`, and `RELEASE_NOTES.md`.
+   - Keep the version string synchronized across `api_server.py` (`APP_VERSION` used by FastAPI `version` and `/api/v1/health`), `frontend/package.json` (auto-injected into `Header.tsx` via `vite.config.ts`), `docs/kb/INDEX.md`, `docs/kb/CHANGELOG.md`, and `RELEASE_NOTES.md`.
 
 4. **Before Committing / Opening a PR:**
    - Verify `RELEASE_NOTES.md` and `docs/kb/` updates are included in the same branch/PR as the code changes.

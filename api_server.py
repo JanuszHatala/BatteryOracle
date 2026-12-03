@@ -21,6 +21,9 @@ import agent_tools
 import agent_service
 
 
+APP_VERSION = "2.0.1"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Non-destructive database initialization
@@ -30,7 +33,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="BatteryOracle API",
-    version="2.0.0",
+    version=APP_VERSION,
     description="High-performance Android bugreport telemetry diagnostics and AI consultation backend",
     lifespan=lifespan
 )
@@ -49,7 +52,7 @@ app.add_middleware(
 
 @app.get("/api/v1/health")
 def get_health():
-    return {"status": "ok", "version": "2.0.0"}
+    return {"status": "ok", "version": APP_VERSION}
 
 
 # --- Helper Serializers ---
@@ -413,7 +416,7 @@ def diagnose_report(report_id: int, req: schemas.DiagnosisRequest):
     except Exception as e:
         raise HTTPException(status_code=502, detail=llm_manager.parse_llm_error(e))
 
-    now_iso = datetime.now().isoformat()
+    now_iso = db.utc_now_iso()
     cfg = llm_manager.get_role_config(role="primary")
     tel_payload = telemetry_service.build_telemetry_payload(
         rep, scope=req.scope, custom_start=req.custom_start, custom_end=req.custom_end
@@ -794,7 +797,7 @@ def post_thread_message(thread_id: int, req: schemas.MessageCreateRequest):
             "content": reply,
             "filter_context": req.filter_context or "",
             "is_collapsed": 0,
-            "created_at": datetime.now().isoformat()
+            "created_at": db.utc_now_iso()
         }
     return _format_message_response(target_msg)
 
@@ -858,7 +861,13 @@ def export_thread_markdown(thread_id: int):
     md = [f"# 💬 Battery Oracle Investigation Transcript: {th.get('title', 'Investigation')}\n"]
     if th.get("created_at"):
         md.append(f"- **Thread Created:** `{th['created_at']}`")
-    md.append(f"- **Exported:** `{datetime.now().strftime('%Y-%m-%d %H:%M')}`")
+    try:
+        from zoneinfo import ZoneInfo
+        tz_name = db.get_setting("device_timezone", "Europe/Warsaw")
+        exported_str = datetime.now(ZoneInfo(tz_name)).strftime("%Y-%m-%d %H:%M %Z")
+    except Exception:
+        exported_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    md.append(f"- **Exported:** `{exported_str}`")
     md.append(f"- **Messages Count:** `{len(msgs)}`\n\n---\n")
 
     for m in msgs:
@@ -1264,7 +1273,7 @@ def audit_device_profile_comparison(req: schemas.ProfileCompareRequest):
         raise HTTPException(status_code=502, detail=llm_manager.parse_llm_error(e))
 
     cmp_cache_key = f"profile_cmp_ai_{min(req.profile_a_id, req.profile_b_id)}_{max(req.profile_a_id, req.profile_b_id)}_{req.profile_a_id}"
-    now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_ts = db.utc_now_str()
     db.set_setting(cmp_cache_key, cmp_res)
     db.set_setting(f"{cmp_cache_key}_ts", now_ts)
 

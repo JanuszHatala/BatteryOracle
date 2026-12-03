@@ -24,11 +24,13 @@ def client():
 
 
 def test_health_endpoint(client):
+    import re
     res = client.get("/api/v1/health")
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "ok"
-    assert data["version"] == "2.0.0"
+    assert data["version"] == api_server.APP_VERSION
+    assert re.match(r"^\d+\.\d+\.\d+$", data["version"])
 
 
 def test_reports_lifecycle(client):
@@ -854,6 +856,17 @@ def test_auto_start_agent_setting_persists(client):
     upd = client.post("/api/v1/settings", json={"auto_start_agent": True})
     assert upd.status_code == 200
     assert upd.json()["auto_start_agent"] is True
+
+
+def test_utc_timestamp_helpers():
+    import re
+    import db
+    iso_ts = db.utc_now_iso()
+    str_ts = db.utc_now_str()
+    assert iso_ts.endswith("Z")
+    assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$", iso_ts)
+    assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", str_ts)
+
 
 
 

@@ -8,6 +8,7 @@ import { ReportDetail, TelemetryResponse } from '../../types/api';
 import { api } from '../../api/client';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { Smartphone, Calendar, FileText, Cpu, Edit3, AlignLeft } from 'lucide-react';
 import { EditReportModal } from './EditReportModal';
 
@@ -33,6 +34,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   onOpenInCanvas
 }) => {
   const { showError } = useDialog();
+  const { formatDate } = useTimezone();
   const [internalScope, setInternalScope] = useState<AnalysisScope>('all');
   const scope = activeScope ?? internalScope;
   const setScope = onScopeChange ?? setInternalScope;
@@ -180,7 +182,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
                 {report.created_at && (
                   <span className="flex items-center gap-1.5">
                     <Cpu className="w-3.5 h-3.5 text-slate-500" />
-                    Imported: {new Date(report.created_at).toLocaleDateString()}
+                    Imported: {formatDate(report.created_at)}
                   </span>
                 )}
               </div>

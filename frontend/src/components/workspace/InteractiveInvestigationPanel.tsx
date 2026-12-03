@@ -19,6 +19,7 @@ import { Button } from '../ui/Button';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useDialog } from '../ui/DialogContext';
 import { useTheme } from '../ui/ThemeContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { ReportCanvas } from './ReportCanvas';
 import {
   Bot,
@@ -62,23 +63,6 @@ const SESSION_PROVIDERS = [
 function formatShortModel(model?: string): string {
   if (!model) return '';
   return model.replace(/^gemini\//, '').replace(/^openrouter\//, '');
-}
-
-function formatFriendlyTimestamp(raw?: string | null): string {
-  if (!raw) return '';
-  const normalized = raw.trim().replace(' ', 'T');
-  const d = new Date(normalized);
-  if (isNaN(d.getTime())) return raw;
-  const now = new Date();
-  const sameYear = d.getFullYear() === now.getFullYear();
-  return d.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  });
 }
 
 const TOOL_FRIENDLY_META: Record<string, { label: string; running: string; done: string }> = {
@@ -262,6 +246,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 }) => {
   const { showError, confirm, showNotice } = useDialog();
   const { theme } = useTheme();
+  const { formatDateTime } = useTimezone();
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const liveTurnRef = useRef<HTMLDivElement>(null);
@@ -317,6 +302,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       liveTurnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [status]);
+
+  const scrollToLiveTurn = useCallback(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        liveTurnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      });
+    });
+  }, []);
 
   const effectiveEnterMode = chatEnterMode || localEnterMode;
 
@@ -755,6 +748,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const handleStart = async () => {
     setStatus('running');
+    scrollToLiveTurn();
     setSteps([]);
     setExpandedAccordions({});
     setQuestions([]);
@@ -928,6 +922,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const handleSubmitAnswers = async (forceFinalize = false) => {
     if (!sessionId) return;
     setStatus('running');
+    scrollToLiveTurn();
     const payload: AgentAnswerItem[] = questions.map((q) => {
       const entry = answers[q.id] || {};
       const chosen = (entry.selectedOption || '').trim();
@@ -992,6 +987,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       { role: 'user', type: 'message', content: finalMsg, created_at: new Date().toISOString() }
     ]);
     setStatus('running');
+    scrollToLiveTurn();
     try {
       await api.sendAgentFollowupStream(
         sessionId,
@@ -1159,6 +1155,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       }
     ]);
     setStatus('running');
+    scrollToLiveTurn();
     try {
       await api.editAgentMessageAndRerunStream(
         sessionId,
@@ -1557,7 +1554,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
                     )}
                   </div>
-                  <span className="text-[11px] text-slate-500 shrink-0">{formatFriendlyTimestamp(art.created_at)}</span>
+                  <span className="text-[11px] text-slate-500 shrink-0">{formatDateTime(art.created_at)}</span>
                 </button>
               ))}
             </div>
@@ -1658,7 +1655,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-slate-400">
                 {brainCard
-                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories${brainCard.updated_at ? ` · Updated ${formatFriendlyTimestamp(brainCard.updated_at)}` : ''}`
+                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories${brainCard.updated_at ? ` · Updated ${formatDateTime(brainCard.updated_at)}` : ''}`
                   : loadingBrain
                   ? 'Loading device memory...'
                   : 'No persistent memories recorded for this device yet.'}
@@ -1694,7 +1691,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.last_seen_report_id || 0) - (a.last_seen_report_id || 0))
                     .map((m) => {
                       const rawTs = m.updated_at || m.created_at;
-                      const friendlyTs = formatFriendlyTimestamp(rawTs);
+                      const friendlyTs = formatDateTime(rawTs);
                       return (
                         <div key={m.id} className="p-2 rounded bg-slate-950/60 border border-slate-800/80 space-y-1">
                           <div className="flex items-center justify-between gap-1">
@@ -1782,7 +1779,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                         </span>
                       )}
                       {msg.created_at && (
-                        <span className="text-[11px] text-slate-400">{msg.created_at}</span>
+                        <span className="text-[11px] text-slate-400">{formatDateTime(msg.created_at)}</span>
                       )}
                     </div>
                     {msg.summary_snippet && (

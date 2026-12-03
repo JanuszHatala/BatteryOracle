@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Message } from '../../types/api';
 import { ChevronDown, ChevronRight, GitFork, Trash2, User, Bot, Copy, Check } from 'lucide-react';
 import { MarkdownView } from '../ui/MarkdownView';
+import { useTimezone } from '../ui/TimezoneContext';
 
 interface ChatMessageCardProps {
   message: Message;
@@ -16,6 +17,7 @@ export const ChatMessageCard: React.FC<ChatMessageCardProps> = ({
   onDelete,
   onToggleCollapse
 }) => {
+  const { formatTime } = useTimezone();
   const [copied, setCopied] = useState(false);
   const isUser = message.role === 'user';
   const isCollapsed = message.is_collapsed;
@@ -63,7 +65,7 @@ export const ChatMessageCard: React.FC<ChatMessageCardProps> = ({
 
           {message.created_at && (
             <span className="text-[10px] text-slate-500">
-              {new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {formatTime(message.created_at)}
             </span>
           )}
         </div>

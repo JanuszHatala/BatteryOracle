@@ -12,6 +12,7 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { MarkdownView } from '../ui/MarkdownView';
 import { AgentBrainPanel } from './AgentBrainPanel';
@@ -76,6 +77,7 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
   navNonce = 0
 }) => {
   const { showError, confirm } = useDialog();
+  const { formatDateTime } = useTimezone();
   const [profiles, setProfiles] = useState<DeviceProfile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
   const [activeProfile, setActiveProfile] = useState<DeviceProfileDetail | null>(null);
@@ -724,7 +726,7 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
                   onChange={(val) => setCompareBaselineId(Number(val))}
                   options={profiles.map((p) => ({
                     value: String(p.id),
-                    label: `#${p.id} - ${p.profile_name || p.device_model} (${p.created_at})`,
+                    label: `#${p.id} - ${p.profile_name || p.device_model} (${formatDateTime(p.created_at)})`,
                   }))}
                 />
               </div>
@@ -737,7 +739,7 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
                   onChange={(val) => setCompareTargetId(Number(val))}
                   options={profiles.map((p) => ({
                     value: String(p.id),
-                    label: `#${p.id} - ${p.profile_name || p.device_model} (${p.created_at})`,
+                    label: `#${p.id} - ${p.profile_name || p.device_model} (${formatDateTime(p.created_at)})`,
                   }))}
                 />
               </div>

@@ -15,6 +15,7 @@ import { MasterSynthesisView } from './components/synthesis/MasterSynthesisView'
 import { AccountingView } from './components/accounting/AccountingView';
 import { DialogProvider, useDialog } from './components/ui/DialogContext';
 import { ThemeProvider, useTheme } from './components/ui/ThemeContext';
+import { TimezoneProvider, useTimezone } from './components/ui/TimezoneContext';
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Zap, Loader2, PanelLeftOpen } from 'lucide-react';
 
@@ -27,6 +28,7 @@ function AppContent({
 }) {
   const { showError } = useDialog();
   const { syncFromSettings } = useTheme();
+  const { setDeviceTimezone } = useTimezone();
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
   const [currentReport, setCurrentReport] = useState<ReportDetail | null>(null);
@@ -89,6 +91,9 @@ function AppContent({
       if (s) {
         setSettings(s);
         syncFromSettings(s.app_theme);
+        if (s.device_timezone) {
+          setDeviceTimezone(s.device_timezone);
+        }
         if (localStorage.getItem('battery_oracle_sidebar_width') === null && s.sidebar_width) {
           setSidebarWidth(s.sidebar_width);
         }
@@ -525,6 +530,9 @@ function AppContent({
           if (newSettings.app_theme) {
             syncFromSettings(newSettings.app_theme);
           }
+          if (newSettings.device_timezone) {
+            setDeviceTimezone(newSettings.device_timezone);
+          }
         }}
       />
     </div>
@@ -536,9 +544,11 @@ export default function App() {
 
   return (
     <ThemeProvider>
-      <DialogProvider onOpenSettings={() => setIsSettingsOpen(true)}>
-        <AppContent isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} />
-      </DialogProvider>
+      <TimezoneProvider>
+        <DialogProvider onOpenSettings={() => setIsSettingsOpen(true)}>
+          <AppContent isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} />
+        </DialogProvider>
+      </TimezoneProvider>
     </ThemeProvider>
   );
 }

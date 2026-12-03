@@ -4,6 +4,29 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.1 - 2026-12-03
+
+### New
+- **Unified Investigation Workspace:** Replaced the separate legacy chat tab on single-report views with one unified interactive agent panel that shares context across Full Timeline, Night Standby, Screen-Off, and Custom scopes via a Focus Scope selector.
+- **Agent Brain Standing Rules & Hygiene:** Added dedicated standing monitoring rules that stay pinned and protected from routine overwrites, alongside automatic cleanup of stale unpinned hypotheses after five reports.
+- **Historical App & Scope Tools:** The agent can now inspect per-app drain across previous bug reports and pull telemetry for any scope on demand.
+- **Dark & Light Themes:** Added an application-wide Dark/Light theme switcher in the header and settings.
+- **3-Segment Version Display:** Extended the header badge and health status to show full `2.0.1` semantic versioning.
+
+### Changes & Improvements
+- **Explanatory Report Titles & Unified Library:** Generated reports now carry descriptive titles showing scope, drain rate, total drop, and focus, with one-shot and interactive versions unified in the report library and canvas.
+- **Manual Agent Start by Default:** Opening a report or switching scopes no longer launches the agent automatically unless you enable auto-start in settings.
+- **Chronological Agent Activity & Brain Drawer:** Agent Brain updates appear inline with each investigation step, with an expandable Brain summary drawer directly below Context Occupancy.
+- **Device Timezone Conversion:** Timestamps across reports, artifacts, messages, and Agent Brain entries now convert into your configured device timezone instead of showing raw UTC.
+- **One-Shot Activity Scroll:** Sending a new prompt or answer scrolls once to the active agent turn so you see activity begin without locking your scroll position afterward.
+
+### Fixes
+- Fixed duplicate `v1` one-shot report entries when seeding legacy analyses.
+- Fixed mid-turn context compaction and duplicate tool-call loops on lighter models.
+- Fixed message edit box sizing, light-mode terminal command contrast, and composer button overlap.
+
+---
+
 ## Version 2.0.0 - 2026-11-28
 
 ### New

@@ -5,6 +5,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { MarkdownView } from '../ui/MarkdownView';
 import {
@@ -20,6 +21,7 @@ import {
 
 export const MasterSynthesisView: React.FC = () => {
   const { showError } = useDialog();
+  const { formatDateTime } = useTimezone();
   const [data, setData] = useState<MasterSynthesisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -94,7 +96,7 @@ export const MasterSynthesisView: React.FC = () => {
 
         <div className="flex items-center gap-2">
           {data?.updated_at && (
-            <Badge variant="scope">Last Synthesized: {data.updated_at}</Badge>
+            <Badge variant="scope">Last Synthesized: {formatDateTime(data.updated_at)}</Badge>
           )}
           {data?.synthesis_text && (
             <Button

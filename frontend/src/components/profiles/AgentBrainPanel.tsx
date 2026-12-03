@@ -5,6 +5,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { useDialog } from '../ui/DialogContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { Brain, Pin, PinOff, Trash2, Edit3, Check, X, Minimize2, Plus, Search, Archive } from 'lucide-react';
 
 interface AgentBrainPanelProps {
@@ -21,25 +22,9 @@ const CATEGORY_LABELS: Record<string, string> = {
   recurring_culprit: 'Recurring Culprit'
 };
 
-function formatFriendlyTimestamp(raw?: string | null): string {
-  if (!raw) return '';
-  const normalized = raw.trim().replace(' ', 'T');
-  const d = new Date(normalized);
-  if (isNaN(d.getTime())) return raw;
-  const now = new Date();
-  const sameYear = d.getFullYear() === now.getFullYear();
-  return d.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  });
-}
-
 export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceKey }) => {
   const { showError, confirm } = useDialog();
+  const { formatDateTime } = useTimezone();
   const [cards, setCards] = useState<DeviceBrainCard[]>([]);
   const [memories, setMemories] = useState<AgentMemoryItem[]>([]);
   const [deviceFilter, setDeviceFilter] = useState<string>(initialDeviceKey || '');
@@ -168,7 +153,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                   <Brain className="w-5 h-5 text-amber-400" />
                   <span className="font-semibold text-slate-100">Tier-1 Core Device Card: {c.device_key}</span>
                   <span className="text-xs px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                    {c.token_estimate} / 450 tokens · {c.active_memory_count} active{c.updated_at ? ` · Updated ${formatFriendlyTimestamp(c.updated_at)}` : ''}
+                    {c.token_estimate} / 450 tokens · {c.active_memory_count} active{c.updated_at ? ` · Updated ${formatDateTime(c.updated_at)}` : ''}
                   </span>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => handleCompact(c.device_key)} disabled={compacting}>
@@ -277,7 +262,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                         className="text-slate-500"
                         title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}
                       >
-                        · {formatFriendlyTimestamp(m.updated_at || m.created_at)}
+                        · {formatDateTime(m.updated_at || m.created_at)}
                       </span>
                     )}
                     {m.status === 'archived' && <span className="text-amber-400">· Archived</span>}

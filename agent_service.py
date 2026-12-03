@@ -600,7 +600,7 @@ def compact_session_context(session_id: int, keep_recent_messages: int = 0, excl
         "after": after_tok,
         "provider": comp_cfg["provider"],
         "model": comp_cfg["model"],
-        "created_at": datetime.now().isoformat(),
+        "created_at": db.utc_now_iso(),
         "turn_attached": keep_recent_messages == 0,
     })
 
@@ -677,7 +677,7 @@ def summarize_session_findings(session_id: int) -> Dict[str, Any]:
         "content": clean_summary,
         "provider": comp_cfg["provider"],
         "model": comp_cfg["model"],
-        "created_at": datetime.now().isoformat(),
+        "created_at": db.utc_now_iso(),
         "compacted": False,
     }
     all_msgs.append(msg_entry)
@@ -840,7 +840,7 @@ def edit_message_and_rerun_stream(
         "role": "user",
         "type": "message",
         "content": clean_text,
-        "created_at": datetime.now().isoformat(),
+        "created_at": db.utc_now_iso(),
         "edited": True,
         "compacted": False,
     })
@@ -987,7 +987,7 @@ def _run_agent_loop_stream(
             "output": out,
             "provider": agent_cfg["provider"],
             "model": model_id,
-            "created_at": datetime.now().isoformat(),
+            "created_at": db.utc_now_iso(),
             "compacted": False,
         })
         session = db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
@@ -1103,7 +1103,7 @@ def _run_agent_loop_stream(
             "thought": str(action_obj.get("thought") or "")[:240],
             "provider": agent_cfg["provider"],
             "model": model_id,
-            "created_at": datetime.now().isoformat(),
+            "created_at": db.utc_now_iso(),
             "compacted": False,
         })
 
@@ -1179,7 +1179,7 @@ def _run_agent_loop_stream(
                 "output": out,
                 "provider": agent_cfg["provider"],
                 "model": model_id,
-                "created_at": datetime.now().isoformat(),
+                "created_at": db.utc_now_iso(),
                 "compacted": False,
             })
             db.update_agent_session(session_id, trace=trace)
@@ -1229,7 +1229,7 @@ def _run_agent_loop_stream(
             applied_memories = _apply_memory_updates(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=False
             )
-            now_iso = datetime.now().isoformat()
+            now_iso = db.utc_now_iso()
             for m in applied_memories:
                 trace.append({
                     "type": "brain_update",
@@ -1296,7 +1296,7 @@ def _run_agent_loop_stream(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=True
             )
 
-            now_iso = datetime.now().isoformat()
+            now_iso = db.utc_now_iso()
             for m in applied_memories:
                 trace.append({
                     "type": "brain_update",
@@ -1572,7 +1572,7 @@ def send_followup_message_stream(
         "role": "user",
         "type": "message",
         "content": clean_text,
-        "created_at": datetime.now().isoformat(),
+        "created_at": db.utc_now_iso(),
         "compacted": False,
     })
     upd_kwargs: Dict[str, Any] = {"status": "investigating", "messages": messages, "last_error": {}}

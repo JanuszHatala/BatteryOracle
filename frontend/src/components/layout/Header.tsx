@@ -62,7 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
         <div className="flex items-center gap-1.5">
           <span className="font-bold text-slate-100 text-sm tracking-tight hidden sm:inline">BatteryOracle</span>
-          <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/60">2.0</span>
+          <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/60">{__APP_VERSION__}</span>
         </div>
       </div>
 

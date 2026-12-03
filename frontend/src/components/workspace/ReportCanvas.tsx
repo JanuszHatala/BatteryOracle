@@ -14,6 +14,7 @@ import { ReportArtifact } from '../../types/api';
 import { api } from '../../api/client';
 import { Button } from '../ui/Button';
 import { useTheme } from '../ui/ThemeContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useDialog } from '../ui/DialogContext';
 
@@ -34,6 +35,7 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
 }) => {
   const { confirm } = useDialog();
   const { theme } = useTheme();
+  const { formatDateTime } = useTimezone();
   const [copiedMd, setCopiedMd] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
@@ -136,7 +138,7 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
             >
               {sortedVersions.map((v) => (
                 <option key={v.id} value={v.id}>
-                  v{v.version} · {v.mode === 'interactive' ? 'Interactive' : 'One-Shot'} · {v.created_at}
+                  v{v.version} · {v.mode === 'interactive' ? 'Interactive' : 'One-Shot'} · {formatDateTime(v.created_at)}
                 </option>
               ))}
             </select>
@@ -236,7 +238,7 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
         <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
           Scope: {artifact.scope}
         </span>
-        <span>Created: {artifact.created_at}</span>
+        <span>Created: {formatDateTime(artifact.created_at)}</span>
         {artifact.metadata?.model && (
           <span>Model: <code className="text-slate-300">{artifact.metadata.model}</code></span>
         )}

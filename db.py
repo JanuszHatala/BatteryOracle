@@ -5,9 +5,19 @@ import io
 import threading
 from typing import Optional
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone
 
 _ARTIFACT_LOCK = threading.Lock()
+
+
+def utc_now_str() -> str:
+    """Return current UTC timestamp formatted as SQLite CURRENT_TIMESTAMP."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp as ISO-8601 string with Z suffix."""
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 def _resolve_db_path() -> str:
     env_path = os.environ.get("BATTERY_ORACLE_DB_PATH")
@@ -296,7 +306,7 @@ def save_report(file_hash, filename, custom_name, description, timestamp_str, de
     
     chart_json = chart_df.to_json(orient='split') if chart_df is not None and not chart_df.empty else "{}"
     hist_json = history_df.to_json(orient='split', date_format='iso') if history_df is not None and not history_df.empty else "{}"
-    now_str = analysis_updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = analysis_updated_at or utc_now_str()
     cfg_json = json.dumps(config_snapshot or {}, default=str)
     st_json = json.dumps(structured_telemetry or {}, default=str)
     tl_json = json.dumps(timeline_events or [], default=str)
@@ -452,7 +462,7 @@ def update_report_night_window(report_id, start_dt, end_dt):
 def update_report_analysis(report_id, analysis_text, reasoning_trace="", updated_at=None, scope="all", meta=None):
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = updated_at or utc_now_str()
 
     # Fetch existing analyses_json and fallback info
     cursor.execute("SELECT analyses_json, initial_analysis, reasoning_trace, analysis_updated_at FROM reports WHERE id = ?", (report_id,))
@@ -558,7 +568,7 @@ def get_threads_for_report(report_id, sort_by="updated_at"):
         else:
             default_title = "General Diagnostics"
         new_id = create_thread(report_id, default_title)
-        threads = [{"id": new_id, "report_id": report_id, "title": default_title, "created_at": datetime.now().isoformat(), "updated_at": datetime.now().isoformat()}]
+        threads = [{"id": new_id, "report_id": report_id, "title": default_title, "created_at": utc_now_iso(), "updated_at": utc_now_iso()}]
     return threads
 
 def get_thread_by_id(thread_id):
@@ -917,7 +927,7 @@ def get_combined_analysis(report_ids_key, scope_key=None):
 
 def save_master_synthesis(synthesis_text, reasoning_trace=""):
     set_setting("master_experiment_synthesis", synthesis_text)
-    set_setting("master_experiment_synthesis_updated_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    set_setting("master_experiment_synthesis_updated_at", utc_now_str())
     if reasoning_trace:
         set_setting("master_experiment_synthesis_trace", reasoning_trace)
 
@@ -926,7 +936,7 @@ def get_master_synthesis():
     trace = get_setting("master_experiment_synthesis_trace", "")
     updated_at = get_setting("master_experiment_synthesis_updated_at", "")
     if text and not updated_at:
-        updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        updated_at = utc_now_str()
         set_setting("master_experiment_synthesis_updated_at", updated_at)
     return {"text": text, "trace": trace, "updated_at": updated_at} if text else None
 
@@ -939,7 +949,7 @@ def save_device_profile(profile_name, raw_content, parsed_data, profile_id=None)
     parsed_json = json.dumps(parsed_data, default=str)
     device_model = parsed_data.get("device_model", "Unknown Device")
     os_build = parsed_data.get("os_build", "Unknown OS")
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
 
     if profile_id:
         cursor.execute("""
@@ -1041,7 +1051,7 @@ def update_device_profile_name(profile_id, new_name):
     """Rename a device profile."""
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     cursor.execute("""
         UPDATE device_profiles
         SET profile_name = ?, updated_at = ?
@@ -1054,7 +1064,7 @@ def update_device_profile_analysis(profile_id, analysis_text, reasoning_trace=""
     """Update persisted AI analysis for a device profile."""
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     cursor.execute("""
         UPDATE device_profiles
         SET ai_analysis = ?, ai_analysis_trace = ?, ai_analysis_updated_at = ?, updated_at = ?
@@ -1082,7 +1092,7 @@ def save_wifi_router(router_name, brand, model, specs_json, location_tag="Home",
     """Insert or update a WiFi router environment profile."""
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     if isinstance(specs_json, dict):
         specs_json = json.dumps(specs_json, indent=2)
 
@@ -1158,7 +1168,7 @@ def update_wifi_router_active(router_id, is_active):
     """Toggle whether a router profile is active in current AI context."""
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     cursor.execute("""
         UPDATE wifi_routers
         SET is_active = ?, updated_at = ?
@@ -1273,7 +1283,7 @@ def create_agent_session(
 ):
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     cursor.execute("""
         INSERT INTO agent_sessions (
             report_id, scope, custom_start, custom_end, status,
@@ -1373,7 +1383,7 @@ def update_agent_session(session_id, **fields):
             vals.append(v)
     if sets:
         sets.append("updated_at = ?")
-        vals.append(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        vals.append(utc_now_str())
         vals.append(session_id)
         cursor.execute(f"UPDATE agent_sessions SET {', '.join(sets)} WHERE id = ?", vals)
         conn.commit()
@@ -1448,7 +1458,7 @@ def upsert_agent_memory_row(
 ):
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     cursor.execute(
         "SELECT * FROM agent_memory WHERE device_key = ? AND category = ? AND entity_key = ?",
         (device_key, category, entity_key),
@@ -1529,7 +1539,7 @@ def update_agent_memory_row(memory_id, summary=None, status=None, pinned=None):
         vals.append(1 if pinned else 0)
     if sets:
         sets.append("updated_at = ?")
-        vals.append(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        vals.append(utc_now_str())
         vals.append(memory_id)
         cursor.execute(f"UPDATE agent_memory SET {', '.join(sets)} WHERE id = ?", vals)
         conn.commit()
@@ -1548,7 +1558,7 @@ def delete_agent_memory_row(memory_id):
 def save_device_brain_card(device_key, card_markdown, token_estimate, active_memory_count):
     conn = get_connection()
     cursor = conn.cursor()
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = utc_now_str()
     cursor.execute("""
         INSERT INTO device_brain_cards (device_key, card_markdown, token_estimate, active_memory_count, updated_at)
         VALUES (?, ?, ?, ?, ?)
@@ -1689,7 +1699,7 @@ def _ensure_legacy_artifacts_seeded_locked(report_id: int) -> None:
         analyses["all"] = {
             "text": rep["initial_analysis"],
             "trace": rep["reasoning_trace"] or "",
-            "updated_at": rep["analysis_updated_at"] or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "updated_at": rep["analysis_updated_at"] or utc_now_str(),
             "mode": "one_shot",
         }
 
@@ -1715,7 +1725,7 @@ def _ensure_legacy_artifacts_seeded_locked(report_id: int) -> None:
 
         mode = entry.get("mode") or "one_shot"
         session_id = entry.get("session_id")
-        created_at = entry.get("updated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        created_at = entry.get("updated_at") or utc_now_str()
         title, snippet = _extract_artifact_title_and_snippet(text, norm_scope, 1)
         meta = {"seeded_from_legacy": True}
         if entry.get("qa_rounds") is not None:
@@ -1778,7 +1788,7 @@ def create_report_artifact(
 
         extracted_title, snippet = _extract_artifact_title_and_snippet(content_md, norm_scope, next_ver)
         final_title = (title or extracted_title)[:120]
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_str = utc_now_str()
 
         cursor.execute(
             """
