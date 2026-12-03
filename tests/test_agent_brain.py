@@ -121,3 +121,48 @@ def test_search_brain_and_compaction():
     active = db.list_agent_memory(dev, status="active")
     assert any(m["entity_key"] == "pkg:online.hatala.whereami" for m in active)
     assert all(m["entity_key"] != "router:deco_m4r" for m in active)
+
+
+def test_brain_monitoring_rule_protection_and_stale_decay():
+    dev = "Google Blazer"
+    # Standing monitoring_rule from LLM is auto-pinned and protected from routine summary overwrites
+    m_rule = agent_brain.upsert_memory(
+        dev,
+        "monitoring_rule",
+        "pkg:online.hatala.whereami",
+        "Always include dedicated historical Whereami analysis section.",
+        report_id=79,
+        from_llm=True,
+    )
+    assert m_rule["pinned"] == 1
+
+    # Routine LLM update with same category/entity_key must NOT clobber pinned summary
+    m_rule2 = agent_brain.upsert_memory(
+        dev,
+        "monitoring_rule",
+        "pkg:online.hatala.whereami",
+        "Routine 0.85 mAh observation",
+        report_id=80,
+        from_llm=True,
+    )
+    assert m_rule2["summary"] == "Always include dedicated historical Whereami analysis section."
+    assert m_rule2["occurrence_count"] == 2
+
+    # Analytical hypothesis from LLM cannot auto-pin
+    m_hyp = agent_brain.upsert_memory(
+        dev,
+        "ineffective_mitigation",
+        "pkg:com.google.android.googlequicksearchbox:appops_retry_loop",
+        "Retry loop theory",
+        pinned=True,
+        report_id=70,
+        from_llm=True,
+    )
+    assert m_hyp["pinned"] == 0
+
+    # Stale unpinned analytical item unseen for >5 reports (80 - 70 = 10 > 5) is resolved
+    resolved_cnt = agent_brain.decay_stale_memories(dev, latest_report_id=80)
+    assert resolved_cnt == 1
+    refreshed = db.get_agent_memory_by_id(m_hyp["id"])
+    assert refreshed["status"] == "resolved"
+

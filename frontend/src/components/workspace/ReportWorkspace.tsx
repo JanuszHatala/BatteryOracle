@@ -18,11 +18,8 @@ interface ReportWorkspaceProps {
   nightEndHour?: number;
   activeScope?: AnalysisScope;
   onScopeChange?: (scope: AnalysisScope) => void;
-  chatEnterMode?: 'newline' | 'send';
-  onChangeEnterMode?: (mode: 'newline' | 'send') => void;
-  initialOpenArtifactId?: number | null;
-  onClearInitialArtifact?: () => void;
-  onInspectBrain?: (deviceKey?: string) => void;
+  onCustomWindowChange?: (start?: string, end?: string) => void;
+  onOpenInCanvas?: (artifactId?: number | null) => void;
 }
 
 export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
@@ -32,11 +29,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   nightEndHour = 7,
   activeScope,
   onScopeChange,
-  chatEnterMode,
-  onChangeEnterMode,
-  initialOpenArtifactId,
-  onClearInitialArtifact,
-  onInspectBrain
+  onCustomWindowChange,
+  onOpenInCanvas
 }) => {
   const { showError } = useDialog();
   const [internalScope, setInternalScope] = useState<AnalysisScope>('all');
@@ -55,6 +49,10 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
     setCustomStart(undefined);
     setCustomEnd(undefined);
   }, [report.id]);
+
+  useEffect(() => {
+    onCustomWindowChange?.(customStart, customEnd);
+  }, [customStart, customEnd, onCustomWindowChange]);
 
   // Load telemetry when report or scope changes
   const fetchTelemetry = useCallback(async (selectedScope: AnalysisScope, startIso?: string, endIso?: string) => {
@@ -272,8 +270,6 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
 
       {/* AI Diagnostic Summary Card */}
       <DiagnosisCard
-        reportId={report.id}
-        deviceInfo={report.device_info}
         diagnosisMarkdown={
           report.analyses?.[scope]?.text ||
           (scope === 'all' ? report.initial_analysis : undefined)
@@ -281,21 +277,11 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         analysisMode={report.analyses?.[scope]?.mode}
         artifactId={report.analyses?.[scope]?.artifact_id}
         artifactVersion={report.analyses?.[scope]?.version}
-        initialOpenArtifactId={initialOpenArtifactId}
-        onClearInitialArtifact={onClearInitialArtifact}
-        chatEnterMode={chatEnterMode}
-        onChangeEnterMode={onChangeEnterMode}
         isDiagnosing={isDiagnosing}
         onDiagnose={handleDiagnose}
         onExportMarkdown={handleExportMarkdown}
-        onInvestigationCompleted={() => {
-          onRefreshReport();
-          fetchTelemetry(scope, customStart, customEnd);
-        }}
+        onOpenInCanvas={onOpenInCanvas}
         scope={scope}
-        customStart={customStart}
-        customEnd={customEnd}
-        onInspectBrain={onInspectBrain}
       />
 
       {/* Edit Report Name & Description Modal */}

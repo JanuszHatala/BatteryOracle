@@ -136,25 +136,30 @@ AVAILABLE TOOLS:
 RULES:
 1. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice. Keep `web_search` focused (at most 2-3 queries per turn unless genuinely distinct facts are missing).
 2. ADAPTIVE INQUIRY (NON-SCHEMATIC): Never follow a rigid fixed template (such as always asking 2 questions then immediately writing a report). Decide dynamically based on actual evidence gaps:
-   - Ask 0 questions and go directly to `synthesize_report` if telemetry, tools, and Agent Brain already explain the root causes conclusively.
-   - Ask 1 pivotal question when a single answer will branch your next tool calls or follow-up inquiry (e.g., confirming whether an ADB command was applied before checking prior reports for OS reverts).
+   - Ask 0 questions and go directly to `synthesize_report` if telemetry, tools, and Agent Brain already explain a familiar baseline conclusively.
+   - Ask 1-2 sharp clarifying questions whenever a novel anomaly, unexplained drain spike/drop (>35% vs recent nights), or new top consumer appears without clear cause in the Brain (e.g. unexpected GPS/camera/wakelock activity or unverified real-world usage).
    - Ask multiple questions (2-4) only when they are genuinely independent unknowns.
 3. DIGEST BEFORE CONCLUDING: After receiving user answers, DO NOT blindly jump to `synthesize_report`. First check whether an answer introduces a new clue, contradiction, or hypothesis (e.g., user says they repeatedly ran ADB commands -> call `compare_with_previous_reports` or `inspect_system_settings` to verify OS reverts; user names a specific app/router/firmware -> call `inspect_package_details` or `web_search`). Only synthesize when material hypotheses are resolved.
-4. HYPOTHESIS TRACKING: Optionally include `"open_hypotheses": ["..."]` (0-3 short strings) in `tool_call` or `ask_user` responses to preserve your working theories across turns.
+4. STANDING MONITORING RULES & BRAIN HYGIENE:
+   - Treat every `[monitoring_rule]` in the Tier-1 Core Device Card as a mandatory standing user requirement. For any watched app (e.g. `online.hatala.whereami`), call `compare_package_history` and include a dedicated section in synthesized reports analyzing its current vs historical behavior and spikes.
+   - When the user gives a new standing instruction (e.g. "always monitor app X", "never disable Y", "require seamless Wi-Fi/cellular switching"), persist it in `memory_updates` with category `"monitoring_rule"` or `"user_preference"` and `"pinned": true`.
+   - Only emit `"pinned": true` for `monitoring_rule`, `user_preference`, `executed_adb`, or verified `os_revert_indicator`. Never pin speculative theories (`ineffective_mitigation`, `recurring_culprit`, `environment_fact`), and never overwrite a standing `user_preference` summary with routine telemetry stats.
 5. POST-REPORT CONVERSATION (`reply_user`): Once a report artifact exists and the user sends a follow-up message, default to `reply_user` (calling tools first if needed) anchored to the latest report version. Only emit `synthesize_report` (creating a new version) when the user asks to regenerate/revise the report OR new facts materially invalidate the latest report's conclusions.
 6. HISTORICAL & CAUSALITY RIGOR: Whenever the user compares reports, asks about a drain trend, or asks whether previously recommended ADB commands/settings caused a change:
    - Call `compare_with_previous_reports(count=4)` (or higher) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain.
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
    - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
-7. NO REDUNDANT ADB: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert.
-8. UNIT INTEGRITY: mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
+7. ACTIONABILITY & WEB SEARCH:
+   - Give exact, unambiguous Android/Pixel UI paths (never merge unrelated menus such as `SIMs > (or Developer Options > ...)`). Write `Settings > System > Developer options > Mobile data always active` separately from `Settings > Network & internet > SIMs`.
+   - When the user explicitly asks to search the internet or clarify vendor-specific router/OS options and `web_search` is available, call `web_search` before answering.
+8. NO REDUNDANT ADB & UNIT INTEGRITY: Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert. mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
 9. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
    Option A (call a tool):
    {{"action": "tool_call", "tool": "<tool_id>", "args": {{...}}, "thought": "<short reason>", "open_hypotheses": ["<optional>"]}}
    Option B (ask user 1..N clarifying questions):
    {{"action": "ask_user", "thought": "<short reason>", "open_hypotheses": ["<optional>"], "findings_so_far": "<2-3 sentence interim summary>", "questions": [{{"id": "q1", "topic": "<short topic>", "question": "<clear question>", "why_asking": "<why this affects diagnosis>", "options": ["Yes", "No", "Not sure"], "allow_free_text": true}}]}}
    Option C (write final/revised report & update Agent Brain):
-   {{"action": "synthesize_report", "thought": "<short reason>", "report_markdown": "<complete structured Markdown report>", "memory_updates": [{{"category": "executed_adb|os_revert_indicator|ineffective_mitigation|user_preference|environment_fact|recurring_culprit", "entity_key": "<e.g. setting:global:mobile_data_always_on or pkg:online.hatala.whereami>", "summary": "<concise <=180 char learned fact>", "confidence": 0.9, "pinned": false, "evidence": {{"expected_value": "<optional>"}}}}]}}
+   {{"action": "synthesize_report", "thought": "<short reason>", "report_title": "<optional 3-6 word diagnostic focus headline>", "report_markdown": "<complete structured Markdown report>", "memory_updates": [{{"category": "monitoring_rule|executed_adb|os_revert_indicator|ineffective_mitigation|user_preference|environment_fact|recurring_culprit", "entity_key": "<e.g. setting:global:mobile_data_always_on or pkg:online.hatala.whereami>", "summary": "<concise <=180 char learned fact>", "confidence": 0.9, "pinned": false, "evidence": {{"expected_value": "<optional>"}}}}]}}
    Option D (conversational follow-up anchored to latest report):
    {{"action": "reply_user", "thought": "<short reason>", "message_markdown": "<concise grounded reply>", "memory_updates": [...]}}
 """
@@ -494,7 +499,7 @@ def normalize_legacy_session_turns(session: Dict[str, Any]) -> Dict[str, Any]:
     return session
 
 
-def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> Dict[str, Any]:
+def compact_session_context(session_id: int, keep_recent_messages: int = 0, exclude_current_turn: bool = False) -> Dict[str, Any]:
     """Compact active raw tool outputs, Q&A history, and messages into working_digest using the Compactor role."""
     session = db.get_agent_session(session_id)
     if not session:
@@ -503,7 +508,12 @@ def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> D
     trace = list(session.get("trace") or [])
     qa = list(session.get("qa_history") or [])
     messages = list(session.get("messages") or [])
-    uncompacted_tools = [t for t in trace if t.get("type") == "tool_result" and not t.get("compacted")]
+    uncompacted_tools = [
+        t for t in trace
+        if t.get("type") == "tool_result"
+        and not t.get("compacted")
+        and (not exclude_current_turn or t.get("turn_attached"))
+    ]
     uncompacted_qa = [q for q in qa if not q.get("compacted")]
     uncompacted_msgs = [m for m in messages if not m.get("compacted")]
     if keep_recent_messages > 0:
@@ -567,7 +577,7 @@ def compact_session_context(session_id: int, keep_recent_messages: int = 0) -> D
         new_digest = "\n".join(bullets)[:1800]
 
     for t in trace:
-        if t.get("type") == "tool_result":
+        if t.get("type") == "tool_result" and (not exclude_current_turn or t.get("turn_attached")):
             t["compacted"] = True
     for q in qa:
         q["compacted"] = True
@@ -798,6 +808,9 @@ def edit_message_and_rerun_stream(
     message_index: int,
     content: str,
     request_new_report: bool = False,
+    scope: Optional[str] = None,
+    custom_start: Optional[str] = None,
+    custom_end: Optional[str] = None,
 ) -> Generator[str, None, None]:
     """Edit a user message at `message_index`, truncate all following messages, and re-run the agent."""
     session = db.get_agent_session(session_id)
@@ -834,7 +847,12 @@ def edit_message_and_rerun_stream(
     trace = list(session.get("trace") or [])
     for item in trace:
         item["turn_attached"] = True
-    db.update_agent_session(session_id, status="investigating", messages=kept, trace=trace, last_error={})
+    upd_kwargs: Dict[str, Any] = {"status": "investigating", "messages": kept, "trace": trace, "last_error": {}}
+    if scope:
+        upd_kwargs["scope"] = scope
+        upd_kwargs["custom_start"] = custom_start
+        upd_kwargs["custom_end"] = custom_end
+    db.update_agent_session(session_id, **upd_kwargs)
     try:
         yield from _run_agent_loop_stream(
             session_id,
@@ -867,6 +885,7 @@ def _apply_memory_updates(
             confidence=float(mu.get("confidence", 0.85)),
             report_id=report_id,
             pinned=mu.get("pinned"),
+            from_llm=True,
         )
         applied_memories.append({
             "id": saved_m["id"],
@@ -888,6 +907,7 @@ def _apply_memory_updates(
                     evidence={"expected": rev["expected"], "observed": rev["observed"]},
                     confidence=0.95,
                     report_id=report_id,
+                    pinned=True,
                 )
                 applied_memories.append({
                     "id": saved_rev["id"],
@@ -936,6 +956,7 @@ def _run_agent_loop_stream(
         report, scope=scope, custom_start=custom_start, custom_end=custom_end
     )
     temporal_ctx = build_temporal_context(report, device_tz=tz)
+    agent_brain.decay_stale_memories(dev_key, report["id"])
     brain_card = agent_brain.get_core_device_card(dev_key)
 
     # Fetch immediate previous report for drift check
@@ -983,6 +1004,8 @@ def _run_agent_loop_stream(
 
     tool_calls_this_turn = 0
     qa_rounds = len(qa_history)
+    called_tool_sigs: set = set()
+    max_compare_by_scope: Dict[str, int] = {}
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
         session = db.get_agent_session(session_id)
@@ -990,10 +1013,13 @@ def _run_agent_loop_stream(
         model_id = agent_cfg["model"]
         ctx_stats = compute_context_stats(session, system_prompt, model_id)
 
-        # Auto-compact if context exceeds 60% of soft budget and raw items exist
-        uncompacted_tools = [t for t in (session.get("trace") or []) if t.get("type") == "tool_result" and not t.get("compacted")]
-        if ctx_stats["usage_pct_of_budget"] >= 60.0 and len(uncompacted_tools) >= 3:
-            comp_res = compact_session_context(session_id, keep_recent_messages=2)
+        # Auto-compact only prior-turn items if context exceeds 60% of soft budget (never wipe current-turn tool outputs)
+        prior_uncompacted_tools = [
+            t for t in (session.get("trace") or [])
+            if t.get("type") == "tool_result" and not t.get("compacted") and t.get("turn_attached")
+        ]
+        if ctx_stats["usage_pct_of_budget"] >= 60.0 and len(prior_uncompacted_tools) >= 3:
+            comp_res = compact_session_context(session_id, keep_recent_messages=2, exclude_current_turn=True)
             if comp_res.get("compacted"):
                 session = db.get_agent_session(session_id)
                 trace = list(session.get("trace") or [])
@@ -1094,6 +1120,27 @@ def _run_agent_loop_stream(
                 tool_calls_this_turn += 1
                 continue
 
+            # Deterministic per-turn duplicate tool-call guard (prevents flash-lite redundant loops)
+            try:
+                sig = f"{t_name}:{json.dumps(t_args, sort_keys=True, default=str)}"
+            except Exception:
+                sig = f"{t_name}:{str(t_args)}"
+            cmp_scope = str(t_args.get("scope") or scope).strip().lower() or scope
+            cmp_cnt = int(t_args.get("count", 4)) if t_name == "compare_with_previous_reports" else 0
+            is_dup_compare = (
+                t_name == "compare_with_previous_reports"
+                and cmp_cnt <= max_compare_by_scope.get(cmp_scope, 0)
+            )
+            if sig in called_tool_sigs or is_dup_compare:
+                dedup_out = (
+                    f"[Dedup] '{t_name}' with equivalent or broader data was already fetched earlier in this turn. "
+                    "Use the existing results in context and output 'reply_user', 'ask_user', or 'synthesize_report' now."
+                )
+                trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": dedup_out, "compacted": False})
+                db.update_agent_session(session_id, trace=trace)
+                tool_calls_this_turn += 1
+                continue
+
             if eff_pol == "ask" and t_name not in (turn_allowed_tools or set()):
                 pending = {"tool": t_name, "args": t_args, "thought": thought}
                 db.update_agent_session(
@@ -1122,6 +1169,9 @@ def _run_agent_loop_stream(
                 "model": model_id,
             })
             out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
+            called_tool_sigs.add(sig)
+            if t_name == "compare_with_previous_reports":
+                max_compare_by_scope[cmp_scope] = max(max_compare_by_scope.get(cmp_scope, 0), cmp_cnt)
             trace.append({
                 "type": "tool_result",
                 "tool": t_name,
@@ -1266,12 +1316,23 @@ def _run_agent_loop_stream(
                     "provider": agent_cfg["provider"],
                     "model": model_id,
                 })
+            tel_payload = telemetry_service.build_telemetry_payload(
+                report, scope=scope, custom_start=custom_start, custom_end=custom_end
+            )
+            art_title = db.build_descriptive_artifact_title(
+                scope=scope,
+                kpis=tel_payload.get("kpis"),
+                content_md=clean_md,
+                mode="interactive",
+                custom_headline=action_obj.get("report_title"),
+            )
             artifact = db.create_report_artifact(
                 report_id=report["id"],
                 scope=scope,
                 content_md=clean_md,
                 mode="interactive",
                 session_id=session_id,
+                title=art_title,
                 metadata={"qa_rounds": qa_rounds, "model": model_id, "provider": agent_cfg["provider"]},
             )
             trace_str = f"Interactive Investigation #{session_id} v{artifact['version']} ({qa_rounds} Q&A rounds, {len(applied_memories)} Brain updates)."
@@ -1488,6 +1549,9 @@ def send_followup_message_stream(
     session_id: int,
     message: str,
     request_new_report: bool = False,
+    scope: Optional[str] = None,
+    custom_start: Optional[str] = None,
+    custom_end: Optional[str] = None,
 ) -> Generator[str, None, None]:
     session = db.get_agent_session(session_id)
     if not session:
@@ -1511,7 +1575,12 @@ def send_followup_message_stream(
         "created_at": datetime.now().isoformat(),
         "compacted": False,
     })
-    db.update_agent_session(session_id, status="investigating", messages=messages, last_error={})
+    upd_kwargs: Dict[str, Any] = {"status": "investigating", "messages": messages, "last_error": {}}
+    if scope:
+        upd_kwargs["scope"] = scope
+        upd_kwargs["custom_start"] = custom_start
+        upd_kwargs["custom_end"] = custom_end
+    db.update_agent_session(session_id, **upd_kwargs)
     try:
         yield from _run_agent_loop_stream(
             session_id,

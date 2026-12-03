@@ -12,6 +12,7 @@ MAX_ACTIVE_MEMORIES_BEFORE_COMPACT = 40
 
 
 VALID_CATEGORIES = (
+    "monitoring_rule",
     "executed_adb",
     "os_revert_indicator",
     "ineffective_mitigation",
@@ -19,6 +20,10 @@ VALID_CATEGORIES = (
     "environment_fact",
     "recurring_culprit",
 )
+
+AUTO_PIN_ALLOWED_CATEGORIES = {"monitoring_rule", "user_preference", "executed_adb", "os_revert_indicator"}
+PROTECTED_SUMMARY_CATEGORIES = {"monitoring_rule", "user_preference"}
+STALE_ANALYTICAL_REPORT_GAP = 5
 
 
 def normalize_device_key(device_info: str) -> str:
@@ -59,12 +64,13 @@ def rebuild_core_device_card(device_key: str) -> Dict[str, Any]:
         }
 
     priority_order = {
-        "user_preference": 0,
-        "os_revert_indicator": 1,
-        "executed_adb": 2,
-        "ineffective_mitigation": 3,
-        "environment_fact": 4,
-        "recurring_culprit": 5,
+        "monitoring_rule": 0,
+        "user_preference": 1,
+        "os_revert_indicator": 2,
+        "executed_adb": 3,
+        "ineffective_mitigation": 4,
+        "environment_fact": 5,
+        "recurring_culprit": 6,
     }
 
     sorted_mems = sorted(
@@ -136,11 +142,19 @@ def upsert_memory(
     report_id: Optional[int] = None,
     pinned: Optional[bool] = None,
     status: str = "active",
+    from_llm: bool = False,
 ) -> Dict[str, Any]:
     """Insert or deduplicate-update a Tier-2 memory entry and refresh the Tier-1 Core Device Card."""
     clean_cat = category if category in VALID_CATEGORIES else "environment_fact"
     clean_entity = (entity_key or "general").strip()[:160]
     clean_summary = (summary or "").strip()[:320]
+    eff_pinned = pinned
+    if from_llm:
+        if clean_cat == "monitoring_rule":
+            eff_pinned = True
+        elif clean_cat not in AUTO_PIN_ALLOWED_CATEGORIES:
+            eff_pinned = False
+
     row = db.upsert_agent_memory_row(
         device_key=device_key,
         category=clean_cat,
@@ -149,11 +163,32 @@ def upsert_memory(
         evidence=evidence or {},
         status=status,
         confidence=confidence,
-        pinned=pinned,
+        pinned=eff_pinned,
         report_id=report_id,
+        protect_pinned_summary=(from_llm and clean_cat in PROTECTED_SUMMARY_CATEGORIES),
     )
     rebuild_core_device_card(device_key)
     return row
+
+
+def decay_stale_memories(device_key: str, latest_report_id: Optional[int]) -> int:
+    """Resolve unpinned analytical memories (ineffective_mitigation, recurring_culprit) unseen for >5 reports."""
+    if not latest_report_id:
+        return 0
+    memories = db.list_agent_memory(device_key=device_key, status="active")
+    resolved = 0
+    for m in memories:
+        if m.get("pinned"):
+            continue
+        if m.get("category") not in ("ineffective_mitigation", "recurring_culprit"):
+            continue
+        last_id = m.get("last_seen_report_id")
+        if last_id and (int(latest_report_id) - int(last_id)) > STALE_ANALYTICAL_REPORT_GAP:
+            db.update_agent_memory_row(m["id"], status="resolved")
+            resolved += 1
+    if resolved > 0:
+        rebuild_core_device_card(device_key)
+    return resolved
 
 
 def search_brain(
@@ -339,6 +374,9 @@ def compact_brain(device_key: str, force: bool = False, latest_report_id: Option
 
     if latest_report_id is None and memories:
         latest_report_id = max((m.get("last_seen_report_id") or 0) for m in memories)
+
+    archived_count += decay_stale_memories(device_key, latest_report_id)
+    memories = db.list_agent_memory(device_key=device_key, status="active")
 
     # 1. Deterministic staleness archival: unpinned memories unseen for > 30 reports
     for m in memories:

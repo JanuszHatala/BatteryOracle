@@ -179,6 +179,7 @@ class SettingsResponse(BaseModel):
     chat_enter_mode: str = "newline"
     app_theme: str = "dark"
     auto_diagnose_on_import: bool = False
+    auto_start_agent: bool = False
     active_llm_provider: str = "Google Gemini"
     active_llm_model: str = "gemini/gemini-3.8-flash"
     llm_api_key: str = ""
@@ -207,6 +208,7 @@ class SettingsUpdateRequest(BaseModel):
     chat_enter_mode: Optional[str] = None
     app_theme: Optional[str] = None
     auto_diagnose_on_import: Optional[bool] = None
+    auto_start_agent: Optional[bool] = None
     sidebar_collapsed: Optional[bool] = None
     sidebar_width: Optional[int] = None
     active_llm_provider: Optional[str] = None
@@ -436,11 +438,17 @@ class AgentApproveToolRequest(BaseModel):
 class AgentFollowupMessageRequest(BaseModel):
     message: str
     request_new_report: bool = False
+    scope: Optional[str] = None
+    custom_start: Optional[str] = None
+    custom_end: Optional[str] = None
 
 
 class AgentEditMessageRequest(BaseModel):
     content: str
     request_new_report: bool = False
+    scope: Optional[str] = None
+    custom_start: Optional[str] = None
+    custom_end: Optional[str] = None
 
 
 class BrainMemoryCreateRequest(BaseModel):

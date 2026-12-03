@@ -771,4 +771,124 @@ def test_compare_with_previous_reports_returns_all_ten_without_truncating_table(
         assert f"R#{rid} [2026-11-{idx:02d} 07:{idx:02d}]" in out
 
 
+def test_compare_package_history_and_get_scope_telemetry():
+    r1_id = db.save_report(
+        file_hash="pkg_hist_1",
+        filename="20261130_bugreport.zip",
+        custom_name="Day 1",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 11 30 11 39 33",
+        device_info="Google Blazer | Android 16",
+        summary_text="Estimated Power Use:\n",
+        chart_df=pd.DataFrame({"Component": ["Whereami"], "mAh": [314.0]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-11-29 22:00:00", "2026-11-30 06:00:00"]),
+            "Level": [91, 69],
+            "Screen": ["off", "off"],
+            "Charging": ["no", "no"],
+        }),
+        config_snapshot={"source": "bugreport", "doze": {"whitelist_user_apps": ["online.hatala.whereami"]}, "appops": {"packages": {}}},
+        structured_telemetry={
+            "apps": [{"uid": "u0a200", "package": "online.hatala.whereami", "friendly": "Whereami", "total_mah": 314.0, "screen_off_mah": 200.0, "fgs_mah": 105.0, "bg_mah": 109.0, "fg_mah": 0.0, "cached_mah": 0.0}],
+            "partial_wakelocks": [{"package": "online.hatala.whereami", "uid": "u0a200", "tag": "WhereAmI:MotionBurst", "duration_str": "1h 12m", "count": 40}],
+        },
+    )
+    r2_id = db.save_report(
+        file_hash="pkg_hist_2",
+        filename="20261201_bugreport.zip",
+        custom_name="Day 2",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 01 20 13 09",
+        device_info="Google Blazer | Android 16",
+        summary_text="Estimated Power Use:\n",
+        chart_df=pd.DataFrame({"Component": ["Whereami"], "mAh": [0.9]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-11-30 22:00:00", "2026-12-01 06:00:00", "2026-12-01 12:00:00"]),
+            "Level": [89, 67, 55],
+            "Screen": ["off", "off", "on"],
+            "Charging": ["no", "no", "no"],
+        }),
+        config_snapshot={"source": "bugreport", "doze": {"whitelist_user_apps": ["online.hatala.whereami"]}, "appops": {"packages": {}}},
+        structured_telemetry={
+            "apps": [{"uid": "u0a200", "package": "online.hatala.whereami", "friendly": "Whereami", "total_mah": 0.9, "screen_off_mah": 0.85, "fgs_mah": 0.0, "bg_mah": 0.9, "fg_mah": 0.0, "cached_mah": 0.0}],
+            "partial_wakelocks": [],
+        },
+    )
+    r2 = db.get_report_by_id(r2_id)
+    hist_out = agent_tools.execute_tool("compare_package_history", {"package_or_uid": "whereami", "count": 5}, r2, scope="night")
+    assert f"CURRENT R#{r2_id}" in hist_out
+    assert f"R#{r1_id}" in hist_out
+    assert "total=314.00mAh" in hist_out
+    assert "total=0.90mAh" in hist_out
+    assert "WhereAmI:MotionBurst" in hist_out
+
+    scope_out = agent_tools.execute_tool("get_scope_telemetry", {"scope": "all"}, r2, scope="night")
+    assert f"[Scope Telemetry R#{r2_id} (all)]" in scope_out
+    assert "Drop: 34%" in scope_out
+
+
+def test_mid_turn_compaction_preserves_current_turn_and_tool_dedup(monkeypatch):
+    rid = _seed_report()
+    sess = db.create_agent_session(rid, scope="night")
+    sid = sess["id"]
+    # Seed 3 prior-turn tool results so exclude_current_turn=True only touches prior turns
+    db.update_agent_session(
+        sid,
+        trace=[
+            {"type": "tool_result", "tool": "inspect_system_settings", "args": {}, "output": "old1", "turn_attached": True, "compacted": False},
+            {"type": "tool_result", "tool": "inspect_system_settings", "args": {}, "output": "old2", "turn_attached": True, "compacted": False},
+            {"type": "tool_result", "tool": "inspect_package_details", "args": {"package_or_uid": "gms"}, "output": "cur_turn_keep", "turn_attached": False, "compacted": False},
+        ],
+    )
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: "Prior digest summary.")
+    res = agent_service.compact_session_context(sid, keep_recent_messages=0, exclude_current_turn=True)
+    assert res["compacted"] is True
+    sess_after = db.get_agent_session(sid)
+    cur_items = [t for t in sess_after["trace"] if t.get("output") == "cur_turn_keep"]
+    assert len(cur_items) == 1 and cur_items[0]["compacted"] is False
+
+    # Verify duplicate compare_with_previous_reports calls in the same turn are deduplicated
+    calls = []
+    responses = [
+        json.dumps({"action": "tool_call", "tool": "compare_with_previous_reports", "args": {"count": 4}, "thought": "First fetch"}),
+        json.dumps({"action": "tool_call", "tool": "compare_with_previous_reports", "args": {"count": 4}, "thought": "Duplicate fetch"}),
+        json.dumps({"action": "synthesize_report", "report_title": "Test Title", "report_markdown": "## Summary\nDone.", "memory_updates": []}),
+    ]
+
+    def fake_llm(*args, **kwargs):
+        return responses.pop(0)
+
+    orig_exec = agent_tools.execute_tool
+
+    def spy_exec(tid, targs, rep, **kw):
+        calls.append(tid)
+        return orig_exec(tid, targs, rep, **kw)
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+    monkeypatch.setattr(agent_tools, "execute_tool", spy_exec)
+    list(agent_service.start_investigation_stream(rid, scope="night"))
+    assert calls.count("compare_with_previous_reports") == 1
+
+
+def test_descriptive_artifact_title_and_no_duplicate_v1_seeding():
+    rid = _seed_report()
+    title = db.build_descriptive_artifact_title(
+        scope="night",
+        kpis={"rate_per_hr": 2.5, "drop_pct": 20},
+        content_md="# 1. Executive Summary\n## Wi-Fi Wakeups & GPS Spike\nDetails",
+        mode="interactive",
+    )
+    assert title == "Night Drain (2.50%/hr, -20%) · Wi-Fi Wakeups & GPS Spike"
+
+    # Seeding twice is strictly idempotent and never duplicates v1
+    db.update_report_analysis(rid, "## Diagnosis\nTest analysis.", "trace", "2026-12-03 10:00:00", scope="all", meta={"mode": "one_shot"})
+    db.ensure_legacy_artifacts_seeded(rid)
+    db.ensure_legacy_artifacts_seeded(rid)
+    arts = db.list_report_artifacts(rid, scope="all")
+    assert len(arts) == 1
+
+
+
 

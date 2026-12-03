@@ -639,7 +639,7 @@ export const api = {
 
   sendAgentFollowupStream: async (
     sessionId: number,
-    payload: { message: string; request_new_report?: boolean },
+    payload: { message: string; request_new_report?: boolean; scope?: string; custom_start?: string; custom_end?: string },
     onEvent: (event: AgentStreamEvent) => void
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/message`, {
@@ -760,7 +760,7 @@ export const api = {
   editAgentMessageAndRerunStream: async (
     sessionId: number,
     messageIndex: number,
-    payload: { content: string; request_new_report?: boolean },
+    payload: { content: string; request_new_report?: boolean; scope?: string; custom_start?: string; custom_end?: string },
     onEvent: (event: AgentStreamEvent) => void
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/messages/${messageIndex}`, {

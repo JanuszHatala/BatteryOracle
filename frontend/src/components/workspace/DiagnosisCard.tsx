@@ -1,30 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
-import { Sparkles, RefreshCw, FileText, Download, Bot, ExternalLink } from 'lucide-react';
+import { Sparkles, RefreshCw, FileText, Download, ExternalLink } from 'lucide-react';
 import { MarkdownView } from '../ui/MarkdownView';
-import { InteractiveInvestigationPanel } from './InteractiveInvestigationPanel';
 import { useTheme } from '../ui/ThemeContext';
 
 interface DiagnosisCardProps {
-  reportId: number;
-  deviceInfo?: string;
   diagnosisMarkdown?: string;
   analysisMode?: 'one_shot' | 'interactive';
   artifactId?: number | null;
   artifactVersion?: number | null;
-  initialOpenArtifactId?: number | null;
-  onClearInitialArtifact?: () => void;
   isDiagnosing: boolean;
   onDiagnose: () => void;
   onExportMarkdown: () => void;
-  onInvestigationCompleted: () => void;
+  onOpenInCanvas?: (artifactId?: number | null) => void;
   scope?: string;
-  customStart?: string;
-  customEnd?: string;
-  chatEnterMode?: 'newline' | 'send';
-  onChangeEnterMode?: (mode: 'newline' | 'send') => void;
-  onInspectBrain?: (deviceKey?: string) => void;
 }
 
 const SCOPE_LABELS: Record<string, string> = {
@@ -35,43 +25,18 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
-  reportId,
-  deviceInfo,
   diagnosisMarkdown,
   analysisMode,
   artifactId,
   artifactVersion,
-  initialOpenArtifactId,
-  onClearInitialArtifact,
   isDiagnosing,
   onDiagnose,
   onExportMarkdown,
-  onInvestigationCompleted,
-  scope = 'all',
-  customStart,
-  customEnd,
-  chatEnterMode,
-  onChangeEnterMode,
-  onInspectBrain
+  onOpenInCanvas,
+  scope = 'all'
 }) => {
   const { theme } = useTheme();
   const scopeLabel = SCOPE_LABELS[scope] || scope;
-  const [showInteractive, setShowInteractive] = useState(Boolean(initialOpenArtifactId));
-  const [requestedArtifactId, setRequestedArtifactId] = useState<number | null>(initialOpenArtifactId || null);
-
-  useEffect(() => {
-    if (initialOpenArtifactId) {
-      setRequestedArtifactId(initialOpenArtifactId);
-      setShowInteractive(true);
-    }
-  }, [initialOpenArtifactId]);
-
-  const handleOpenCanvas = () => {
-    if (artifactId) {
-      setRequestedArtifactId(artifactId);
-    }
-    setShowInteractive(true);
-  };
 
   return (
     <Card className="p-5 flex flex-col space-y-4">
@@ -93,14 +58,14 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!showInteractive && diagnosisMarkdown && artifactId && (
+          {diagnosisMarkdown && artifactId && onOpenInCanvas && (
             <Button
               variant="outline"
               size="sm"
-              onClick={handleOpenCanvas}
+              onClick={() => onOpenInCanvas(artifactId)}
             >
               <ExternalLink className="w-4 h-4 mr-1.5 text-indigo-400" />
-              Open Canvas
+              Open in Canvas
             </Button>
           )}
           <Button
@@ -110,15 +75,6 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
           >
             <Download className="w-4 h-4 mr-1.5" />
             Export Markdown
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowInteractive((v) => !v)}
-            disabled={isDiagnosing}
-          >
-            <Bot className="w-4 h-4 mr-1.5 text-indigo-400" />
-            {showInteractive ? 'Hide Investigation' : 'Interactive Investigation'}
           </Button>
           <Button
             variant="primary"
@@ -132,47 +88,25 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
         </div>
       </div>
 
-      {showInteractive ? (
-        <InteractiveInvestigationPanel
-          reportId={reportId}
-          deviceInfo={deviceInfo}
-          scope={scope}
-          customStart={customStart}
-          customEnd={customEnd}
-          chatEnterMode={chatEnterMode}
-          onChangeEnterMode={onChangeEnterMode}
-          initialArtifactId={requestedArtifactId}
-          onClearInitialArtifact={() => {
-            setRequestedArtifactId(null);
-            onClearInitialArtifact?.();
-          }}
-          onCompleted={() => {
-            onInvestigationCompleted();
-          }}
-          onClose={() => setShowInteractive(false)}
-          onInspectBrain={onInspectBrain}
-        />
-      ) : (
-        <div className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-sm max-w-none text-slate-300`}>
-          {isDiagnosing ? (
-            <div className="py-12 flex flex-col items-center justify-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
-              <p className="text-sm text-slate-400">
-                Generating deep battery telemetry diagnosis for {scopeLabel} with LLM...
-              </p>
-            </div>
-          ) : diagnosisMarkdown ? (
-            <MarkdownView content={diagnosisMarkdown} />
-          ) : (
-            <div className="py-8 flex flex-col items-center justify-center text-center space-y-2">
-              <FileText className="w-8 h-8 text-slate-600" />
-              <p className="text-sm text-slate-400">
-                No diagnosis generated for {scopeLabel} yet. Click "One-Shot Diagnosis" or "Interactive Investigation" above.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
+      <div className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-sm max-w-none text-slate-300`}>
+        {isDiagnosing ? (
+          <div className="py-12 flex flex-col items-center justify-center space-y-3">
+            <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+            <p className="text-sm text-slate-400">
+              Generating deep battery telemetry diagnosis for {scopeLabel} with LLM...
+            </p>
+          </div>
+        ) : diagnosisMarkdown ? (
+          <MarkdownView content={diagnosisMarkdown} />
+        ) : (
+          <div className="py-8 flex flex-col items-center justify-center text-center space-y-2">
+            <FileText className="w-8 h-8 text-slate-600" />
+            <p className="text-sm text-slate-400">
+              No diagnosis generated for {scopeLabel} yet. Click "One-Shot Diagnosis" above or start the Interactive Agent in the right pane.
+            </p>
+          </div>
+        )}
+      </div>
     </Card>
   );
 };

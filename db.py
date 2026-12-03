@@ -2,9 +2,12 @@ import os
 import sqlite3
 import json
 import io
+import threading
 from typing import Optional
 import pandas as pd
 from datetime import datetime
+
+_ARTIFACT_LOCK = threading.Lock()
 
 def _resolve_db_path() -> str:
     env_path = os.environ.get("BATTERY_ORACLE_DB_PATH")
@@ -1441,6 +1444,7 @@ def upsert_agent_memory_row(
     confidence=0.85,
     pinned=None,
     report_id=None,
+    protect_pinned_summary=False,
 ):
     conn = get_connection()
     cursor = conn.cursor()
@@ -1475,13 +1479,14 @@ def upsert_agent_memory_row(
         new_count = int(ex.get("occurrence_count", 1)) + 1
         new_pinned = int(ex.get("pinned", 0)) if pinned is None else (1 if pinned else 0)
         new_last_rep = report_id if report_id is not None else ex.get("last_seen_report_id")
+        final_summary = ex["summary"] if (protect_pinned_summary and int(ex.get("pinned", 0)) == 1 and ex.get("summary")) else summary
         cursor.execute("""
             UPDATE agent_memory
             SET summary = ?, evidence_json = ?, status = ?, confidence = ?,
                 occurrence_count = ?, pinned = ?, last_seen_report_id = ?, updated_at = ?
             WHERE id = ?
         """, (
-            summary, json.dumps(merged_ev, default=str), status, confidence,
+            final_summary, json.dumps(merged_ev, default=str), status, confidence,
             new_count, new_pinned, new_last_rep, now_str, ex["id"]
         ))
         mem_id = ex["id"]
@@ -1599,8 +1604,67 @@ def _deserialize_report_artifact(row_dict: dict) -> dict:
     return row_dict
 
 
+def build_descriptive_artifact_title(
+    scope: str,
+    kpis: Optional[dict] = None,
+    content_md: str = "",
+    mode: str = "interactive",
+    custom_headline: Optional[str] = None,
+) -> str:
+    """Build a concise, informative artifact title: '<Scope> (<Rate>/hr, -<Drop>%) · <Focus>'."""
+    scope_map = {
+        "all": "Full Timeline",
+        "night": "Night Drain",
+        "screen_off": "Screen Off",
+        "custom": "Custom Window",
+    }
+    norm_scope = (scope or "all").lower().strip()
+    scope_label = scope_map.get(norm_scope, norm_scope.title())
+
+    kpi_part = ""
+    if isinstance(kpis, dict) and kpis.get("rate_per_hr") is not None:
+        rate = float(kpis.get("rate_per_hr") or 0)
+        drop = kpis.get("drop_pct")
+        if drop is not None:
+            kpi_part = f" ({rate:.2f}%/hr, -{drop}%)"
+        else:
+            kpi_part = f" ({rate:.2f}%/hr)"
+
+    headline = (custom_headline or "").strip()
+    if not headline:
+        generic_prefixes = (
+            "executive summary",
+            "drain profile",
+            "batteryoracle diagnostic report",
+            "batteryoracle telemetry",
+            "1. executive summary",
+        )
+        for raw_line in (content_md or "").splitlines():
+            line = raw_line.strip()
+            if not line.startswith("#"):
+                continue
+            cand = line.lstrip("#").strip(" *`0123456789.:-")
+            # Strip leading emoji/non-alphanumeric symbols
+            while cand and not cand[0].isalnum():
+                cand = cand[1:].strip()
+            low = cand.lower()
+            if cand and not any(low.startswith(g) for g in generic_prefixes):
+                headline = cand[:56]
+                break
+
+    if not headline:
+        headline = "One-Shot Baseline" if mode == "one_shot" else "Agent Investigation"
+
+    return f"{scope_label}{kpi_part} · {headline}"[:120]
+
+
 def ensure_legacy_artifacts_seeded(report_id: int) -> None:
     """Seed v1 report_artifacts from existing analyses_json / initial_analysis if not yet seeded."""
+    with _ARTIFACT_LOCK:
+        _ensure_legacy_artifacts_seeded_locked(report_id)
+
+
+def _ensure_legacy_artifacts_seeded_locked(report_id: int) -> None:
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
@@ -1700,44 +1764,45 @@ def create_report_artifact(
     metadata: Optional[dict] = None,
 ) -> dict:
     norm_scope = (scope or "all").lower().strip()
-    ensure_legacy_artifacts_seeded(report_id)
+    with _ARTIFACT_LOCK:
+        _ensure_legacy_artifacts_seeded_locked(report_id)
 
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT COALESCE(MAX(version), 0) AS max_ver FROM report_artifacts WHERE report_id = ? AND scope = ?",
-        (report_id, norm_scope),
-    )
-    row = cursor.fetchone()
-    next_ver = int(row["max_ver"] if row else 0) + 1
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT COALESCE(MAX(version), 0) AS max_ver FROM report_artifacts WHERE report_id = ? AND scope = ?",
+            (report_id, norm_scope),
+        )
+        row = cursor.fetchone()
+        next_ver = int(row["max_ver"] if row else 0) + 1
 
-    extracted_title, snippet = _extract_artifact_title_and_snippet(content_md, norm_scope, next_ver)
-    final_title = (title or extracted_title)[:120]
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        extracted_title, snippet = _extract_artifact_title_and_snippet(content_md, norm_scope, next_ver)
+        final_title = (title or extracted_title)[:120]
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    cursor.execute(
-        """
-        INSERT INTO report_artifacts (
-            report_id, scope, version, title, mode, session_id,
-            content_md, summary_snippet, metadata_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            report_id,
-            norm_scope,
-            next_ver,
-            final_title,
-            mode or "interactive",
-            session_id,
-            content_md or "",
-            snippet,
-            json.dumps(metadata or {}, default=str),
-            now_str,
-        ),
-    )
-    aid = cursor.lastrowid
-    conn.commit()
-    conn.close()
+        cursor.execute(
+            """
+            INSERT INTO report_artifacts (
+                report_id, scope, version, title, mode, session_id,
+                content_md, summary_snippet, metadata_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                report_id,
+                norm_scope,
+                next_ver,
+                final_title,
+                mode or "interactive",
+                session_id,
+                content_md or "",
+                snippet,
+                json.dumps(metadata or {}, default=str),
+                now_str,
+            ),
+        )
+        aid = cursor.lastrowid
+        conn.commit()
+        conn.close()
     return get_report_artifact(aid)
 
 

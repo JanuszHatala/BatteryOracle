@@ -52,7 +52,25 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
         "category": "history",
         "requires_network": False,
         "default_policy": "auto",
-        "args_schema": {"count": "optional int (default 4, max 15)"},
+        "args_schema": {"count": "optional int (default 4, max 15)", "scope": "optional string (all|night|screen_off)"},
+    },
+    "compare_package_history": {
+        "id": "compare_package_history",
+        "name": "Compare Package History",
+        "description": "Compare a specific app/package's battery drain (total, screen-off, FGS, background mAh), AppOps, and top partial wakelock across the current and previous reports for this device.",
+        "category": "history",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {"package_or_uid": "string", "count": "optional int (default 7, max 15)"},
+    },
+    "get_scope_telemetry": {
+        "id": "get_scope_telemetry",
+        "name": "Get Scope Telemetry",
+        "description": "Inspect KPIs (drain rate, drop %, duration, screen-off rate, charging) and top 5 power consumers for any time scope (all, night, screen_off, custom) on the current or a previous report.",
+        "category": "telemetry",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {"scope": "string (all|night|screen_off|custom)", "report_id": "optional int (defaults to current report)"},
     },
     "search_brain": {
         "id": "search_brain",
@@ -285,7 +303,7 @@ def execute_tool(
 
         if len(lines) == 1:
             lines.append("No matching package/UID found in this report's telemetry or AppOps.")
-        return _cap_output("\n".join(lines))
+        return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "inspect_system_settings":
         keys_arg = args.get("keys")
@@ -312,7 +330,7 @@ def execute_tool(
             for k, v in sorted((settings.get(ns) or {}).items()):
                 if not filter_terms or any(t in k.lower() for t in filter_terms):
                     lines.append(f"{ns}.{k} = {v}")
-        return _cap_output("\n".join(lines))
+        return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "query_timeline_window":
         filter_text = str(args.get("filter_text") or "").lower().strip()
@@ -355,10 +373,13 @@ def execute_tool(
                 matched.append(f"{t_str[5:19]} L{ev.get('level')}: {', '.join(tokens[:4])}")
         lines = [f"[Timeline Events R#{target_report['id']} in {eff_scope} matching '{filter_text or 'ALL'}': {len(matched)} total]"]
         lines.extend(matched[:limit])
-        return _cap_output("\n".join(lines))
+        return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "compare_with_previous_reports":
         count = min(15, max(1, int(args.get("count", 4))))
+        eff_scope = str(args.get("scope") or scope).strip().lower() or scope
+        if eff_scope == "custom":
+            eff_scope = "night"
         cur_id = report["id"]
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         summaries = db.get_all_reports_summary()
@@ -389,7 +410,7 @@ def execute_tool(
             return f"{reason} ({w.get('count', 0)}x, {dur})"
 
         def _fmt_summary_line(rep: Dict[str, Any], is_current: bool = False) -> str:
-            payload = telemetry_service.build_telemetry_payload(rep, scope=scope)
+            payload = telemetry_service.build_telemetry_payload(rep, scope=eff_scope)
             k = payload.get("kpis") or {}
             ts_short = _fmt_short_ts(rep.get("timestamp_str", ""))
             tag = "CURRENT " if is_current else ""
@@ -410,7 +431,7 @@ def execute_tool(
             )
 
         def _fmt_detail_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
-            payload = telemetry_service.build_telemetry_payload(rep, scope=scope)
+            payload = telemetry_service.build_telemetry_payload(rep, scope=eff_scope)
             k = payload.get("kpis") or {}
             block = [
                 f"{label_prefix}: rate={k.get('rate_per_hr', 0):.2f}%/hr, drop={k.get('drop_pct', 0)}%, "
@@ -438,7 +459,7 @@ def execute_tool(
             return block
 
         # Tier 1: Compact 1-line summary for ALL requested reports first (never truncated)
-        lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key} ({scope})]"]
+        lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key} ({eff_scope})]"]
         lines.append(_fmt_summary_line(report, is_current=True))
         for pr in prev_reports:
             lines.append(_fmt_summary_line(pr, is_current=False))
@@ -460,6 +481,85 @@ def execute_tool(
 
         return _cap_output("\n".join(lines), limit=4200)
 
+    elif tool_id == "compare_package_history":
+        target = str(args.get("package_or_uid") or args.get("package") or "").strip().lower()
+        if not target:
+            return "Error: package_or_uid argument is required."
+        count = min(15, max(1, int(args.get("count", 7))))
+        cur_id = report["id"]
+        dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+        summaries = db.get_all_reports_summary()
+        prev_ids = [
+            s["id"] for s in summaries
+            if s["id"] < cur_id and agent_brain.normalize_device_key(s.get("device_info", "")) == dev_key
+        ][:count]
+        reps = [report] + [r for r in (db.get_report_by_id(pid) for pid in prev_ids) if r]
+
+        lines = [f"[Package History '{target}' across {len(reps)} reports for {dev_key}]"]
+        for idx_r, rep in enumerate(reps):
+            dt = agent_brain._parse_report_ts(rep.get("timestamp_str", ""))
+            ts_short = dt.strftime("%Y-%m-%d %H:%M") if dt else str(rep.get("timestamp_str") or "?")
+            st = rep.get("structured_telemetry") or {}
+            cfg = rep.get("config_snapshot") or {}
+            appops_pkgs = (cfg.get("appops") or {}).get("packages") or {}
+            wl_users = set((cfg.get("doze") or {}).get("whitelist_user_apps") or [])
+            matched_apps = [
+                a for a in (st.get("apps") or [])
+                if target in (a.get("package") or "").lower()
+                or target in (a.get("uid") or "").lower()
+                or target in (a.get("friendly") or "").lower()
+            ]
+            matched_pkgs = [p for p in appops_pkgs.keys() if target in p.lower()]
+            tag = "CURRENT " if idx_r == 0 else ""
+            if matched_apps:
+                a = matched_apps[0]
+                pkg_name = a.get("package") or (matched_pkgs[0] if matched_pkgs else "")
+                ops = appops_pkgs.get(pkg_name, {}) if pkg_name else {}
+                wl_flag = pkg_name in wl_users if pkg_name else False
+                wls = [
+                    w for w in (st.get("partial_wakelocks") or [])
+                    if target in (w.get("package") or "").lower()
+                    or target in (w.get("uid") or "").lower()
+                    or target in (w.get("tag") or "").lower()
+                ]
+                wl_str = f" | wl={wls[0]['tag']} ({wls[0]['duration_str']})" if wls else ""
+                lines.append(
+                    f"- {tag}R#{rep['id']} [{ts_short}]: total={a.get('total_mah', 0):.2f}mAh "
+                    f"(screen_off={a.get('screen_off_mah', 0):.2f}, fgs={a.get('fgs_mah', 0):.2f}, bg={a.get('bg_mah', 0):.2f}) "
+                    f"| DozeWL={wl_flag} | AppOps={json.dumps(ops)}{wl_str}"
+                )
+            else:
+                lines.append(f"- {tag}R#{rep['id']} [{ts_short}]: no significant drain recorded")
+        return _cap_output("\n".join(lines), limit=3200)
+
+    elif tool_id == "get_scope_telemetry":
+        eff_scope = str(args.get("scope") or scope).strip().lower()
+        if eff_scope not in ("all", "night", "screen_off", "custom"):
+            eff_scope = "night"
+        target_report, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        is_other = target_report.get("id") != report.get("id")
+        if is_other and eff_scope == "custom":
+            eff_scope = "night"
+        payload = telemetry_service.build_telemetry_payload(
+            target_report,
+            scope=eff_scope,
+            custom_start=None if is_other else custom_start,
+            custom_end=None if is_other else custom_end,
+        )
+        k = payload.get("kpis") or {}
+        lines = [
+            f"[Scope Telemetry R#{target_report['id']} ({eff_scope})]",
+            f"Window: {k.get('start_time')} -> {k.get('end_time')} ({k.get('duration_hrs')}h)",
+            f"Drain: {k.get('rate_per_hr', 0):.2f}%/hr | Drop: {k.get('drop_pct', 0)}% ({k.get('start_level')}%->{k.get('end_level')}%) | "
+            f"Screen-off: {k.get('screen_off_rate_per_hr', 0):.2f}%/hr | Screen-on: {k.get('screen_on_minutes', 0)}m | Charging: {bool(k.get('charging_detected'))}",
+        ]
+        top_consumers = (payload.get("top_consumers") or [])[:5]
+        if top_consumers:
+            lines.append("Top Consumers: " + ", ".join(f"{c.get('Component')} ({float(c.get('mAh', 0)):.1f} mAh)" for c in top_consumers))
+        return _cap_output("\n".join(lines), limit=1500)
+
     elif tool_id == "search_brain":
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         query = str(args.get("query") or "")
@@ -474,7 +574,7 @@ def execute_tool(
                 f"- [{h['category']}] {h['entity_key']}: {h['summary']} "
                 f"(occ={h['occurrence_count']}, status={h['status']}, last=R#{h.get('last_seen_report_id')})"
             )
-        return _cap_output("\n".join(lines))
+        return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "inspect_saved_diagnoses":
         raw_rid = args.get("report_id")
@@ -518,7 +618,7 @@ def execute_tool(
             f"\n--- Content of {selected['scope']} v{selected['version']} ({selected['mode']}) ---\n"
             f"{selected.get('content_md', '')}"
         )
-        return _cap_output("\n".join(lines))
+        return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "web_search":
         query = str(args.get("query") or "").strip()

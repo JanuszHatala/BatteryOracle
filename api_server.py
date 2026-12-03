@@ -415,11 +415,21 @@ def diagnose_report(report_id: int, req: schemas.DiagnosisRequest):
 
     now_iso = datetime.now().isoformat()
     cfg = llm_manager.get_role_config(role="primary")
+    tel_payload = telemetry_service.build_telemetry_payload(
+        rep, scope=req.scope, custom_start=req.custom_start, custom_end=req.custom_end
+    )
+    art_title = db.build_descriptive_artifact_title(
+        scope=req.scope,
+        kpis=tel_payload.get("kpis"),
+        content_md=analysis,
+        mode="one_shot",
+    )
     artifact = db.create_report_artifact(
         report_id=report_id,
         scope=req.scope,
         content_md=analysis,
         mode="one_shot",
+        title=art_title,
         metadata={"provider": cfg.get("provider", ""), "model": cfg.get("model", "")},
     )
     db.update_report_analysis(
@@ -894,6 +904,7 @@ def get_settings():
         chat_enter_mode=db.get_setting("chat_enter_mode", "newline"),
         app_theme=db.get_setting("app_theme", "dark"),
         auto_diagnose_on_import=db.get_setting("auto_diagnose_on_import", "false").lower() == "true",
+        auto_start_agent=db.get_setting("auto_start_agent", "false").lower() == "true",
         active_llm_provider=prov,
         active_llm_model=mod,
         llm_api_key=api_key,
@@ -930,6 +941,8 @@ def update_settings(req: schemas.SettingsUpdateRequest):
         db.set_setting("app_theme", req.app_theme)
     if req.auto_diagnose_on_import is not None:
         db.set_setting("auto_diagnose_on_import", "true" if req.auto_diagnose_on_import else "false")
+    if req.auto_start_agent is not None:
+        db.set_setting("auto_start_agent", "true" if req.auto_start_agent else "false")
     if req.sidebar_collapsed is not None:
         db.set_setting("sidebar_collapsed", "true" if req.sidebar_collapsed else "false")
     if req.sidebar_width is not None:
@@ -1623,6 +1636,9 @@ def post_agent_followup_message(session_id: int, req: schemas.AgentFollowupMessa
             session_id=session_id,
             message=req.message,
             request_new_report=req.request_new_report,
+            scope=req.scope,
+            custom_start=req.custom_start,
+            custom_end=req.custom_end,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
@@ -1696,6 +1712,9 @@ def edit_agent_session_message_endpoint(
             message_index=message_index,
             content=req.content,
             request_new_report=req.request_new_report,
+            scope=req.scope,
+            custom_start=req.custom_start,
+            custom_end=req.custom_end,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},

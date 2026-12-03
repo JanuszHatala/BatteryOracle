@@ -102,6 +102,16 @@ const TOOL_FRIENDLY_META: Record<string, { label: string; running: string; done:
     running: 'Comparing with previous reports',
     done: 'Compared with previous reports'
   },
+  compare_package_history: {
+    label: 'App history',
+    running: 'Comparing app drain history',
+    done: 'Compared app drain history'
+  },
+  get_scope_telemetry: {
+    label: 'Scope telemetry',
+    running: 'Checking scope telemetry',
+    done: 'Checked scope telemetry'
+  },
   search_brain: {
     label: 'Agent Brain memory',
     running: 'Searching Agent Brain memory',
@@ -127,12 +137,20 @@ const ACTION_FRIENDLY_LABEL: Record<string, string> = {
 };
 
 const BRAIN_CATEGORY_LABELS: Record<string, string> = {
+  monitoring_rule: 'Standing Monitoring Rule',
   os_revert_indicator: 'OS Revert Indicator',
   executed_adb: 'Executed ADB Command',
   ineffective_mitigation: 'Ineffective Mitigation',
   user_preference: 'User Preference',
   environment_fact: 'Environment Fact',
   recurring_culprit: 'Recurring Culprit'
+};
+
+const SCOPE_LABELS: Record<string, string> = {
+  all: 'Full Timeline',
+  night: 'Night Drain',
+  screen_off: 'Screen Off',
+  custom: 'Custom Window'
 };
 
 function getToolMeta(toolName?: string) {
@@ -203,6 +221,8 @@ interface InteractiveInvestigationPanelProps {
   customEnd?: string;
   initialArtifactId?: number | null;
   onClearInitialArtifact?: () => void;
+  artifactRefreshNonce?: number;
+  autoStartAgent?: boolean;
   chatEnterMode?: 'newline' | 'send';
   onChangeEnterMode?: (mode: 'newline' | 'send') => void;
   onCompleted: () => void;
@@ -232,6 +252,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   customEnd,
   initialArtifactId,
   onClearInitialArtifact,
+  artifactRefreshNonce,
+  autoStartAgent = false,
   chatEnterMode,
   onChangeEnterMode,
   onCompleted,
@@ -828,7 +850,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   };
 
   useEffect(() => {
+    if (artifactRefreshNonce) {
+      refreshArtifacts();
+    }
+  }, [artifactRefreshNonce, refreshArtifacts]);
+
+  useEffect(() => {
     let cancelled = false;
+    // Reset local state cleanly when switching bugreports
+    setSessionId(null);
+    setStatus('idle');
+    setSteps([]);
+    setQuestions([]);
+    setPendingApproval(null);
+    setMemoryUpdates([]);
+    setMessages([]);
+    setQaHistory([]);
+    setContextStats(null);
+    setLastError(null);
+    setCanvasArtifact(null);
+
     const initPanel = async () => {
       const [loadedArtifacts, sessions] = await Promise.all([
         refreshArtifacts(),
@@ -851,13 +892,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         onClearInitialArtifact?.();
       }
 
-      const matchingSess = (sessions || []).find((s) => s.scope === scope);
-      if (matchingSess) {
-        restoreFromSession(matchingSess, loadedArtifacts);
-      } else if (!initialArtifactId) {
+      const unifiedSess = (sessions || [])[0];
+      if (unifiedSess) {
+        restoreFromSession(unifiedSess, loadedArtifacts);
+      } else if (autoStartAgent && !initialArtifactId) {
         handleStart();
       } else {
-        setStatus('completed');
+        setStatus('idle');
       }
     };
 
@@ -866,7 +907,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportId, scope]);
+  }, [reportId]);
 
   useEffect(() => {
     if (!initialArtifactId) return;
@@ -954,7 +995,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       await api.sendAgentFollowupStream(
         sessionId,
-        { message: finalMsg, request_new_report: requestNewReport },
+        { message: finalMsg, request_new_report: requestNewReport, scope, custom_start: customStart, custom_end: customEnd },
         handleStreamEvent
       );
     } catch (err) {
@@ -1122,7 +1163,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       await api.editAgentMessageAndRerunStream(
         sessionId,
         idx,
-        { content: trimmed, request_new_report: requestNewReport },
+        { content: trimmed, request_new_report: requestNewReport, scope, custom_start: customStart, custom_end: customEnd },
         handleStreamEvent
       );
     } catch (err) {
@@ -1257,13 +1298,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }
 
   return (
-    <div className="rounded-xl border border-indigo-500/30 bg-slate-950/80 p-4 space-y-4">
+    <div className="h-full flex flex-col overflow-hidden rounded-xl border border-indigo-500/30 bg-slate-950/80 p-3.5 space-y-3">
       {/* Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+      <div className="shrink-0 flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2 flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <Bot className="w-5 h-5 text-indigo-400 shrink-0" />
             <span className="font-semibold text-sm text-slate-100">Interactive Agentic Investigation</span>
+            <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
+              Focus: {SCOPE_LABELS[scope] || scope}
+            </span>
             {modelLabel && (
               <button
                 type="button"
@@ -1441,6 +1485,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         );
       })()}
 
+      {/* Scrollable Investigation Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
       {/* Artifacts Library Drawer */}
       {showLibrary && (
         <div className="p-3 rounded-lg bg-slate-900/85 border border-indigo-500/30 space-y-2.5">
@@ -1511,7 +1557,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
                     )}
                   </div>
-                  <span className="text-[11px] text-slate-500 shrink-0">{art.created_at}</span>
+                  <span className="text-[11px] text-slate-500 shrink-0">{formatFriendlyTimestamp(art.created_at)}</span>
                 </button>
               ))}
             </div>
@@ -1922,6 +1968,35 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
+      {/* Idle / Manual Start Empty State */}
+      {status === 'idle' && !sessionId && messages.length === 0 && (
+        <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-900/40 p-6 text-center space-y-3 my-4">
+          <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 mx-auto">
+            <Bot className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-sm font-semibold text-slate-100">
+              Ready to Investigate ({SCOPE_LABELS[scope] || scope})
+            </div>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              Start an interactive agent investigation for this bugreport. The agent can inspect AppOps, historical nights, Agent Brain memory, and ask targeted questions before writing a versioned report.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <Button variant="primary" size="sm" onClick={handleStart}>
+              <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+              Start Investigation ({SCOPE_LABELS[scope] || scope})
+            </Button>
+            {artifacts.length > 0 && (
+              <Button variant="outline" size="sm" onClick={() => setShowLibrary(true)}>
+                <FolderOpen className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
+                View Saved Reports ({artifacts.length})
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Live Turn Area (bottom of thread): Current Turn Activity, Active Step, Tool Approval, Error Recovery, Adaptive Questions */}
       <div ref={liveTurnRef} className="space-y-3">
         {renderActivityAccordion('current-turn', steps.filter((s) => s.status === 'done'))}
@@ -2114,10 +2189,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           </div>
         )}
       </div>
+      </div>
 
       {/* Continuous Post-Report Chat Composer */}
       {(status === 'completed' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval')) && sessionId && (
-        <div className="pt-2 border-t border-slate-800 space-y-2">
+        <div className="shrink-0 pt-2 border-t border-slate-800 space-y-2">
           {latestScopeArtifact && (
             <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span>

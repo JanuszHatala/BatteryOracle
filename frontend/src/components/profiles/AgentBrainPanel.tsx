@@ -12,6 +12,7 @@ interface AgentBrainPanelProps {
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
+  monitoring_rule: 'Standing Monitoring Rule',
   os_revert_indicator: 'OS Revert Indicator',
   executed_adb: 'Executed ADB Command',
   ineffective_mitigation: 'Ineffective Mitigation (FGS/FCM)',

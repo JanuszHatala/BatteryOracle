@@ -183,6 +183,7 @@ export interface Settings {
   chat_enter_mode: 'newline' | 'send';
   app_theme?: 'dark' | 'light';
   auto_diagnose_on_import?: boolean;
+  auto_start_agent?: boolean;
   active_llm_provider: string;
   active_llm_model: string;
   llm_api_key?: string;

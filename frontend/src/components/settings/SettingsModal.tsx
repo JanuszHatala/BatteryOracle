@@ -118,6 +118,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [nightEnd, setNightEnd] = useState(7);
   const [enterMode, setEnterMode] = useState<'newline' | 'send'>('newline');
   const [appTheme, setAppTheme] = useState<'dark' | 'light'>(theme);
+  const [autoStartAgent, setAutoStartAgent] = useState<boolean>(false);
 
   // Tab 4: Agentic Routing, Autonomy, Tools & Backfill state
   const [agentProvider, setAgentProvider] = useState('');
@@ -165,6 +166,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNightEnd(currentSettings.night_end_hour ?? 7);
       setEnterMode(currentSettings.chat_enter_mode || 'newline');
       setAppTheme(currentSettings.app_theme || theme || 'dark');
+      setAutoStartAgent(Boolean(currentSettings.auto_start_agent));
       setAgentProvider(currentSettings.agent_llm_provider || '');
       setAgentModel(currentSettings.agent_llm_model || '');
       setCompactorProvider(currentSettings.compactor_llm_provider || '');
@@ -425,6 +427,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         night_end_hour: Number(nightEnd),
         chat_enter_mode: enterMode,
         app_theme: appTheme,
+        auto_start_agent: autoStartAgent,
         agent_llm_provider: agentProvider,
         agent_llm_model: agentModel.trim(),
         compactor_llm_provider: compactorProvider,
@@ -1237,6 +1240,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </label>
               </div>
+            </div>
+
+            <div>
+              <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-800 bg-slate-950/60 cursor-pointer hover:border-slate-700">
+                <input
+                  type="checkbox"
+                  checked={autoStartAgent}
+                  onChange={(e) => setAutoStartAgent(e.target.checked)}
+                  className="mt-0.5 rounded text-indigo-500 focus:ring-indigo-500"
+                />
+                <div>
+                  <span className="text-xs font-semibold text-slate-200 block">
+                    Auto-start Interactive Agent on Report Open
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    When disabled (recommended), investigations start only when you click "Start Investigation" so browsing reports and scopes never consumes tokens automatically.
+                  </span>
+                </div>
+              </label>
             </div>
           </div>
         )}

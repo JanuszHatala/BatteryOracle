@@ -846,3 +846,14 @@ def test_app_theme_setting_persists(client):
     assert res2.json()["app_theme"] == "light"
 
 
+def test_auto_start_agent_setting_persists(client):
+    res = client.get("/api/v1/settings")
+    assert res.status_code == 200
+    assert res.json()["auto_start_agent"] is False
+
+    upd = client.post("/api/v1/settings", json={"auto_start_agent": True})
+    assert upd.status_code == 200
+    assert upd.json()["auto_start_agent"] is True
+
+
+

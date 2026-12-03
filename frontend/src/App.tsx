@@ -7,8 +7,8 @@ import { UploadModal } from './components/reports/UploadModal';
 import { ComparativeView } from './components/reports/ComparativeView';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { ReportWorkspace } from './components/workspace/ReportWorkspace';
+import { InteractiveInvestigationPanel } from './components/workspace/InteractiveInvestigationPanel';
 import { AnalysisScope } from './components/workspace/ScopeSelector';
-import { ChatWorkspace } from './components/chat/ChatWorkspace';
 import { FloatingWindow } from './components/chat/FloatingWindow';
 import { DeviceProfileView } from './components/profiles/DeviceProfileView';
 import { MasterSynthesisView } from './components/synthesis/MasterSynthesisView';
@@ -41,10 +41,21 @@ function AppContent({
       : 'split';
   });
   const [reportScope, setReportScope] = useState<AnalysisScope>('all');
+  const [customStart, setCustomStart] = useState<string | undefined>(undefined);
+  const [customEnd, setCustomEnd] = useState<string | undefined>(undefined);
   const [initialArtifactId, setInitialArtifactId] = useState<number | null>(null);
+  const [artifactRefreshNonce, setArtifactRefreshNonce] = useState(0);
   const [profileInitialSubTab, setProfileInitialSubTab] = useState<'audit' | 'wifi' | 'chat' | 'brain'>('audit');
   const [profileInitialDeviceKey, setProfileInitialDeviceKey] = useState<string | undefined>(undefined);
   const [brainNavNonce, setBrainNavNonce] = useState(0);
+
+  const handleOpenInCanvas = (artifactId?: number | null) => {
+    if (!artifactId) return;
+    setInitialArtifactId(artifactId);
+    if (chatLayout === 'hidden') {
+      handleSelectChatLayout('split');
+    }
+  };
 
   const handleInspectBrain = (devKey?: string) => {
     setProfileInitialSubTab('brain');
@@ -334,13 +345,14 @@ function AppContent({
                       nightEndHour={settings?.night_end_hour}
                       activeScope={reportScope}
                       onScopeChange={setReportScope}
-                      chatEnterMode={settings?.chat_enter_mode || 'newline'}
-                      onChangeEnterMode={handleChangeEnterMode}
-                      initialOpenArtifactId={initialArtifactId}
-                      onClearInitialArtifact={() => setInitialArtifactId(null)}
-                      onInspectBrain={handleInspectBrain}
+                      onCustomWindowChange={(s, e) => {
+                        setCustomStart(s);
+                        setCustomEnd(e);
+                      }}
+                      onOpenInCanvas={handleOpenInCanvas}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
+                        setArtifactRefreshNonce((n) => n + 1);
                         loadData();
                       }}
                     />
@@ -348,12 +360,25 @@ function AppContent({
                 </Panel>
                 <PanelResizeHandle className="w-1.5 bg-slate-800 hover:bg-indigo-500 transition-colors cursor-col-resize" />
                 <Panel id="chat" defaultSize={45} minSize={25}>
-                  <div className="p-4 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
-                    <ChatWorkspace
+                  <div className="p-3 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
+                    <InteractiveInvestigationPanel
                       reportId={currentReport.id}
-                      enterMode={settings?.chat_enter_mode || 'newline'}
+                      deviceInfo={currentReport.device_info}
+                      scope={reportScope}
+                      customStart={customStart}
+                      customEnd={customEnd}
+                      initialArtifactId={initialArtifactId}
+                      onClearInitialArtifact={() => setInitialArtifactId(null)}
+                      artifactRefreshNonce={artifactRefreshNonce}
+                      autoStartAgent={Boolean(settings?.auto_start_agent)}
+                      chatEnterMode={settings?.chat_enter_mode || 'newline'}
                       onChangeEnterMode={handleChangeEnterMode}
-                      activeScope={reportScope}
+                      onInspectBrain={handleInspectBrain}
+                      onCompleted={() => {
+                        if (selectedReportId) loadReportDetail(selectedReportId, true);
+                        loadData();
+                      }}
+                      onClose={() => handleSelectChatLayout('hidden')}
                     />
                   </div>
                 </Panel>
@@ -373,13 +398,14 @@ function AppContent({
                       nightEndHour={settings?.night_end_hour}
                       activeScope={reportScope}
                       onScopeChange={setReportScope}
-                      chatEnterMode={settings?.chat_enter_mode || 'newline'}
-                      onChangeEnterMode={handleChangeEnterMode}
-                      initialOpenArtifactId={initialArtifactId}
-                      onClearInitialArtifact={() => setInitialArtifactId(null)}
-                      onInspectBrain={handleInspectBrain}
+                      onCustomWindowChange={(s, e) => {
+                        setCustomStart(s);
+                        setCustomEnd(e);
+                      }}
+                      onOpenInCanvas={handleOpenInCanvas}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
+                        setArtifactRefreshNonce((n) => n + 1);
                         loadData();
                       }}
                     />
@@ -387,12 +413,25 @@ function AppContent({
                 </Panel>
                 <PanelResizeHandle className="h-1.5 bg-slate-800 hover:bg-indigo-500 transition-colors cursor-row-resize" />
                 <Panel id="chat" defaultSize={40} minSize={20}>
-                  <div className="p-4 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
-                    <ChatWorkspace
+                  <div className="p-3 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
+                    <InteractiveInvestigationPanel
                       reportId={currentReport.id}
-                      enterMode={settings?.chat_enter_mode || 'newline'}
+                      deviceInfo={currentReport.device_info}
+                      scope={reportScope}
+                      customStart={customStart}
+                      customEnd={customEnd}
+                      initialArtifactId={initialArtifactId}
+                      onClearInitialArtifact={() => setInitialArtifactId(null)}
+                      artifactRefreshNonce={artifactRefreshNonce}
+                      autoStartAgent={Boolean(settings?.auto_start_agent)}
+                      chatEnterMode={settings?.chat_enter_mode || 'newline'}
                       onChangeEnterMode={handleChangeEnterMode}
-                      activeScope={reportScope}
+                      onInspectBrain={handleInspectBrain}
+                      onCompleted={() => {
+                        if (selectedReportId) loadReportDetail(selectedReportId, true);
+                        loadData();
+                      }}
+                      onClose={() => handleSelectChatLayout('hidden')}
                     />
                   </div>
                 </Panel>
@@ -406,13 +445,14 @@ function AppContent({
                   nightEndHour={settings?.night_end_hour}
                   activeScope={reportScope}
                   onScopeChange={setReportScope}
-                  chatEnterMode={settings?.chat_enter_mode || 'newline'}
-                  onChangeEnterMode={handleChangeEnterMode}
-                  initialOpenArtifactId={initialArtifactId}
-                  onClearInitialArtifact={() => setInitialArtifactId(null)}
-                  onInspectBrain={handleInspectBrain}
+                  onCustomWindowChange={(s, e) => {
+                    setCustomStart(s);
+                    setCustomEnd(e);
+                  }}
+                  onOpenInCanvas={handleOpenInCanvas}
                   onRefreshReport={() => {
                     if (selectedReportId) loadReportDetail(selectedReportId, true);
+                    setArtifactRefreshNonce((n) => n + 1);
                     loadData();
                   }}
                 />
@@ -422,11 +462,24 @@ function AppContent({
                   onDock={() => handleSelectChatLayout('split')}
                   title={`AI Investigation - ${currentReport.custom_name || currentReport.filename}`}
                 >
-                  <ChatWorkspace
+                  <InteractiveInvestigationPanel
                     reportId={currentReport.id}
-                    enterMode={settings?.chat_enter_mode || 'newline'}
+                    deviceInfo={currentReport.device_info}
+                    scope={reportScope}
+                    customStart={customStart}
+                    customEnd={customEnd}
+                    initialArtifactId={initialArtifactId}
+                    onClearInitialArtifact={() => setInitialArtifactId(null)}
+                    artifactRefreshNonce={artifactRefreshNonce}
+                    autoStartAgent={Boolean(settings?.auto_start_agent)}
+                    chatEnterMode={settings?.chat_enter_mode || 'newline'}
                     onChangeEnterMode={handleChangeEnterMode}
-                    activeScope={reportScope}
+                    onInspectBrain={handleInspectBrain}
+                    onCompleted={() => {
+                      if (selectedReportId) loadReportDetail(selectedReportId, true);
+                      loadData();
+                    }}
+                    onClose={() => handleSelectChatLayout('hidden')}
                   />
                 </FloatingWindow>
               </div>

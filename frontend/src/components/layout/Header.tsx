@@ -117,7 +117,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        {/* 3-State Chat Layout Switcher (when in Single Report view) */}
+        {/* 3-State Agent Layout Switcher (when in Single Report view) */}
         {workspaceView === 'single' && (
           <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs shrink-0">
             <button
@@ -125,7 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
               className={`p-1.5 rounded transition-colors flex items-center gap-1 cursor-pointer ${
                 chatLayout === 'split' ? 'bg-indigo-600/30 text-indigo-300' : 'text-slate-400 hover:text-slate-200'
               }`}
-              title="Side-by-side Layout"
+              title="Agent Side-by-Side"
             >
               <Columns className="w-3.5 h-3.5" />
             </button>
@@ -135,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
               className={`p-1.5 rounded transition-colors flex items-center gap-1 cursor-pointer ${
                 chatLayout === 'stacked' ? 'bg-indigo-600/30 text-indigo-300' : 'text-slate-400 hover:text-slate-200'
               }`}
-              title="Stacked Layout"
+              title="Agent Stacked"
             >
               <Rows className="w-3.5 h-3.5" />
             </button>
@@ -145,10 +145,21 @@ export const Header: React.FC<HeaderProps> = ({
               className={`p-1.5 rounded transition-colors flex items-center gap-1 cursor-pointer ${
                 chatLayout === 'floating' ? 'bg-indigo-600/30 text-indigo-300' : 'text-slate-400 hover:text-slate-200'
               }`}
-              title="Floating Window"
+              title="Agent Floating Window"
             >
               <ExternalLink className="w-3.5 h-3.5" />
             </button>
+
+            {chatLayout === 'hidden' && (
+              <button
+                onClick={() => onSelectChatLayout('split')}
+                className="px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 text-[11px] font-medium flex items-center gap-1 cursor-pointer ml-0.5"
+                title="Show Interactive Agent"
+              >
+                <Bot className="w-3 h-3" />
+                <span className="hidden md:inline">Agent</span>
+              </button>
+            )}
           </div>
         )}
 
