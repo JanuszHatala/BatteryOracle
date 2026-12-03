@@ -1700,17 +1700,41 @@ def evaluate_stats_coverage(
         if stats_accounted < (actual_window_mah * 0.25):
             accounting_gap = True
 
-    warning_parts: List[str] = []
+    ui_warning: Optional[str] = None
+    llm_warning: Optional[str] = None
     if stats_reset_detected and stats_start_str:
-        dur_note = f" ({stats_dur_str} on battery, {stats_discharge} mAh discharge)" if stats_dur_str else ""
-        warning_parts.append(
-            f"Stats reset detected: 'Statistics since last charge' starts at {stats_start_str}{dur_note}, "
-            f"which is after this window started ({start_dt.strftime('%Y-%m-%d %H:%M') if start_dt else '?'})."
+        reset_hhmm = stats_start_str[11:16] if len(stats_start_str) >= 16 else stats_start_str
+        dur_part = stats_dur_str or "partial cycle"
+        if actual_window_mah is not None:
+            ui_warning = (
+                f"Battery summary counters reset at {reset_hhmm} ({dur_part}, ~{round(stats_accounted)} mAh vs "
+                f"~{round(actual_window_mah)} mAh actual drop). Top Consumers chart reflects post-charge activity; "
+                f"Standby Forensics below shows the full window."
+            )
+        else:
+            ui_warning = (
+                f"Battery summary counters reset at {reset_hhmm} ({dur_part}). "
+                f"Top Consumers chart reflects post-charge activity; Standby Forensics below shows the full window."
+            )
+        llm_parts = [
+            f"Stats reset detected: 'Statistics since last charge' starts at {stats_start_str} ({dur_part}, "
+            f"{stats_discharge} mAh discharge), which is after this window started "
+            f"({start_dt.strftime('%Y-%m-%d %H:%M') if start_dt else '?'})."
+        ]
+        if accounting_gap and actual_window_mah is not None:
+            llm_parts.append(
+                f"Cumulative power tables only account for ~{round(stats_accounted, 1)} mAh vs ~{round(actual_window_mah, 1)} mAh actual drop. "
+                f"Do NOT attribute post-reset Estimated Power Use or All Wakeup Reasons to this window; rely on Battery History Window Forensics instead."
+            )
+        llm_warning = " ".join(llm_parts)
+    elif accounting_gap and actual_window_mah is not None:
+        ui_warning = (
+            f"App power tables account for only ~{round(stats_accounted)} mAh of the ~{round(actual_window_mah)} mAh drop; "
+            f"Standby Forensics below shows full kernel and radio activity."
         )
-    if accounting_gap:
-        warning_parts.append(
+        llm_warning = (
             f"Cumulative power tables only account for ~{round(stats_accounted, 1)} mAh vs ~{round(actual_window_mah, 1)} mAh actual drop. "
-            f"Do NOT attribute post-reset Estimated Power Use or All Wakeup Reasons to this window; rely on Battery History Window Forensics instead."
+            f"Do NOT attribute partial Estimated Power Use or All Wakeup Reasons alone to this window; rely on Battery History Window Forensics instead."
         )
 
     return {
@@ -1720,7 +1744,8 @@ def evaluate_stats_coverage(
         "stats_duration_str": stats_dur_str,
         "stats_discharge_mah": stats_discharge,
         "actual_window_mah": actual_window_mah,
-        "warning_message": " ".join(warning_parts) if warning_parts else None,
+        "warning_message": ui_warning,
+        "llm_warning_message": llm_warning,
     }
 
 

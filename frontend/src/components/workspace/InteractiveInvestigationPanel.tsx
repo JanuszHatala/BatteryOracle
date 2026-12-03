@@ -46,8 +46,11 @@ import {
   Trash2,
   Pencil,
   Pin,
-  X
+  X,
+  MoreHorizontal
 } from 'lucide-react';
+
+type ActivePanel = null | 'models' | 'artifacts' | 'tools' | 'brain' | 'context';
 
 const SESSION_PROVIDERS = [
   'Google Gemini',
@@ -267,8 +270,35 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
-  const [showLibrary, setShowLibrary] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'scope' | 'all'>('scope');
+  const [activePanel, setActivePanel] = useState<ActivePanel>(null);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  const togglePanel = useCallback((panel: Exclude<ActivePanel, null>) => {
+    setShowMoreMenu(false);
+    setActivePanel((prev) => (prev === panel ? null : panel));
+  }, []);
+
+  useEffect(() => {
+    const handleDocClick = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowMoreMenu(false);
+        setActivePanel(null);
+      }
+    };
+    document.addEventListener('mousedown', handleDocClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleDocClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   const [followupInput, setFollowupInput] = useState('');
   const [editingMsgIdx, setEditingMsgIdx] = useState<number | null>(null);
@@ -328,14 +358,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   };
   const [tools, setTools] = useState<AgentToolInfo[]>([]);
   const [toolOverrides, setToolOverrides] = useState<Record<string, 'auto' | 'ask' | 'disabled'>>({});
-  const [showToolConfig, setShowToolConfig] = useState(false);
   const [compacting, setCompacting] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
   const [slashInput, setSlashInput] = useState('');
   const [lastError, setLastError] = useState<AiErrorDetail | null>(null);
 
-  const [showModelConfig, setShowModelConfig] = useState(false);
-  const [showBrainDrawer, setShowBrainDrawer] = useState(false);
   const [showRawBrainCard, setShowRawBrainCard] = useState(false);
   const [brainCard, setBrainCard] = useState<DeviceBrainCard | null>(null);
   const [brainMemories, setBrainMemories] = useState<AgentMemoryItem[]>([]);
@@ -392,12 +419,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }, []);
 
   useEffect(() => {
-    if (!showModelConfig) return;
+    if (activePanel !== 'models') return;
     const effAgentProv = agentProviderOv || globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
     const effCompProv = compactorProviderOv || globalSettings?.compactor_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
     loadProviderModels(effAgentProv);
     loadProviderModels(effCompProv);
-  }, [showModelConfig, agentProviderOv, compactorProviderOv, globalSettings, loadProviderModels]);
+  }, [activePanel, agentProviderOv, compactorProviderOv, globalSettings, loadProviderModels]);
 
   const markAllStepsDone = () => {
     setSteps((prev) =>
@@ -818,7 +845,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
 
     if (!sessionId) {
-      setShowModelConfig(false);
+      setActivePanel(null);
       return;
     }
     setSavingModels(true);
@@ -835,7 +862,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       if (res.session?.context_stats && Object.keys(res.session.context_stats).length > 0) {
         setContextStats(res.session.context_stats);
       }
-      setShowModelConfig(false);
+      setActivePanel(null);
     } catch (err) {
       showError(err, 'Updating Session Models');
     } finally {
@@ -1084,13 +1111,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     const local = artifacts.find((a) => a.id === artifactId);
     if (local) {
       setCanvasArtifact(local);
-      setShowLibrary(false);
+      setActivePanel(null);
       return;
     }
     try {
       const fetched = await api.getReportArtifact(artifactId);
       setCanvasArtifact(fetched);
-      setShowLibrary(false);
+      setActivePanel(null);
     } catch (err) {
       showError(err, 'Opening Report Artifact');
     }
@@ -1185,10 +1212,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }, [deviceKey]);
 
   useEffect(() => {
-    if (showBrainDrawer) {
+    if (activePanel === 'brain') {
       loadBrainSummary();
     }
-  }, [showBrainDrawer, loadBrainSummary, memoryUpdates.length]);
+  }, [activePanel, loadBrainSummary, memoryUpdates.length]);
 
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const latestScopeArtifact = scopeArtifacts[0];
@@ -1295,436 +1322,119 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden rounded-xl border border-indigo-500/30 bg-slate-950/80 p-3.5 space-y-3">
-      {/* Header */}
-      <div className="shrink-0 flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Bot className="w-5 h-5 text-indigo-400 shrink-0" />
-            <span className="font-semibold text-sm text-slate-100">Interactive Agentic Investigation</span>
-            <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
-              Focus: {SCOPE_LABELS[scope] || scope}
-            </span>
-            {modelLabel && (
-              <button
-                type="button"
-                onClick={() => setShowModelConfig((v) => !v)}
-                title="Click to switch Agent or Compactor model for this report"
-                className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1 transition"
-              >
-                <Cpu className="w-3 h-3 text-indigo-400" />
-                <span>{modelLabel}</span>
-              </button>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="outline" size="sm" onClick={() => setShowModelConfig((v) => !v)}>
-              <Cpu className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-              Models
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowLibrary((v) => !v)}>
-              <FolderOpen className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-              Artifacts ({artifacts.length})
-            </Button>
-            {sessionId && (
-              <>
-                <Button variant="outline" size="sm" onClick={handleCompact} disabled={compacting || status === 'running'}>
-                  <Minimize2 className="w-3.5 h-3.5 mr-1" />
-                  {compacting ? 'Compacting...' : '/compact'}
-                </Button>
-                <Button variant="outline" size="sm" onClick={handleSummarize} disabled={summarizing || status === 'running'}>
-                  <FileText className="w-3.5 h-3.5 mr-1" />
-                  {summarizing ? 'Summarizing...' : '/summarize'}
-                </Button>
-              </>
-            )}
-            <Button variant="outline" size="sm" onClick={() => setShowToolConfig((v) => !v)}>
-              <Sliders className="w-3.5 h-3.5 mr-1" />
-              Tools
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleStart} disabled={status === 'running'} title="Start a fresh investigation session">
-              <RefreshCw className="w-3.5 h-3.5 mr-1" />
-              New Run
-            </Button>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-md transition"
-          title="Close Investigation Panel"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Session Models Override Drawer */}
-      {showModelConfig && (() => {
-        const defaultAgentProv = globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
-        const defaultAgentMod = globalSettings?.agent_llm_model || globalSettings?.active_llm_model || '';
-        const defaultCompProv = globalSettings?.compactor_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
-        const defaultCompMod = globalSettings?.compactor_llm_model || globalSettings?.active_llm_model || '';
-
-        const activeAgentProv = agentProviderOv || defaultAgentProv;
-        const activeCompProv = compactorProviderOv || defaultCompProv;
-        const agentModelList = modelsCache[activeAgentProv] || [];
-        const compModelList = modelsCache[activeCompProv] || [];
-
-        return (
-          <div className="p-3.5 rounded-lg bg-slate-900/90 border border-indigo-500/30 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-semibold text-slate-100">Session Model Overrides</div>
-                <div className="text-[11px] text-slate-400">
-                  Override global Settings defaults for this report session without changing your global configuration.
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Button variant="ghost" size="sm" onClick={() => handleApplySessionModels(true)} disabled={savingModels}>
-                  Reset Defaults
-                </Button>
-                <Button variant="primary" size="sm" onClick={() => handleApplySessionModels(false)} disabled={savingModels}>
-                  {savingModels ? 'Saving...' : 'Apply'}
-                </Button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              {/* Agent Reasoning Column */}
-              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
-                <div className="font-medium text-indigo-300">Agent Reasoning Model</div>
-                <div className="text-[11px] text-slate-500">Default: {defaultAgentProv} · {defaultAgentMod || 'Primary'}</div>
-                <select
-                  value={agentProviderOv}
-                  onChange={(e) => {
-                    const p = e.target.value;
-                    setAgentProviderOv(p);
-                    setAgentModelOv('');
-                    if (p) loadProviderModels(p);
-                  }}
-                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                >
-                  <option value="">Use Global Default ({defaultAgentProv})</option>
-                  {SESSION_PROVIDERS.map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
-                <select
-                  value={agentModelList.some((m) => m.id === agentModelOv) ? agentModelOv : ''}
-                  onChange={(e) => setAgentModelOv(e.target.value)}
-                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                >
-                  <option value="">
-                    {loadingModelsFor === activeAgentProv
-                      ? 'Loading models...'
-                      : `Use Provider / Default (${defaultAgentMod || 'auto'})`}
-                  </option>
-                  {agentModelList.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={agentModelOv}
-                  onChange={(e) => setAgentModelOv(e.target.value)}
-                  placeholder="Or type exact model ID..."
-                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                />
-              </div>
-
-              {/* Compactor / Summarizer Column */}
-              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
-                <div className="font-medium text-emerald-300">Compactor / Summarizer Model</div>
-                <div className="text-[11px] text-slate-500">Default: {defaultCompProv} · {defaultCompMod || 'Primary'}</div>
-                <select
-                  value={compactorProviderOv}
-                  onChange={(e) => {
-                    const p = e.target.value;
-                    setCompactorProviderOv(p);
-                    setCompactorModelOv('');
-                    if (p) loadProviderModels(p);
-                  }}
-                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                >
-                  <option value="">Use Global Default ({defaultCompProv})</option>
-                  {SESSION_PROVIDERS.map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
-                <select
-                  value={compModelList.some((m) => m.id === compactorModelOv) ? compactorModelOv : ''}
-                  onChange={(e) => setCompactorModelOv(e.target.value)}
-                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                >
-                  <option value="">
-                    {loadingModelsFor === activeCompProv
-                      ? 'Loading models...'
-                      : `Use Provider / Default (${defaultCompMod || 'auto'})`}
-                  </option>
-                  {compModelList.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={compactorModelOv}
-                  onChange={(e) => setCompactorModelOv(e.target.value)}
-                  placeholder="Or type exact model ID..."
-                  className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                />
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Scrollable Investigation Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
-      {/* Artifacts Library Drawer */}
-      {showLibrary && (
-        <div className="p-3 rounded-lg bg-slate-900/85 border border-indigo-500/30 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-200">
-              Report Artifacts Library
-            </span>
-            <div className="flex items-center gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setLibraryFilter('scope')}
-                className={`px-2 py-0.5 rounded border ${
-                  libraryFilter === 'scope'
-                    ? 'bg-indigo-600 text-white border-indigo-500'
-                    : 'bg-slate-950 text-slate-400 border-slate-700'
-                }`}
-              >
-                Current Scope ({scopeArtifacts.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setLibraryFilter('all')}
-                className={`px-2 py-0.5 rounded border ${
-                  libraryFilter === 'all'
-                    ? 'bg-indigo-600 text-white border-indigo-500'
-                    : 'bg-slate-950 text-slate-400 border-slate-700'
-                }`}
-              >
-                All Scopes ({artifacts.length})
-              </button>
-            </div>
-          </div>
-
-          {visibleLibraryArtifacts.length === 0 ? (
-            <div className="text-xs text-slate-400 py-2">
-              No saved report artifacts yet.
-            </div>
-          ) : (
-            <div className="space-y-1.5 max-h-60 overflow-y-auto">
-              {visibleLibraryArtifacts.map((art) => (
-                <button
-                  key={art.id}
-                  type="button"
-                  onClick={() => {
-                    setCanvasArtifact(art);
-                    setShowLibrary(false);
-                  }}
-                  className="w-full text-left p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 transition flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
-                        v{art.version}
-                      </span>
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                        {art.scope}
-                      </span>
-                      <span className={`text-[11px] px-1.5 py-0.5 rounded ${
-                        art.mode === 'interactive'
-                          ? 'bg-emerald-500/10 text-emerald-300'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}>
-                        {art.mode === 'interactive' ? 'Interactive' : 'One-Shot'}
-                      </span>
-                      <span className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
-                    </div>
-                    {art.summary_snippet && (
-                      <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
-                    )}
-                  </div>
-                  <span className="text-[11px] text-slate-500 shrink-0">{formatDateTime(art.created_at)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Per-session tool overrides */}
-      {showToolConfig && tools.length > 0 && (
-        <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 space-y-2">
-          <div className="text-xs font-medium text-slate-300">Session Tool Policies</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {tools.map((t) => (
-              <div key={t.id} className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
-                <span className="text-slate-200 truncate" title={t.description}>{t.name}</span>
-                <select
-                  value={toolOverrides[t.id] || t.policy}
-                  onChange={(e) => setToolOverrides((prev) => ({ ...prev, [t.id]: e.target.value as any }))}
-                  className="bg-slate-900 text-slate-200 border border-slate-700 rounded px-1.5 py-0.5 text-[11px]"
-                >
-                  <option value="auto">Auto</option>
-                  <option value="ask">Ask</option>
-                  <option value="disabled">Disabled</option>
-                </select>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Segmented Context Occupancy Bar */}
-      {contextStats && (
-        <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>
-              Context Occupancy: <strong className="text-slate-200">{contextStats.total_used.toLocaleString()}</strong> / {contextStats.soft_budget.toLocaleString()} soft budget ({contextStats.usage_pct_of_budget}%)
-            </span>
-            <span>Model Window: {contextStats.model_context_limit.toLocaleString()} ({contextStats.usage_pct_of_model}%)</span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden flex">
-            {[
-              { key: 'system_tools', color: 'bg-slate-500', label: 'System' },
-              { key: 'telemetry_digest', color: 'bg-indigo-500', label: 'Telemetry' },
-              { key: 'agent_brain', color: 'bg-amber-500', label: 'Brain' },
-              { key: 'working_digest', color: 'bg-emerald-500', label: 'Digest' },
-              { key: 'tool_outputs', color: 'bg-cyan-500', label: 'Tools' },
-              { key: 'qa_history', color: 'bg-purple-500', label: 'Q&A / Chat' }
-            ].map((b) => {
-              const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
-              const pct = Math.min(100, (val / Math.max(1, contextStats.soft_budget)) * 100);
-              return pct > 0 ? (
-                <div key={b.key} style={{ width: `${pct}%` }} className={`${b.color} h-full`} title={`${b.label}: ~${val} tokens`} />
-              ) : null;
-            })}
-          </div>
-          <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
-            <span>Sys: {contextStats.buckets.system_tools}t</span>
-            <span className="text-indigo-400">Tel: {contextStats.buckets.telemetry_digest}t</span>
-            <button
-              type="button"
-              onClick={() => setShowBrainDrawer((v) => !v)}
-              className="text-amber-400 hover:underline cursor-pointer"
-              title="Toggle Agent Brain Summary"
-            >
-              Brain: {contextStats.buckets.agent_brain}t
-            </button>
-            <span className="text-emerald-400">Digest: {contextStats.buckets.working_digest}t</span>
-            <span className="text-cyan-400">Tools: {contextStats.buckets.tool_outputs}t</span>
-            <span className="text-purple-400">Q&A: {contextStats.buckets.qa_history}t</span>
-          </div>
-        </div>
-      )}
-
-      {/* Expandable Agent Brain Summary Drawer (right beneath Context Occupancy) */}
-      <div className="rounded-lg border border-amber-500/20 bg-slate-900/50">
-        <button
-          type="button"
-          onClick={() => setShowBrainDrawer((v) => !v)}
-          className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-slate-300 hover:text-slate-100 transition"
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            {showBrainDrawer ? <ChevronDown className="w-3.5 h-3.5 shrink-0 text-amber-400" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0 text-amber-400" />}
-            <Brain className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="font-medium truncate">Agent Brain · {deviceKey}</span>
-            {memoryUpdates.length > 0 && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
-                {memoryUpdates.length} update{memoryUpdates.length === 1 ? '' : 's'} this session
-              </span>
-            )}
-          </div>
-          <span className="text-[11px] text-slate-400 shrink-0 ml-2">
-            {showBrainDrawer ? 'Hide' : 'Details'}
+    <div className="h-full flex flex-col overflow-hidden rounded-xl border border-indigo-500/30 bg-slate-950/80 p-3 space-y-2.5">
+      {/* Slim Single-Row Header */}
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Bot className="w-4 h-4 text-indigo-400 shrink-0" />
+          <span className="font-semibold text-sm text-slate-100 truncate">Interactive Agent</span>
+          <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium shrink-0">
+            {SCOPE_LABELS[scope] || scope}
           </span>
-        </button>
+        </div>
 
-        {showBrainDrawer && (
-          <div className="border-t border-slate-800/80 p-3 space-y-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] text-slate-400">
-                {brainCard
-                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories${brainCard.updated_at ? ` · Updated ${formatDateTime(brainCard.updated_at)}` : ''}`
-                  : loadingBrain
-                  ? 'Loading device memory...'
-                  : 'No persistent memories recorded for this device yet.'}
-              </div>
-              <div className="flex items-center gap-1.5">
-                {brainCard?.card_markdown && (
-                  <Button variant="ghost" size="sm" onClick={() => setShowRawBrainCard((v) => !v)}>
-                    {showRawBrainCard ? 'Hide Raw Card' : 'Raw Tier-1 Card'}
-                  </Button>
-                )}
-                {onInspectBrain && (
-                  <Button variant="outline" size="sm" onClick={() => onInspectBrain(deviceKey)}>
-                    <ExternalLink className="w-3 h-3 mr-1 text-amber-400" />
-                    Open Full Brain Manager
-                  </Button>
-                )}
-              </div>
-            </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Compact Clickable Context Occupancy Pill with Hover Tooltip */}
+          {contextStats && (() => {
+            const pct = Math.min(100, Math.max(0, contextStats.usage_pct_of_budget || 0));
+            const ringColor = pct >= 85 ? 'text-rose-400' : pct >= 60 ? 'text-amber-400' : 'text-emerald-400';
+            const r = 6;
+            const circ = 2 * Math.PI * r;
+            const dashOffset = circ - (pct / 100) * circ;
+            const bucketItems = [
+              { key: 'system_tools', dot: 'bg-slate-400', bar: 'bg-slate-500', label: 'System' },
+              { key: 'telemetry_digest', dot: 'bg-indigo-400', bar: 'bg-indigo-500', label: 'Telemetry' },
+              { key: 'agent_brain', dot: 'bg-amber-400', bar: 'bg-amber-500', label: 'Brain' },
+              { key: 'working_digest', dot: 'bg-emerald-400', bar: 'bg-emerald-500', label: 'Digest' },
+              { key: 'tool_outputs', dot: 'bg-cyan-400', bar: 'bg-cyan-500', label: 'Tools' },
+              { key: 'qa_history', dot: 'bg-purple-400', bar: 'bg-purple-500', label: 'Chat/Q&A' }
+            ];
+            return (
+              <div className="relative group">
+                <button
+                  type="button"
+                  onClick={() => togglePanel('context')}
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition cursor-pointer ${
+                    activePanel === 'context'
+                      ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                      : 'bg-slate-900/90 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
+                  }`}
+                  aria-label="Context Occupancy Details"
+                >
+                  <svg className="w-3.5 h-3.5 -rotate-90 shrink-0" viewBox="0 0 16 16">
+                    <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2" className="text-slate-800" />
+                    <circle
+                      cx="8"
+                      cy="8"
+                      r={r}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeDasharray={circ}
+                      strokeDashoffset={dashOffset}
+                      strokeLinecap="round"
+                      className={ringColor}
+                    />
+                  </svg>
+                  <span className="tabular-nums">{Math.round(pct)}%</span>
+                  <span className="text-slate-400 hidden sm:inline tabular-nums">
+                    {(contextStats.total_used / 1000).toFixed(1)}k
+                  </span>
+                </button>
 
-            {showRawBrainCard && brainCard?.card_markdown && (
-              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 max-h-48 overflow-y-auto">
-                <MarkdownView compact content={brainCard.card_markdown} />
-              </div>
-            )}
-
-            {brainMemories.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Active Brain Memories ({brainMemories.length}):
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-0.5">
-                  {[...brainMemories]
-                    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.last_seen_report_id || 0) - (a.last_seen_report_id || 0))
-                    .map((m) => {
-                      const rawTs = m.updated_at || m.created_at;
-                      const friendlyTs = formatDateTime(rawTs);
+                {/* Hover Tooltip Breakdown */}
+                <div className="opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-40 w-64 p-2.5 rounded-lg bg-slate-900 border border-slate-700 shadow-xl text-[11px] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-100">Context Occupancy</span>
+                    <span className="text-slate-300 font-mono">
+                      {contextStats.total_used.toLocaleString()} / {contextStats.soft_budget.toLocaleString()}t
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    Budget: {contextStats.usage_pct_of_budget}% · Model Window: {contextStats.model_context_limit.toLocaleString()}t ({contextStats.usage_pct_of_model}%)
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
+                    {bucketItems.map((b) => {
+                      const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
+                      const segPct = Math.min(100, (val / Math.max(1, contextStats.soft_budget)) * 100);
+                      return segPct > 0 ? <div key={b.key} style={{ width: `${segPct}%` }} className={`${b.bar} h-full`} /> : null;
+                    })}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
+                    {bucketItems.map((b) => {
+                      const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
                       return (
-                        <div key={m.id} className="p-2 rounded bg-slate-950/60 border border-slate-800/80 space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <div className="flex items-center gap-1 min-w-0">
-                              {Boolean(m.pinned) && (
-                                <span title="Pinned to Tier-1 Core Card">
-                                  <Pin className="w-3 h-3 text-amber-400 shrink-0" />
-                                </span>
-                              )}
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 truncate">
-                                {BRAIN_CATEGORY_LABELS[m.category] || m.category}
-                              </span>
-                            </div>
-                            <span className="text-[10px] text-slate-400 shrink-0">
-                              {m.occurrence_count}x{m.last_seen_report_id ? ` · R#${m.last_seen_report_id}` : ''}
-                            </span>
-                          </div>
-                          <div className="font-medium text-slate-200 truncate" title={m.entity_key}>{m.entity_key}</div>
-                          <div className="text-[11px] text-slate-400 line-clamp-2">{m.summary}</div>
-                          {friendlyTs && (
-                            <div className="text-[10px] text-slate-500" title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}>
-                              Updated {friendlyTs}
-                            </div>
-                          )}
+                        <div key={b.key} className="flex items-center justify-between gap-1">
+                          <span className="flex items-center gap-1 text-slate-400 truncate">
+                            <span className={`w-1.5 h-1.5 rounded-full ${b.dot} shrink-0`} />
+                            {b.label}
+                          </span>
+                          <span className="font-mono text-slate-200">{val.toLocaleString()}t</span>
                         </div>
                       );
                     })}
+                  </div>
+                  <div className="text-[10px] text-indigo-400 pt-0.5 border-t border-slate-800">
+                    Click pill for full panel & actions
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-        )}
+            );
+          })()}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 p-1 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-md transition"
+            title="Close Investigation Panel"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
+
+      {/* Scrollable Investigation Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
 
       {/* Chronological Q&A Rounds */}
       {qaHistory.length > 0 && (
@@ -1985,7 +1695,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               Start Investigation ({SCOPE_LABELS[scope] || scope})
             </Button>
             {artifacts.length > 0 && (
-              <Button variant="outline" size="sm" onClick={() => setShowLibrary(true)}>
+              <Button variant="outline" size="sm" onClick={() => setActivePanel('artifacts')}>
                 <FolderOpen className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
                 View Saved Reports ({artifacts.length})
               </Button>
@@ -2049,7 +1759,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
                 Retry / Resume Step
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setShowModelConfig(true)}>
+              <Button variant="outline" size="sm" onClick={() => setActivePanel('models')}>
                 <Cpu className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
                 Switch Model
               </Button>
@@ -2188,24 +1898,596 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       </div>
       </div>
 
-      {/* Continuous Post-Report Chat Composer */}
-      {(status === 'completed' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval')) && sessionId && (
-        <div className="shrink-0 pt-2 border-t border-slate-800 space-y-2">
-          {latestScopeArtifact && (
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span>
-                Conversing about latest report: <strong className="text-indigo-300">v{latestScopeArtifact.version}</strong> ({latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})
-              </span>
-              <button
-                type="button"
-                onClick={() => setCanvasArtifact(latestScopeArtifact)}
-                className="text-indigo-400 hover:text-indigo-300 underline"
-              >
-                Open v{latestScopeArtifact.version} in Canvas
-              </button>
+      {/* Always-Visible Docked Panel Area (above bottom toolbar, never hidden by scroll) */}
+      {activePanel && (
+        <div className="shrink-0 max-h-[45vh] overflow-y-auto rounded-lg bg-slate-900/95 border border-indigo-500/35 p-3 space-y-2.5 shadow-lg">
+          {activePanel === 'models' && (() => {
+            const defaultAgentProv = globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
+            const defaultAgentMod = globalSettings?.agent_llm_model || globalSettings?.active_llm_model || '';
+            const defaultCompProv = globalSettings?.compactor_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
+            const defaultCompMod = globalSettings?.compactor_llm_model || globalSettings?.active_llm_model || '';
+
+            const activeAgentProv = agentProviderOv || defaultAgentProv;
+            const activeCompProv = compactorProviderOv || defaultCompProv;
+            const agentModelList = modelsCache[activeAgentProv] || [];
+            const compModelList = modelsCache[activeCompProv] || [];
+
+            return (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-100">Session Model Overrides</div>
+                    <div className="text-[11px] text-slate-400">
+                      Override global defaults for this report session.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button variant="ghost" size="sm" onClick={() => handleApplySessionModels(true)} disabled={savingModels}>
+                      Reset
+                    </Button>
+                    <Button variant="primary" size="sm" onClick={() => handleApplySessionModels(false)} disabled={savingModels}>
+                      {savingModels ? 'Saving...' : 'Apply'}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel(null)}
+                      className="p-1 text-slate-400 hover:text-slate-200 rounded"
+                      title="Close panel"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
+                    <div className="font-medium text-indigo-300">Agent Reasoning Model</div>
+                    <div className="text-[11px] text-slate-500">Default: {defaultAgentProv} · {defaultAgentMod || 'Primary'}</div>
+                    <select
+                      value={agentProviderOv}
+                      onChange={(e) => {
+                        const p = e.target.value;
+                        setAgentProviderOv(p);
+                        setAgentModelOv('');
+                        if (p) loadProviderModels(p);
+                      }}
+                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                    >
+                      <option value="">Use Global Default ({defaultAgentProv})</option>
+                      {SESSION_PROVIDERS.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={agentModelList.some((m) => m.id === agentModelOv) ? agentModelOv : ''}
+                      onChange={(e) => setAgentModelOv(e.target.value)}
+                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                    >
+                      <option value="">
+                        {loadingModelsFor === activeAgentProv
+                          ? 'Loading models...'
+                          : `Use Provider / Default (${defaultAgentMod || 'auto'})`}
+                      </option>
+                      {agentModelList.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={agentModelOv}
+                      onChange={(e) => setAgentModelOv(e.target.value)}
+                      placeholder="Or type exact model ID..."
+                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                    />
+                  </div>
+
+                  <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
+                    <div className="font-medium text-emerald-300">Compactor / Summarizer Model</div>
+                    <div className="text-[11px] text-slate-500">Default: {defaultCompProv} · {defaultCompMod || 'Primary'}</div>
+                    <select
+                      value={compactorProviderOv}
+                      onChange={(e) => {
+                        const p = e.target.value;
+                        setCompactorProviderOv(p);
+                        setCompactorModelOv('');
+                        if (p) loadProviderModels(p);
+                      }}
+                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                    >
+                      <option value="">Use Global Default ({defaultCompProv})</option>
+                      {SESSION_PROVIDERS.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={compModelList.some((m) => m.id === compactorModelOv) ? compactorModelOv : ''}
+                      onChange={(e) => setCompactorModelOv(e.target.value)}
+                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                    >
+                      <option value="">
+                        {loadingModelsFor === activeCompProv
+                          ? 'Loading models...'
+                          : `Use Provider / Default (${defaultCompMod || 'auto'})`}
+                      </option>
+                      {compModelList.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={compactorModelOv}
+                      onChange={(e) => setCompactorModelOv(e.target.value)}
+                      placeholder="Or type exact model ID..."
+                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {activePanel === 'artifacts' && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <span className="text-xs font-semibold text-slate-200">
+                  Report Artifacts Library ({artifacts.length})
+                </span>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setLibraryFilter('scope')}
+                    className={`px-2 py-0.5 rounded border ${
+                      libraryFilter === 'scope'
+                        ? 'bg-indigo-600 text-white border-indigo-500'
+                        : 'bg-slate-950 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    Current Scope ({scopeArtifacts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLibraryFilter('all')}
+                    className={`px-2 py-0.5 rounded border ${
+                      libraryFilter === 'all'
+                        ? 'bg-indigo-600 text-white border-indigo-500'
+                        : 'bg-slate-950 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    All Scopes ({artifacts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    className="p-1 text-slate-400 hover:text-slate-200 rounded"
+                    title="Close panel"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {visibleLibraryArtifacts.length === 0 ? (
+                <div className="text-xs text-slate-400 py-2">
+                  No saved report artifacts yet.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {visibleLibraryArtifacts.map((art) => (
+                    <button
+                      key={art.id}
+                      type="button"
+                      onClick={() => {
+                        setCanvasArtifact(art);
+                        setActivePanel(null);
+                      }}
+                      className="w-full text-left p-2 rounded-lg bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 transition flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
+                            v{art.version}
+                          </span>
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                            {art.scope}
+                          </span>
+                          <span className={`text-[11px] px-1.5 py-0.5 rounded ${
+                            art.mode === 'interactive'
+                              ? 'bg-emerald-500/10 text-emerald-300'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}>
+                            {art.mode === 'interactive' ? 'Interactive' : 'One-Shot'}
+                          </span>
+                          <span className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
+                        </div>
+                        {art.summary_snippet && (
+                          <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-slate-500 shrink-0">{formatDateTime(art.created_at)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
-          <div className="space-y-1.5">
+
+          {activePanel === 'tools' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <span className="text-xs font-semibold text-slate-200">Session Tool Policies</span>
+                <button
+                  type="button"
+                  onClick={() => setActivePanel(null)}
+                  className="p-1 text-slate-400 hover:text-slate-200 rounded"
+                  title="Close panel"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {tools.length === 0 ? (
+                <div className="text-xs text-slate-400">No tools registered.</div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {tools.map((t) => (
+                    <div key={t.id} className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
+                      <span className="text-slate-200 truncate" title={t.description}>{t.name}</span>
+                      <select
+                        value={toolOverrides[t.id] || t.policy}
+                        onChange={(e) => setToolOverrides((prev) => ({ ...prev, [t.id]: e.target.value as any }))}
+                        className="bg-slate-900 text-slate-200 border border-slate-700 rounded px-1.5 py-0.5 text-[11px]"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="ask">Ask</option>
+                        <option value="disabled">Disabled</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activePanel === 'brain' && (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-1.5">
+                  <Brain className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="font-semibold text-slate-100">Agent Brain · {deviceKey}</span>
+                  {memoryUpdates.length > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      {memoryUpdates.length} update{memoryUpdates.length === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {brainCard?.card_markdown && (
+                    <Button variant="ghost" size="sm" onClick={() => setShowRawBrainCard((v) => !v)}>
+                      {showRawBrainCard ? 'Hide Raw' : 'Raw Card'}
+                    </Button>
+                  )}
+                  {onInspectBrain && (
+                    <Button variant="outline" size="sm" onClick={() => onInspectBrain(deviceKey)}>
+                      <ExternalLink className="w-3 h-3 mr-1 text-amber-400" />
+                      Full Brain Manager
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel(null)}
+                    className="p-1 text-slate-400 hover:text-slate-200 rounded"
+                    title="Close panel"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-[11px] text-slate-400">
+                {brainCard
+                  ? `Tier-1 Core Card: ${brainCard.token_estimate} / 450 tokens · ${brainCard.active_memory_count} active memories${brainCard.updated_at ? ` · Updated ${formatDateTime(brainCard.updated_at)}` : ''}`
+                  : loadingBrain
+                  ? 'Loading device memory...'
+                  : 'No persistent memories recorded for this device yet.'}
+              </div>
+
+              {showRawBrainCard && brainCard?.card_markdown && (
+                <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 max-h-40 overflow-y-auto">
+                  <MarkdownView compact content={brainCard.card_markdown} />
+                </div>
+              )}
+
+              {brainMemories.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                  {[...brainMemories]
+                    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.last_seen_report_id || 0) - (a.last_seen_report_id || 0))
+                    .map((m) => {
+                      const rawTs = m.updated_at || m.created_at;
+                      const friendlyTs = formatDateTime(rawTs);
+                      return (
+                        <div key={m.id} className="p-2 rounded bg-slate-950/60 border border-slate-800/80 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              {Boolean(m.pinned) && (
+                                <span title="Pinned to Tier-1 Core Card">
+                                  <Pin className="w-3 h-3 text-amber-400 shrink-0" />
+                                </span>
+                              )}
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 truncate">
+                                {BRAIN_CATEGORY_LABELS[m.category] || m.category}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              {m.occurrence_count}x{m.last_seen_report_id ? ` · R#${m.last_seen_report_id}` : ''}
+                            </span>
+                          </div>
+                          <div className="font-medium text-slate-200 truncate" title={m.entity_key}>{m.entity_key}</div>
+                          <div className="text-[11px] text-slate-400 line-clamp-2">{m.summary}</div>
+                          {friendlyTs && (
+                            <div className="text-[10px] text-slate-500" title={`Created: ${m.created_at || '?'} | Updated: ${m.updated_at || '?'}`}>
+                              Updated {friendlyTs}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activePanel === 'context' && contextStats && (() => {
+            const ctxBuckets = [
+              { key: 'system_tools', color: 'bg-slate-500', text: 'text-slate-300', label: 'System & Tools' },
+              { key: 'telemetry_digest', color: 'bg-indigo-500', text: 'text-indigo-400', label: 'Telemetry Digest' },
+              { key: 'agent_brain', color: 'bg-amber-500', text: 'text-amber-400', label: 'Agent Brain' },
+              { key: 'working_digest', color: 'bg-emerald-500', text: 'text-emerald-400', label: 'Working Digest' },
+              { key: 'tool_outputs', color: 'bg-cyan-500', text: 'text-cyan-400', label: 'Tool Outputs' },
+              { key: 'qa_history', color: 'bg-purple-500', text: 'text-purple-400', label: 'Chat & Q&A' }
+            ];
+            return (
+              <div className="space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div>
+                    <div className="font-semibold text-slate-100">Context Window Occupancy</div>
+                    <div className="text-[11px] text-slate-400">
+                      {contextStats.total_used.toLocaleString()} / {contextStats.soft_budget.toLocaleString()} soft budget ({contextStats.usage_pct_of_budget}%) · Model Limit: {contextStats.model_context_limit.toLocaleString()} ({contextStats.usage_pct_of_model}%)
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {sessionId && (
+                      <Button variant="outline" size="sm" onClick={handleCompact} disabled={compacting || status === 'running'}>
+                        <Minimize2 className="w-3 h-3 mr-1" />
+                        {compacting ? 'Compacting...' : 'Compact Now'}
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm" onClick={() => setActivePanel('brain')}>
+                      <Brain className="w-3 h-3 mr-1 text-amber-400" />
+                      Brain
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel(null)}
+                      className="p-1 text-slate-400 hover:text-slate-200 rounded"
+                      title="Close panel"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden flex">
+                  {ctxBuckets.map((b) => {
+                    const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
+                    const pct = Math.min(100, (val / Math.max(1, contextStats.soft_budget)) * 100);
+                    return pct > 0 ? (
+                      <div key={b.key} style={{ width: `${pct}%` }} className={`${b.color} h-full`} title={`${b.label}: ~${val.toLocaleString()} tokens`} />
+                    ) : null;
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {ctxBuckets.map((b) => {
+                    const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
+                    const pct = contextStats.soft_budget ? ((val / contextStats.soft_budget) * 100).toFixed(1) : '0.0';
+                    return (
+                      <div key={b.key} className="p-2 rounded bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-2">
+                        <span className={`text-[11px] font-medium ${b.text}`}>{b.label}</span>
+                        <span className="text-[11px] font-mono text-slate-200">
+                          {val.toLocaleString()}t <span className="text-slate-500">({pct}%)</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Bottom Toolbar / Continuous Post-Report Chat Composer */}
+      {(() => {
+        const showComposer =
+          (status === 'completed' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval')) &&
+          Boolean(sessionId);
+
+        const leftToolsCluster = (
+          <div className="flex items-center gap-1 min-w-0" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => togglePanel('models')}
+              title="Session Model Overrides"
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                activePanel === 'models'
+                  ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
+              }`}
+            >
+              <Cpu className="w-3 h-3 text-indigo-400 shrink-0" />
+              <span className="truncate max-w-[115px]">{modelLabel || 'Models'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => togglePanel('artifacts')}
+              title="Report Artifacts Library"
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                activePanel === 'artifacts'
+                  ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
+              }`}
+            >
+              <FolderOpen className="w-3 h-3 text-indigo-400 shrink-0" />
+              <span className="hidden xs:inline">Artifacts</span>
+              <span className="text-[10px] px-1 rounded bg-slate-800 text-slate-300">{artifacts.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => togglePanel('tools')}
+              title="Session Tool Policies"
+              className={`hidden sm:inline-flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer ${
+                activePanel === 'tools'
+                  ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
+              }`}
+            >
+              <Sliders className="w-3 h-3 text-slate-400 shrink-0" />
+              <span>Tools</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => togglePanel('brain')}
+              title={`Agent Brain · ${deviceKey}`}
+              className={`hidden md:inline-flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer ${
+                activePanel === 'brain'
+                  ? 'bg-amber-500/20 border-amber-500/60 text-amber-200'
+                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-amber-500/50 hover:text-slate-100'
+              }`}
+            >
+              <Brain className="w-3 h-3 text-amber-400 shrink-0" />
+              <span>Brain</span>
+              {memoryUpdates.length > 0 && (
+                <span className="text-[10px] px-1 rounded bg-amber-500/20 text-amber-300">{memoryUpdates.length}</span>
+              )}
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowMoreMenu((v) => !v)}
+                title="More agent actions"
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                  showMoreMenu
+                    ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                    : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
+                }`}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">More</span>
+              </button>
+
+              {showMoreMenu && (
+                <div className="absolute bottom-full left-0 mb-1.5 z-40 w-48 rounded-lg bg-slate-900 border border-slate-700 shadow-xl py-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => togglePanel('tools')}
+                    className="sm:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Tools</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => togglePanel('brain')}
+                    className="md:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Brain className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Agent Brain</span>
+                  </button>
+                  {contextStats && (
+                    <button
+                      type="button"
+                      onClick={() => togglePanel('context')}
+                      className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Context Details ({Math.round(contextStats.usage_pct_of_budget)}%)</span>
+                    </button>
+                  )}
+                  {sessionId && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => { setShowMoreMenu(false); handleCompact(); }}
+                        disabled={compacting || status === 'running'}
+                        className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>{compacting ? 'Compacting...' : 'Compact (/compact)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setShowMoreMenu(false); handleSummarize(); }}
+                        disabled={summarizing || status === 'running'}
+                        className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>{summarizing ? 'Summarizing...' : 'Summarize (/summarize)'}</span>
+                      </button>
+                    </>
+                  )}
+                  <div className="my-1 border-t border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); handleStart(); }}
+                    disabled={status === 'running'}
+                    className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>New Investigation Run</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+
+        if (!showComposer) {
+          return (
+            <div className="shrink-0 pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+              {leftToolsCluster}
+              {status === 'running' && (
+                <span className="text-[11px] text-indigo-300 flex items-center gap-1 shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Running...
+                </span>
+              )}
+            </div>
+          );
+        }
+
+        return (
+          <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
+            {latestScopeArtifact && (
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  Conversing about latest report: <strong className="text-indigo-300">v{latestScopeArtifact.version}</strong> ({latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCanvasArtifact(latestScopeArtifact)}
+                  className="text-indigo-400 hover:text-indigo-300 underline"
+                >
+                  Open v{latestScopeArtifact.version} in Canvas
+                </button>
+              </div>
+            )}
             <div className="bg-slate-900 border border-slate-700/80 rounded-xl focus-within:border-indigo-500 transition-colors shadow-inner flex flex-col">
               <textarea
                 ref={followupTextareaRef}
@@ -2231,28 +2513,31 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 placeholder="Ask a follow-up about the report, request tweaks, or type /compact..."
                 rows={2}
                 disabled={status === 'running'}
-                className="w-full bg-transparent px-3 pt-3 pb-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
+                className="w-full bg-transparent px-3 pt-2.5 pb-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
               />
-              <div className="flex items-center justify-end gap-1.5 px-2.5 pb-2 pt-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleSendFollowup(true)}
-                  disabled={status === 'running'}
-                  title="Ask the agent to generate a new versioned report artifact"
-                >
-                  <Sparkles className="w-3.5 h-3.5 mr-1 text-indigo-400" />
-                  Revise
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => handleSendFollowup(false)}
-                  disabled={status === 'running' || !followupInput.trim()}
-                >
-                  <Send className="w-3.5 h-3.5 mr-1" />
-                  Send
-                </Button>
+              <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-1 border-t border-slate-800/60">
+                {leftToolsCluster}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSendFollowup(true)}
+                    disabled={status === 'running'}
+                    title="Ask the agent to generate a new versioned report artifact"
+                    className="h-7 px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3 text-indigo-400" />
+                    <span>Revise</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSendFollowup(false)}
+                    disabled={status === 'running' || !followupInput.trim()}
+                    className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>Send</span>
+                  </button>
+                </div>
               </div>
             </div>
             <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
@@ -2271,8 +2556,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               <span className="text-slate-500">Markdown & /compact supported</span>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

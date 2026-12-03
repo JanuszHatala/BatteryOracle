@@ -431,8 +431,9 @@ def _format_forensics_for_llm(
 ) -> str:
     """Format Battery History Window Forensics, Wifi [] attribution, and stats-reset warnings for LLM prompts."""
     out: List[str] = []
-    if stats_coverage.get("warning_message"):
-        out.append(f"⚠️ DATA INTEGRITY WARNING (Stats Reset / Scope Mismatch): {stats_coverage['warning_message']}")
+    llm_warn = stats_coverage.get("llm_warning_message") or stats_coverage.get("warning_message")
+    if llm_warn:
+        out.append(f"⚠️ DATA INTEGRITY WARNING (Stats Reset / Scope Mismatch): {llm_warn}")
 
     if rollup_summary:
         out.append("=== 🔬 BATTERY HISTORY WINDOW FORENSICS (100% Full-Window Coverage) ===")

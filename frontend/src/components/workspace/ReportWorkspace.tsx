@@ -252,7 +252,9 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-200">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <span className="font-semibold text-amber-300">Stats Cycle Reset / Scope Mismatch: </span>
+            <span className="font-semibold text-amber-300">
+              {telemetry.window_forensics?.stats_reset_detected ? 'Post-Charge Stats Reset: ' : 'Partial Power Breakdown: '}
+            </span>
             {telemetry.data_integrity_warning}
           </div>
         </div>

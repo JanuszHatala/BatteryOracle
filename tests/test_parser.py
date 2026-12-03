@@ -353,7 +353,9 @@ def test_batterystats_extras_rollups_and_stats_coverage(tmp_path):
     )
     assert cov["stats_reset_detected"] is True
     assert cov["accounting_gap"] is True
-    assert "Stats reset detected" in cov["warning_message"]
+    assert "reset" in cov["warning_message"].lower()
+    assert "Do NOT attribute" not in cov["warning_message"]
+    assert "Do NOT attribute" in cov["llm_warning_message"]
 
     # Verify compact_timeline_events drops +running
     comp = parser.compact_timeline_events([

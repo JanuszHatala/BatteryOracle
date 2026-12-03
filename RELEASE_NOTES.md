@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.3 - 2026-12-03
+
+### Changes & Improvements
+- **Streamlined Agent Toolbar & Bottom Composer:** Replaced the crowded top action bar in the agent panel with a slim header and a compact bottom toolbar beside the Send and Revise buttons, with a More menu for secondary actions and narrow screens.
+- **Always-Visible Action Panels:** Opening Models, Artifacts, Tools, Agent Brain, or Context Details now docks cleanly above the bottom bar so it stays immediately visible even when the conversation is scrolled down.
+- **Compact Context Occupancy Indicator:** Added a compact context usage ring in the agent header with a hover tooltip showing the token breakdown and click-to-open detailed view.
+- **Cleaner Stats-Reset Banner:** Shortened the post-charge stats-reset alert banner into concise, user-friendly language.
+
+---
+
 ## Version 2.0.2 - 2026-12-03
 
 ### New

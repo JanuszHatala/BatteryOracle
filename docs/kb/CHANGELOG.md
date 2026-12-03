@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-03
+- **Agent UI/UX & Docked Panels:** Slimmed `InteractiveInvestigationPanel.tsx` header to a single row with a compact clickable Context Occupancy ring pill + hover breakdown tooltip, moved action buttons (`Models`, `Artifacts`, `Tools`, `Brain`, `More...` overflow menu) into a compact bottom toolbar on the left of `Revise` and `Send` right beneath the composer, and docked all 5 expandable panels (`models`, `artifacts`, `tools`, `brain`, `context`) directly above the bottom bar so they are always visible regardless of conversation scroll position.
+- **User-Friendly Stats Reset Banner:** Separated `warning_message` (concise user-facing post-charge reset copy) from `llm_warning_message` in `parser.py` (`evaluate_stats_coverage`) and `telemetry_service.py`, and updated the alert prefix in `ReportWorkspace.tsx`.
+
 ## [2.0.2] - 2026-12-03
 - **Battery History Forensics & Stats-Reset Guard:** Added streaming 15-minute `Battery History` rollups in `parser.py` (`extract_timeline_rollups`, `summarize_rollups_in_window`) covering 100% of rows without truncation, computing CPU awake %, screen-off awake %, Wi-Fi kernel wakeups + quoted suspend aborts, cellular high-TX transitions, hardware `charge=` coulomb drops, per-app in-window activity, and `wakeupap=` periodic burst detection.
 - **Stats Cycle, Kernel Wakelocks & Wakeup Attribution:** Added `extract_batterystats_extras` + `evaluate_stats_coverage` in `parser.py` to detect when `Statistics since last charge` reset after an audited window or under-accounts battery drop, extract `All kernel wake locks:`, `CPU wakeup stats` (`Wifi []` vs app-attributed ratio), and `Daily from ...` fallbacks.
