@@ -275,3 +275,90 @@ def test_compute_window_kpis_charging_and_carry_forward():
     assert kpis["cumulative_discharge_pct"] == 14
     assert kpis["drop_pct"] == 14
     assert kpis["rate_per_hr"] > 0.0
+
+
+def test_batterystats_extras_rollups_and_stats_coverage(tmp_path):
+    from datetime import datetime
+    sample = tmp_path / "bugreport_sample.txt"
+    lines = [
+        "DUMP OF SERVICE batterystats\n",
+        "Battery History (0% used, 100KB):\n",
+        "  12-02 22:00:00.000 080 80011a10 status=discharging charge=3847 +running +cellular_high_tx_power\n",
+        "  12-02 22:00:01.000 080 84011a10 wake_reason=0:\"1238 dhdpcie_host_wake\"\n",
+        "  12-02 22:00:02.000 080 84011a10 wake_reason=0:\"Abort: Pending Wakeup Sources: wlan_rx_wake\"\n",
+        "  12-02 22:30:00.000 078 00011a10 -running charge=3750\n",
+    ]
+    # Add a 10-event periodic wakeupap= burst for u0a147 spaced 25s apart
+    for idx in range(10):
+        sec = (idx * 25) % 60
+        minute = 10 + (idx * 25) // 60
+        lines.append(f"  12-02 23:{minute:02d}:{sec:02d}.000 076 80011a10 wakeupap=u0a147\n")
+    lines.extend([
+        "  12-03 07:00:00.000 052 00011a10 -running charge=2512\n",
+        "Per-PID Stats:\n",
+        "Statistics since last charge:\n",
+        "  System starts: 0, currently on battery: false\n",
+        "  Time on battery: 3m 37s 271ms (50,0%) realtime\n",
+        "  Time on battery screen off: 3m 13s 236ms (88,9%) realtime\n",
+        "  Discharge: 10.0 mAh\n",
+        "  Screen off discharge: 7.50 mAh\n",
+        "  Start clock time: 2026-12-03-10-41-43\n",
+        "All kernel wake locks:\n",
+        "  Kernel Wake lock wlan_rx_wake: 5s 166ms (40 times) realtime\n",
+        "CPU wakeup stats:\n",
+        "  Wakeup events:\n",
+        "    -5m13s:\n",
+        "      Attribution: Wifi []\n",
+        "    -4m10s:\n",
+        "      Attribution: Wifi [u0a147]\n",
+        "Daily from 2026-12-02-01-00-00 to 2026-12-03-03-00-00:\n",
+        "  #0: +20m to 65\n",
+    ])
+    sample.write_text("".join(lines), encoding="utf-8")
+
+    uid_map = {"u0a147": "online.hatala.whereami"}
+    extras = parser.extract_batterystats_extras(str(sample))
+    assert extras["stats_cycle"]["start_clock_time"] == "2026-12-03 10:41:43"
+    assert extras["stats_cycle"]["discharge_mah"] == 10.0
+    assert extras["kernel_wakelocks"][0]["name"] == "wlan_rx_wake"
+    assert extras["wakeup_attribution"]["Wifi"]["total"] == 2
+    assert extras["wakeup_attribution"]["Wifi"]["unattributed"] == 1
+    assert extras["daily_stats"][0]["discharge_step_count"] == 1
+
+    rollups = parser.extract_timeline_rollups(str(sample), base_year="2026", uid_map=uid_map)
+    assert rollups["history_span"]["total_rows"] >= 14
+    assert len(rollups["wakeupap_bursts"]) == 1
+    assert rollups["wakeupap_bursts"][0]["uid"] == "u0a147"
+    assert rollups["wakeupap_bursts"][0]["count"] == 10
+
+    s_dt = datetime(2026, 12, 2, 22, 0)
+    e_dt = datetime(2026, 12, 3, 7, 30)
+    summary = parser.summarize_rollups_in_window(rollups, s_dt, e_dt, uid_map=uid_map)
+    assert summary["wifi_wakeups_total"] == 2
+    assert summary["suspend_aborts_total"] == 1
+    assert summary["cell_high_tx_count"] == 1
+    assert summary["coulomb_drop_mah"] == 1335.0
+    assert summary["cpu_awake_minutes"] == 30.0
+    assert summary["top_wake_reasons"][0]["reason"] in (
+        "1238 dhdpcie_host_wake",
+        "Abort: Pending Wakeup Sources: wlan_rx_wake",
+    )
+
+    cov = parser.evaluate_stats_coverage(
+        {"capacity_mah": 4822.0, **extras},
+        {"drop_pct": 28},
+        s_dt,
+        e_dt,
+        rollup_summary=summary,
+    )
+    assert cov["stats_reset_detected"] is True
+    assert cov["accounting_gap"] is True
+    assert "Stats reset detected" in cov["warning_message"]
+
+    # Verify compact_timeline_events drops +running
+    comp = parser.compact_timeline_events([
+        {"time_str": "2026-12-02 22:00:00", "level": 80, "tokens": ["+running"]},
+        {"time_str": "2026-12-02 22:00:05", "level": 80, "tokens": ["wakeupap=u0a147"]},
+    ])
+    assert len(comp) == 1
+    assert comp[0]["tokens"] == ["wakeupap=u0a147"]

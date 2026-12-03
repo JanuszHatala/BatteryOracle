@@ -373,6 +373,31 @@ def execute_tool(
                 matched.append(f"{t_str[5:19]} L{ev.get('level')}: {', '.join(tokens[:4])}")
         lines = [f"[Timeline Events R#{target_report['id']} in {eff_scope} matching '{filter_text or 'ALL'}': {len(matched)} total]"]
         lines.extend(matched[:limit])
+
+        st_tl = target_report.get("structured_telemetry") or {}
+        if st_tl.get("timeline_rollups"):
+            r_sum = parser.summarize_rollups_in_window(
+                st_tl.get("timeline_rollups"), s_dt, e_dt, uid_map=uid_map
+            )
+            bucket_lines = []
+            for b in (r_sum.get("buckets") or []):
+                w_reasons = b.get("wake_reasons") or {}
+                if filter_text:
+                    hits = [f"{r}:{c}x" for r, c in w_reasons.items() if filter_text in r.lower()]
+                    if not hits and filter_text not in ("cpu", "awake", "cellular", "wifi", "abort"):
+                        continue
+                else:
+                    hits = [f"{r}:{c}x" for r, c in list(w_reasons.items())[:2]]
+                awake_m = round((b.get("cpu_awake_ms") or 0) / 60_000.0, 1)
+                bucket_lines.append(
+                    f"  {b['bucket_start'][5:]}: awake={awake_m}m, wifi_wakes={b.get('wifi_wake_count', 0)}, "
+                    f"aborts={b.get('suspend_abort_count', 0)}, cell_tx={b.get('cell_high_tx_count', 0)}"
+                    + (f" | {'; '.join(hits[:3])}" if hits else "")
+                )
+            if bucket_lines:
+                lines.append(f"[15-min Rollup Buckets ({len(bucket_lines)} matching)]")
+                lines.extend(bucket_lines[:15])
+
         return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "compare_with_previous_reports":
@@ -412,6 +437,7 @@ def execute_tool(
         def _fmt_summary_line(rep: Dict[str, Any], is_current: bool = False) -> str:
             payload = telemetry_service.build_telemetry_payload(rep, scope=eff_scope)
             k = payload.get("kpis") or {}
+            wf = payload.get("window_forensics") or {}
             ts_short = _fmt_short_ts(rep.get("timestamp_str", ""))
             tag = "CURRENT " if is_current else ""
             dur = float(k.get("duration_hrs", 0) or 0)
@@ -422,12 +448,20 @@ def execute_tool(
                 f"{(a.get('package') or a.get('friendly') or a.get('uid')).split('.')[-1]}({a.get('total_mah', 0):.0f}mAh)"
                 for a in apps
             ) or "none"
-            wakes = (st.get("wakeup_reasons") or [])[:1]
-            wake_str = _fmt_short_wakeup(wakes[0]) if wakes else "none"
+            wf_wakes = (wf.get("top_wake_reasons") or [])[:1]
+            if wf_wakes:
+                wake_str = f"{wf_wakes[0]['reason']} ({wf_wakes[0]['count']}x)"
+            else:
+                wakes = (st.get("wakeup_reasons") or [])[:1]
+                wake_str = _fmt_short_wakeup(wakes[0]) if wakes else "none"
+            forensic_str = ""
+            if wf.get("cpu_awake_pct") is not None:
+                forensic_str += f", awake={wf['cpu_awake_pct']}%, wifi_wakes={wf.get('wifi_wakeups_per_hr', 0)}/hr"
+            reset_tag = " [STATS RESET]" if wf.get("stats_reset_detected") else ""
             return (
-                f"- {tag}R#{rep['id']} [{ts_short}]: rate={k.get('rate_per_hr', 0):.2f}%/hr, "
+                f"- {tag}R#{rep['id']} [{ts_short}]{reset_tag}: rate={k.get('rate_per_hr', 0):.2f}%/hr, "
                 f"drop={k.get('drop_pct', 0)}% ({dur:.1f}h), screen_off={k.get('screen_off_rate_per_hr', k.get('rate_per_hr', 0)):.2f}%/hr, "
-                f"chg={chg} | top={top_app_str} | wake={wake_str}"
+                f"chg={chg}{forensic_str} | top={top_app_str} | wake={wake_str}"
             )
 
         def _fmt_detail_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
@@ -511,6 +545,29 @@ def execute_tool(
             ]
             matched_pkgs = [p for p in appops_pkgs.keys() if target in p.lower()]
             tag = "CURRENT " if idx_r == 0 else ""
+
+            # In-window Battery History rollup check for this package
+            eff_sc = scope if (idx_r == 0 and scope != "custom") else ("night" if scope == "custom" else scope)
+            s_dt, e_dt, _ = telemetry_service.get_effective_telemetry_bounds(
+                rep, scope=eff_sc,
+                custom_start_str=custom_start if idx_r == 0 else None,
+                custom_end_str=custom_end if idx_r == 0 else None,
+            )
+            uid_map_r = parser.extract_uid_mapping_from_text(rep.get("summary_text", ""))
+            r_sum = parser.summarize_rollups_in_window(st.get("timeline_rollups"), s_dt, e_dt, uid_map=uid_map_r)
+            cov_r = parser.evaluate_stats_coverage(st, {}, s_dt, e_dt, rollup_summary=r_sum)
+            reset_note = " [post-reset cycle]" if cov_r.get("stats_reset_detected") else ""
+            hist_act_str = ""
+            for uid_k, act in (r_sum.get("app_activity") or {}).items():
+                if target in (act.get("package") or "").lower() or target in uid_k.lower() or target in (act.get("friendly") or "").lower():
+                    hist_act_str = (
+                        f" | {eff_sc}_hist(wakeupap={act['wakeupap']}, wl={act['wakelock']}, "
+                        f"job={act['job']}, sync={act['sync']}, gps={act['gps']}, span={act['first_bucket'][11:]}..{act['last_bucket'][11:]})"
+                    )
+                    break
+            if not hist_act_str and r_sum:
+                hist_act_str = f" | {eff_sc}_hist(0 events)"
+
             if matched_apps:
                 a = matched_apps[0]
                 pkg_name = a.get("package") or (matched_pkgs[0] if matched_pkgs else "")
@@ -524,12 +581,12 @@ def execute_tool(
                 ]
                 wl_str = f" | wl={wls[0]['tag']} ({wls[0]['duration_str']})" if wls else ""
                 lines.append(
-                    f"- {tag}R#{rep['id']} [{ts_short}]: total={a.get('total_mah', 0):.2f}mAh "
+                    f"- {tag}R#{rep['id']} [{ts_short}]{reset_note}: total={a.get('total_mah', 0):.2f}mAh "
                     f"(screen_off={a.get('screen_off_mah', 0):.2f}, fgs={a.get('fgs_mah', 0):.2f}, bg={a.get('bg_mah', 0):.2f}) "
-                    f"| DozeWL={wl_flag} | AppOps={json.dumps(ops)}{wl_str}"
+                    f"| DozeWL={wl_flag} | AppOps={json.dumps(ops)}{wl_str}{hist_act_str}"
                 )
             else:
-                lines.append(f"- {tag}R#{rep['id']} [{ts_short}]: no significant drain recorded")
+                lines.append(f"- {tag}R#{rep['id']} [{ts_short}]{reset_note}: no significant drain recorded{hist_act_str}")
         return _cap_output("\n".join(lines), limit=3200)
 
     elif tool_id == "get_scope_telemetry":

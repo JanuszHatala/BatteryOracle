@@ -3,7 +3,10 @@ import re
 import io
 import zipfile
 import hashlib
-from datetime import datetime
+import statistics
+from collections import Counter
+from datetime import datetime, timedelta
+from typing import Dict, Any, List, Optional
 import pandas as pd
 
 def calculate_sha256(file_bytes):
@@ -638,6 +641,176 @@ def extract_wakeup_reasons(filepath, max_lines=60):
     return wakeup_lines
 
 
+def _parse_duration_ms(dur_str: str) -> int:
+    """Parse Android batterystats duration strings (e.g. '1d 2h 3m 4s 567ms') into milliseconds."""
+    if not dur_str:
+        return 0
+    total = 0
+    for val, unit in re.findall(r'(\d+)\s*(d|h|m|s|ms)\b', dur_str):
+        n = int(val)
+        if unit == 'd':
+            total += n * 86_400_000
+        elif unit == 'h':
+            total += n * 3_600_000
+        elif unit == 'm':
+            total += n * 60_000
+        elif unit == 's':
+            total += n * 1_000
+        elif unit == 'ms':
+            total += n
+    return total
+
+
+def extract_batterystats_extras(filepath: str) -> Dict[str, Any]:
+    """Single-pass streaming extractor for stats_cycle, kernel_wakelocks, wakeup_attribution, and daily_stats."""
+    stats_cycle: Dict[str, Any] = {}
+    kernel_wakelocks: List[Dict[str, Any]] = []
+    wakeup_attr_counts: Dict[str, Dict[str, Any]] = {}
+    daily_stats: List[Dict[str, Any]] = []
+
+    in_bs = False
+    in_stats_header = False
+    in_kernel_wl = False
+    in_wakeup_events = False
+    current_daily: Optional[Dict[str, Any]] = None
+
+    kwl_re = re.compile(r'^\s*Kernel Wake lock\s+(.+?):\s+([^(]+?)\s+\((\d+)\s+times\)\s+realtime')
+    attr_re = re.compile(r'^\s*Attribution:\s*([A-Za-z0-9_.-]+)\s*\[([^\]]*)\]')
+    daily_re = re.compile(r'^\s*Daily from\s+(\S+)\s+to\s+(\S+):')
+
+    with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+        for line in f:
+            if not in_bs:
+                if "DUMP OF SERVICE batterystats" in line or "Statistics since last charge:" in line or "CPU wakeup stats:" in line:
+                    in_bs = True
+                else:
+                    continue
+            elif line.startswith("DUMP OF SERVICE ") and "batterystats" not in line:
+                break
+
+            stripped = line.strip()
+
+            # 1. Statistics since last charge header
+            if line.startswith("Statistics since last charge:"):
+                in_stats_header = True
+                continue
+            if in_stats_header:
+                if not stripped or "CONNECTIVITY POWER SUMMARY" in line:
+                    in_stats_header = False
+                else:
+                    if "currently on battery:" in line:
+                        stats_cycle["currently_on_battery"] = "true" in line.lower()
+                    elif line.strip().startswith("Time on battery:"):
+                        dur_part = line.split(":", 1)[1].split("(")[0].strip()
+                        stats_cycle["time_on_battery_str"] = dur_part
+                        stats_cycle["time_on_battery_ms"] = _parse_duration_ms(dur_part)
+                    elif line.strip().startswith("Time on battery screen off:"):
+                        dur_part = line.split(":", 1)[1].split("(")[0].strip()
+                        stats_cycle["screen_off_time_ms"] = _parse_duration_ms(dur_part)
+                    elif line.strip().startswith("Start clock time:"):
+                        raw_start = line.split(":", 1)[1].strip()
+                        m_st = re.match(r'^(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})$', raw_start)
+                        if m_st:
+                            stats_cycle["start_clock_time"] = (
+                                f"{m_st.group(1)}-{m_st.group(2)}-{m_st.group(3)} "
+                                f"{m_st.group(4)}:{m_st.group(5)}:{m_st.group(6)}"
+                            )
+                        else:
+                            stats_cycle["start_clock_time"] = raw_start
+                    elif line.strip().startswith("Discharge:"):
+                        m_dis = re.search(r'([\d\.]+)\s*mAh', line)
+                        if m_dis:
+                            stats_cycle["discharge_mah"] = float(m_dis.group(1))
+                    elif line.strip().startswith("Screen off discharge:"):
+                        m_sdis = re.search(r'([\d\.]+)\s*mAh', line)
+                        if m_sdis:
+                            stats_cycle["screen_off_discharge_mah"] = float(m_sdis.group(1))
+
+            # 2. All kernel wake locks
+            if "All kernel wake locks:" in line:
+                in_kernel_wl = True
+                continue
+            if in_kernel_wl:
+                if not stripped or line.strip().startswith("All ") or line.startswith("DUMP OF SERVICE"):
+                    in_kernel_wl = False
+                else:
+                    m_kwl = kwl_re.match(line)
+                    if m_kwl:
+                        dur_str = m_kwl.group(2).strip()
+                        kernel_wakelocks.append({
+                            "name": m_kwl.group(1).strip(),
+                            "duration_str": dur_str,
+                            "duration_ms": _parse_duration_ms(dur_str),
+                            "count": int(m_kwl.group(3)),
+                        })
+
+            # 3. CPU wakeup attribution (Wifi [] vs Wifi [u0a...])
+            if stripped == "Wakeup events:":
+                in_wakeup_events = True
+                continue
+            if in_wakeup_events:
+                if line and not line.startswith("    ") and not line.startswith("\t"):
+                    in_wakeup_events = False
+                else:
+                    m_attr = attr_re.match(line)
+                    if m_attr:
+                        subsys = m_attr.group(1).strip()
+                        uids_raw = m_attr.group(2).strip()
+                        entry = wakeup_attr_counts.setdefault(subsys, {
+                            "total": 0,
+                            "unattributed": 0,
+                            "attributed": 0,
+                            "uid_counts": Counter(),
+                        })
+                        entry["total"] += 1
+                        if not uids_raw:
+                            entry["unattributed"] += 1
+                        else:
+                            entry["attributed"] += 1
+                            for u_part in uids_raw.split(","):
+                                u_tok = u_part.strip().split()[0] if u_part.strip() else ""
+                                if u_tok:
+                                    entry["uid_counts"][u_tok] += 1
+
+            # 4. Daily stats blocks
+            m_d = daily_re.match(line)
+            if m_d:
+                if current_daily:
+                    daily_stats.append(current_daily)
+                current_daily = {
+                    "from": m_d.group(1),
+                    "to": m_d.group(2),
+                    "discharge_step_count": 0,
+                }
+                continue
+            if current_daily is not None:
+                if stripped.startswith("#") and ":" in stripped:
+                    current_daily["discharge_step_count"] += 1
+                elif line.startswith("Statistics since last charge:") or line.startswith("DUMP OF SERVICE"):
+                    daily_stats.append(current_daily)
+                    current_daily = None
+
+    if current_daily is not None:
+        daily_stats.append(current_daily)
+
+    kernel_wakelocks.sort(key=lambda x: x["duration_ms"], reverse=True)
+    wakeup_attribution: Dict[str, Any] = {}
+    for subsys, info in wakeup_attr_counts.items():
+        wakeup_attribution[subsys] = {
+            "total": info["total"],
+            "unattributed": info["unattributed"],
+            "attributed": info["attributed"],
+            "top_uids": dict(info["uid_counts"].most_common(10)),
+        }
+
+    return {
+        "stats_cycle": stats_cycle,
+        "kernel_wakelocks": kernel_wakelocks[:15],
+        "wakeup_attribution": wakeup_attribution,
+        "daily_stats": daily_stats[-2:],
+    }
+
+
 STANDBY_BUCKET_LABELS = {
     "5": "EXEMPTED",
     "10": "ACTIVE",
@@ -850,7 +1023,14 @@ def extract_bugreport_config_snapshot(filepath):
     }
 
 
-def parse_structured_telemetry(power_lines, wake_lines, wakeup_reason_lines=None, uid_map=None):
+def parse_structured_telemetry(
+    power_lines,
+    wake_lines,
+    wakeup_reason_lines=None,
+    uid_map=None,
+    extras=None,
+    timeline_rollups=None,
+):
     """Parse raw batterystats power, wakelocks, and wakeup reasons into unit-explicit structured telemetry (1x)."""
     uid_map = uid_map or {}
     capacity_mah = None
@@ -1003,7 +1183,7 @@ def parse_structured_telemetry(power_lines, wake_lines, wakeup_reason_lines=None
             if len(wakeup_reasons) >= 25:
                 break
 
-    return {
+    result = {
         "capacity_mah": capacity_mah,
         "computed_drain_mah": computed_drain_mah,
         "actual_drain_mah": actual_drain_mah,
@@ -1014,6 +1194,14 @@ def parse_structured_telemetry(power_lines, wake_lines, wakeup_reason_lines=None
         "partial_wakelocks": partial_wakelocks,
         "wakeup_reasons": wakeup_reasons,
     }
+    if extras and isinstance(extras, dict):
+        result["stats_cycle"] = extras.get("stats_cycle") or {}
+        result["kernel_wakelocks"] = extras.get("kernel_wakelocks") or []
+        result["wakeup_attribution"] = extras.get("wakeup_attribution") or {}
+        result["daily_stats"] = extras.get("daily_stats") or []
+    if timeline_rollups and isinstance(timeline_rollups, dict):
+        result["timeline_rollups"] = timeline_rollups
+    return result
 
 def extract_timeline_events(filepath, base_year="2026"):
     """Extract all timestamped Battery History events (wakelocks, wakeups, jobs, syncs, gps, screen, running)."""
@@ -1069,7 +1257,7 @@ def compact_timeline_events(events, max_events=2500):
     if not events:
         return []
     keep_prefixes = ("+wake_lock=", "wakeupap=", "+job=", "+sync=", "+gps")
-    keep_exact = {"+screen", "-screen", "+charging", "-charging", "+running", "status=charging", "status=discharging"}
+    keep_exact = {"+screen", "-screen", "+charging", "-charging", "status=charging", "status=discharging"}
     compacted = []
     for ev in events:
         tokens = ev.get("tokens", [])
@@ -1083,6 +1271,457 @@ def compact_timeline_events(events, max_events=2500):
     if len(compacted) > max_events:
         compacted = compacted[-max_events:]
     return compacted
+
+
+_WIFI_WAKE_KEYWORDS = (
+    "dhdpcie_host_wake",
+    "wlan_rx_wake",
+    "wlan_oob_irq_wake",
+    "wlan_txfl_wake",
+    "wlan_wake",
+    "qrtr_ws",
+)
+
+
+def extract_timeline_rollups(
+    filepath: str,
+    base_year: str = "2026",
+    uid_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Streaming 100%-coverage Battery History rollup into 15-minute buckets plus wakeupap burst detection."""
+    uid_map = uid_map or {}
+    history_regex = re.compile(r'^\s+(\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d{3})\s+[a-f0-9]{8}\s*(.*)$')
+    wake_reason_re = re.compile(r'wake_reason=\d+:"([^"]+)"')
+    charge_re = re.compile(r'\bcharge=(\d+)')
+    wakeupap_re = re.compile(r'\bwakeupap=(u\d+a\d+|\d+)')
+    wakelock_re = re.compile(r'\+wake_lock=(u\d+a\d+|\d+)')
+    job_re = re.compile(r'\+job=(u\d+a\d+|\d+)')
+    sync_re = re.compile(r'\+sync=(u\d+a\d+|\d+)')
+    gps_re = re.compile(r'\+gps(?:=(u\d+a\d+|\d+))?')
+
+    buckets: Dict[str, Dict[str, Any]] = {}
+    uid_wakeupap_times: Dict[str, List[datetime]] = {}
+
+    in_history = False
+    total_rows = 0
+    first_ts: Optional[str] = None
+    last_ts: Optional[str] = None
+    prev_dt: Optional[datetime] = None
+    prev_month: Optional[int] = None
+    cur_year = int(base_year) if str(base_year).isdigit() else 2026
+
+    is_running = False
+    is_screen_on = False
+    is_charging = False
+
+    def _get_bucket(bkey: str) -> Dict[str, Any]:
+        b = buckets.get(bkey)
+        if b is None:
+            b = {
+                "bucket_start": bkey,
+                "cpu_awake_ms": 0,
+                "cpu_awake_screen_off_ms": 0,
+                "screen_on_ms": 0,
+                "wifi_wake_count": 0,
+                "suspend_abort_count": 0,
+                "cell_high_tx_count": 0,
+                "charge_start_mah": None,
+                "charge_end_mah": None,
+                "wake_reasons": Counter(),
+                "app_events": {},
+            }
+            buckets[bkey] = b
+        return b
+
+    def _process_stream(f):
+        nonlocal in_history, total_rows, first_ts, last_ts, prev_dt, prev_month, cur_year
+        nonlocal is_running, is_screen_on, is_charging
+        for line in f:
+            if isinstance(line, bytes):
+                line = line.decode("utf-8", errors="ignore")
+            if "Battery History" in line:
+                in_history = True
+                continue
+            if in_history and (line.startswith("Per-PID Stats:") or line.startswith("DUMP OF SERVICE")):
+                break
+            if not in_history:
+                continue
+            if len(line) <= 25 or not (line[2:4].isdigit() and line[4] == '-'):
+                continue
+            m = history_regex.match(line)
+            if not m:
+                continue
+
+            ts_md_hms = m.group(1)
+            rest = m.group(3)
+            month_num = int(ts_md_hms[:2])
+            if prev_month is not None and prev_month == 12 and month_num == 1:
+                cur_year += 1
+            prev_month = month_num
+
+            full_ts = f"{cur_year}-{ts_md_hms}"
+            try:
+                dt = datetime.strptime(full_ts, "%Y-%m-%d %H:%M:%S.%f")
+            except Exception:
+                continue
+
+            total_rows += 1
+            if first_ts is None:
+                first_ts = full_ts[:19]
+            last_ts = full_ts[:19]
+
+            bkey_dt = dt.replace(minute=(dt.minute // 15) * 15, second=0, microsecond=0)
+            bkey = bkey_dt.strftime("%Y-%m-%d %H:%M")
+            b = _get_bucket(bkey)
+
+            if prev_dt is not None:
+                delta_ms = int((dt - prev_dt).total_seconds() * 1000)
+                if 0 < delta_ms <= 1_800_000:
+                    if is_running:
+                        b["cpu_awake_ms"] += delta_ms
+                        if not is_screen_on:
+                            b["cpu_awake_screen_off_ms"] += delta_ms
+                    if is_screen_on:
+                        b["screen_on_ms"] += delta_ms
+            prev_dt = dt
+
+            if "+running" in rest:
+                is_running = True
+            elif "-running" in rest:
+                is_running = False
+
+            if "+screen" in rest:
+                is_screen_on = True
+            elif "-screen" in rest:
+                is_screen_on = False
+
+            if "+charging" in rest or "status=charging" in rest:
+                is_charging = True
+            elif "-charging" in rest or "status=discharging" in rest:
+                is_charging = False
+
+            if "+cellular_high_tx_power" in rest:
+                b["cell_high_tx_count"] += 1
+
+            m_chg = charge_re.search(rest)
+            if m_chg:
+                chg_val = int(m_chg.group(1))
+                if b["charge_start_mah"] is None:
+                    b["charge_start_mah"] = chg_val
+                b["charge_end_mah"] = chg_val
+
+            for wr in wake_reason_re.findall(rest):
+                wr_clean = wr.strip()
+                b["wake_reasons"][wr_clean] += 1
+                if "Abort:" in wr_clean:
+                    b["suspend_abort_count"] += 1
+                wr_low = wr_clean.lower()
+                if any(kw in wr_low for kw in _WIFI_WAKE_KEYWORDS):
+                    b["wifi_wake_count"] += 1
+
+            for uid in wakeupap_re.findall(rest):
+                ae = b["app_events"].setdefault(uid, {"wakeupap": 0, "wakelock": 0, "job": 0, "sync": 0, "gps": 0})
+                ae["wakeupap"] += 1
+                uid_wakeupap_times.setdefault(uid, []).append(dt)
+
+            for uid in wakelock_re.findall(rest):
+                ae = b["app_events"].setdefault(uid, {"wakeupap": 0, "wakelock": 0, "job": 0, "sync": 0, "gps": 0})
+                ae["wakelock"] += 1
+
+            for uid in job_re.findall(rest):
+                ae = b["app_events"].setdefault(uid, {"wakeupap": 0, "wakelock": 0, "job": 0, "sync": 0, "gps": 0})
+                ae["job"] += 1
+
+            for uid in sync_re.findall(rest):
+                ae = b["app_events"].setdefault(uid, {"wakeupap": 0, "wakelock": 0, "job": 0, "sync": 0, "gps": 0})
+                ae["sync"] += 1
+
+            for uid in gps_re.findall(rest):
+                u_key = uid or "system"
+                ae = b["app_events"].setdefault(u_key, {"wakeupap": 0, "wakelock": 0, "job": 0, "sync": 0, "gps": 0})
+                ae["gps"] += 1
+
+    if str(filepath).endswith(".zip"):
+        try:
+            with zipfile.ZipFile(filepath, "r") as z:
+                for name in z.namelist():
+                    if name.endswith(".txt") and ("bugreport" in name or name.startswith("bugreport-")):
+                        with z.open(name) as f:
+                            _process_stream(io.TextIOWrapper(f, encoding="utf-8", errors="ignore"))
+                        break
+        except Exception:
+            pass
+    else:
+        try:
+            with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
+                _process_stream(f)
+        except Exception:
+            pass
+
+    sorted_buckets: List[Dict[str, Any]] = []
+    for bkey in sorted(buckets.keys()):
+        b = buckets[bkey]
+        # Keep top 12 wake reasons and top 15 active UIDs per bucket for compact JSON
+        top_wr = dict(b["wake_reasons"].most_common(12))
+        sorted_apps = sorted(
+            b["app_events"].items(),
+            key=lambda kv: sum(kv[1].values()),
+            reverse=True,
+        )[:15]
+        sorted_buckets.append({
+            "bucket_start": b["bucket_start"],
+            "cpu_awake_ms": b["cpu_awake_ms"],
+            "cpu_awake_screen_off_ms": b["cpu_awake_screen_off_ms"],
+            "screen_on_ms": b["screen_on_ms"],
+            "wifi_wake_count": b["wifi_wake_count"],
+            "suspend_abort_count": b["suspend_abort_count"],
+            "cell_high_tx_count": b["cell_high_tx_count"],
+            "charge_start_mah": b["charge_start_mah"],
+            "charge_end_mah": b["charge_end_mah"],
+            "wake_reasons": top_wr,
+            "app_events": dict(sorted_apps),
+        })
+
+    # Detect periodic wakeupap= bursts (>= 10 events with <= 180s gap)
+    bursts: List[Dict[str, Any]] = []
+    for uid, times in uid_wakeupap_times.items():
+        if len(times) < 10:
+            continue
+        times.sort()
+        cluster_start_idx = 0
+        for i in range(1, len(times) + 1):
+            gap = (times[i] - times[i - 1]).total_seconds() if i < len(times) else 999999
+            if gap > 180 or i == len(times):
+                cluster = times[cluster_start_idx:i]
+                if len(cluster) >= 10:
+                    gaps = [
+                        (cluster[j] - cluster[j - 1]).total_seconds()
+                        for j in range(1, len(cluster))
+                        if (cluster[j] - cluster[j - 1]).total_seconds() > 0
+                    ]
+                    med_gap = round(statistics.median(gaps), 1) if gaps else 0.0
+                    pkg = uid_map.get(uid) or uid
+                    friendly = COMMON_APP_LABELS.get(pkg, COMMON_APP_LABELS.get(uid, pkg))
+                    bursts.append({
+                        "uid": uid,
+                        "package": pkg,
+                        "friendly": friendly,
+                        "start": cluster[0].strftime("%Y-%m-%d %H:%M:%S"),
+                        "end": cluster[-1].strftime("%Y-%m-%d %H:%M:%S"),
+                        "count": len(cluster),
+                        "median_gap_sec": med_gap,
+                    })
+                cluster_start_idx = i
+
+    bursts.sort(key=lambda x: x["count"], reverse=True)
+    return {
+        "bucket_minutes": 15,
+        "history_span": {
+            "start": first_ts,
+            "end": last_ts,
+            "total_rows": total_rows,
+        },
+        "buckets": sorted_buckets,
+        "wakeupap_bursts": bursts[:10],
+    }
+
+
+def summarize_rollups_in_window(
+    timeline_rollups: Optional[Dict[str, Any]],
+    start_dt: Optional[datetime],
+    end_dt: Optional[datetime],
+    uid_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Aggregate 15-minute timeline_rollups buckets overlapping [start_dt, end_dt]."""
+    if not timeline_rollups or not isinstance(timeline_rollups, dict):
+        return {}
+    buckets = timeline_rollups.get("buckets") or []
+    if not buckets:
+        return {}
+    uid_map = uid_map or {}
+    bucket_mins = int(timeline_rollups.get("bucket_minutes") or 15)
+
+    cpu_awake_ms = 0
+    cpu_awake_so_ms = 0
+    screen_on_ms = 0
+    wifi_wakes = 0
+    suspend_aborts = 0
+    cell_high_tx = 0
+    first_charge: Optional[int] = None
+    last_charge: Optional[int] = None
+    wake_reasons = Counter()
+    app_totals: Dict[str, Dict[str, Any]] = {}
+    matched_buckets: List[Dict[str, Any]] = []
+
+    for b in buckets:
+        b_str = b.get("bucket_start")
+        if not b_str:
+            continue
+        try:
+            b_start = datetime.strptime(b_str, "%Y-%m-%d %H:%M")
+        except Exception:
+            continue
+        b_end = b_start + timedelta(minutes=bucket_mins)
+        if start_dt and b_end <= start_dt:
+            continue
+        if end_dt and b_start >= end_dt:
+            continue
+
+        matched_buckets.append(b)
+        cpu_awake_ms += int(b.get("cpu_awake_ms") or 0)
+        cpu_awake_so_ms += int(b.get("cpu_awake_screen_off_ms") or 0)
+        screen_on_ms += int(b.get("screen_on_ms") or 0)
+        wifi_wakes += int(b.get("wifi_wake_count") or 0)
+        suspend_aborts += int(b.get("suspend_abort_count") or 0)
+        cell_high_tx += int(b.get("cell_high_tx_count") or 0)
+
+        cs = b.get("charge_start_mah")
+        ce = b.get("charge_end_mah")
+        if cs is not None and first_charge is None:
+            first_charge = int(cs)
+        if ce is not None:
+            last_charge = int(ce)
+
+        for r, cnt in (b.get("wake_reasons") or {}).items():
+            wake_reasons[r] += int(cnt)
+
+        for uid, evs in (b.get("app_events") or {}).items():
+            cur = app_totals.get(uid)
+            if cur is None:
+                pkg = uid_map.get(uid) or uid
+                friendly = COMMON_APP_LABELS.get(pkg, COMMON_APP_LABELS.get(uid, pkg))
+                cur = {
+                    "uid": uid,
+                    "package": pkg,
+                    "friendly": friendly,
+                    "wakeupap": 0,
+                    "wakelock": 0,
+                    "job": 0,
+                    "sync": 0,
+                    "gps": 0,
+                    "first_bucket": b_str,
+                    "last_bucket": b_str,
+                }
+                app_totals[uid] = cur
+            cur["wakeupap"] += int(evs.get("wakeupap") or 0)
+            cur["wakelock"] += int(evs.get("wakelock") or 0)
+            cur["job"] += int(evs.get("job") or 0)
+            cur["sync"] += int(evs.get("sync") or 0)
+            cur["gps"] += int(evs.get("gps") or 0)
+            cur["last_bucket"] = b_str
+
+    if not matched_buckets:
+        return {}
+
+    if start_dt and end_dt and end_dt > start_dt:
+        window_hrs = (end_dt - start_dt).total_seconds() / 3600.0
+    else:
+        window_hrs = (len(matched_buckets) * bucket_mins) / 60.0
+    window_ms = max(1.0, window_hrs * 3_600_000.0)
+    screen_off_ms = max(1.0, window_ms - screen_on_ms)
+
+    coulomb_drop_mah: Optional[float] = None
+    if first_charge is not None and last_charge is not None and first_charge > last_charge:
+        coulomb_drop_mah = float(first_charge - last_charge)
+
+    in_window_bursts = []
+    for burst in (timeline_rollups.get("wakeupap_bursts") or []):
+        try:
+            bs = datetime.strptime(burst["start"], "%Y-%m-%d %H:%M:%S")
+            be = datetime.strptime(burst["end"], "%Y-%m-%d %H:%M:%S")
+            if start_dt and be < start_dt:
+                continue
+            if end_dt and bs > end_dt:
+                continue
+            in_window_bursts.append(burst)
+        except Exception:
+            continue
+
+    return {
+        "bucket_count": len(matched_buckets),
+        "window_hrs": round(window_hrs, 2),
+        "cpu_awake_minutes": round(cpu_awake_ms / 60_000.0, 1),
+        "cpu_awake_pct": round(min(100.0, (cpu_awake_ms / window_ms) * 100.0), 1),
+        "screen_off_cpu_awake_minutes": round(cpu_awake_so_ms / 60_000.0, 1),
+        "screen_off_cpu_awake_pct": round(min(100.0, (cpu_awake_so_ms / screen_off_ms) * 100.0), 1),
+        "screen_on_minutes": round(screen_on_ms / 60_000.0, 1),
+        "wifi_wakeups_total": wifi_wakes,
+        "wifi_wakeups_per_hr": round(wifi_wakes / max(0.1, window_hrs), 1),
+        "suspend_aborts_total": suspend_aborts,
+        "cell_high_tx_count": cell_high_tx,
+        "coulomb_drop_mah": coulomb_drop_mah,
+        "top_wake_reasons": [{"reason": r, "count": c} for r, c in wake_reasons.most_common(8)],
+        "app_activity": app_totals,
+        "in_window_bursts": in_window_bursts,
+        "buckets": matched_buckets,
+    }
+
+
+def evaluate_stats_coverage(
+    structured_telemetry: Optional[Dict[str, Any]],
+    kpis: Optional[Dict[str, Any]],
+    start_dt: Optional[datetime],
+    end_dt: Optional[datetime],
+    rollup_summary: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Detect when batterystats 'Statistics since last charge' reset after the audited window or under-accounts drop."""
+    st = structured_telemetry or {}
+    kpis = kpis or {}
+    rollup_summary = rollup_summary or {}
+    stats_cycle = st.get("stats_cycle") or {}
+
+    stats_start_str = stats_cycle.get("start_clock_time")
+    stats_dur_str = stats_cycle.get("time_on_battery_str")
+    stats_discharge = stats_cycle.get("discharge_mah")
+
+    stats_reset_detected = False
+    stats_start_dt: Optional[datetime] = None
+    if stats_start_str:
+        try:
+            stats_start_dt = datetime.strptime(stats_start_str, "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            stats_start_dt = None
+
+    if stats_start_dt and start_dt:
+        if stats_start_dt > (start_dt + timedelta(minutes=15)):
+            stats_reset_detected = True
+
+    cap_mah = float(st.get("capacity_mah") or 0.0)
+    drop_pct = float(kpis.get("drop_pct") or 0.0)
+    actual_window_mah = rollup_summary.get("coulomb_drop_mah")
+    if actual_window_mah is None and cap_mah > 0 and drop_pct > 0:
+        actual_window_mah = round((drop_pct / 100.0) * cap_mah, 1)
+
+    hw_sum = sum(float(v or 0.0) for v in (st.get("global_hardware") or {}).values())
+    stats_accounted = stats_discharge if stats_discharge is not None else hw_sum
+
+    accounting_gap = False
+    if actual_window_mah is not None and actual_window_mah >= 150.0:
+        if stats_accounted < (actual_window_mah * 0.25):
+            accounting_gap = True
+
+    warning_parts: List[str] = []
+    if stats_reset_detected and stats_start_str:
+        dur_note = f" ({stats_dur_str} on battery, {stats_discharge} mAh discharge)" if stats_dur_str else ""
+        warning_parts.append(
+            f"Stats reset detected: 'Statistics since last charge' starts at {stats_start_str}{dur_note}, "
+            f"which is after this window started ({start_dt.strftime('%Y-%m-%d %H:%M') if start_dt else '?'})."
+        )
+    if accounting_gap:
+        warning_parts.append(
+            f"Cumulative power tables only account for ~{round(stats_accounted, 1)} mAh vs ~{round(actual_window_mah, 1)} mAh actual drop. "
+            f"Do NOT attribute post-reset Estimated Power Use or All Wakeup Reasons to this window; rely on Battery History Window Forensics instead."
+        )
+
+    return {
+        "stats_reset_detected": stats_reset_detected,
+        "accounting_gap": accounting_gap,
+        "stats_start_time": stats_start_str,
+        "stats_duration_str": stats_dur_str,
+        "stats_discharge_mah": stats_discharge,
+        "actual_window_mah": actual_window_mah,
+        "warning_message": " ".join(warning_parts) if warning_parts else None,
+    }
 
 
 def extract_battery_history(filepath, base_year="2026"):

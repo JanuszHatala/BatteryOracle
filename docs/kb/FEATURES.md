@@ -6,6 +6,8 @@
 - **Behavior / Edge cases:**
   - Supports standard upload (`/api/v1/reports/upload`), streaming progress upload (`/api/v1/reports/upload-stream`), and idempotent local archive backfill (`POST /api/v1/reports/backfill` / `backfill_reports.py`).
   - System shared UIDs (`0`, `1000`, `1001`, etc.) are protected from being overwritten by shared packages like `com.android.location.fused`.
+  - Streaming 15-minute `Battery History` rollups (`extract_timeline_rollups`, `summarize_rollups_in_window`) cover 100% of rows without tail-truncation (`+running` is excluded from `compact_timeline_events`), computing CPU awake %, Wi-Fi kernel wakeups & suspend aborts, cellular high-TX transitions, coulomb `charge=` drops, in-window app activity, and `wakeupap=` periodic bursts.
+  - `extract_batterystats_extras` and `evaluate_stats_coverage` detect post-window `Statistics since last charge` resets / mAh accounting gaps, extract `All kernel wake locks:`, and compute `CPU wakeup stats` (`Wifi []` unattributed vs app-attributed ratio).
   - Bugreport-native `config_snapshot` is primary ground truth for AppOps/Doze/Settings; manual Device Profiles serve as fallback with staleness warning when >7 days apart.
   - Deduplicates/identifies files by SHA-256 hash (`file_hash` in `reports`); empty files or zip archives without `.txt` dumps fail cleanly instead of crashing.
 

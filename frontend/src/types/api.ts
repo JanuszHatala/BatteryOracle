@@ -96,6 +96,13 @@ export interface KpiMetrics {
   screen_on_minutes?: number;
   screen_off_drop_pct?: number;
   screen_off_rate_per_hr?: number;
+  cpu_awake_pct?: number | null;
+  cpu_awake_minutes?: number | null;
+  wifi_wakeups_per_hr?: number | null;
+  wifi_wakeups_total?: number | null;
+  suspend_aborts_total?: number | null;
+  cell_high_tx_count?: number | null;
+  coulomb_drop_mah?: number | null;
 }
 
 export interface TelemetryResponse {
@@ -114,6 +121,31 @@ export interface TelemetryResponse {
     min_time: string | null;
     max_time: string | null;
   };
+  data_integrity_warning?: string | null;
+  window_forensics?: {
+    cpu_awake_pct?: number | null;
+    cpu_awake_minutes?: number | null;
+    screen_off_cpu_awake_pct?: number | null;
+    wifi_wakeups_total?: number | null;
+    wifi_wakeups_per_hr?: number | null;
+    suspend_aborts_total?: number | null;
+    cell_high_tx_count?: number | null;
+    coulomb_drop_mah?: number | null;
+    top_wake_reasons?: Array<{ reason: string; count: number }>;
+    wifi_unattributed_pct?: number | null;
+    wifi_unattributed_count?: number | null;
+    wifi_total_attributed_events?: number | null;
+    stats_reset_detected?: boolean;
+    in_window_bursts?: Array<{
+      uid: string;
+      package: string;
+      friendly: string;
+      start: string;
+      end: string;
+      count: number;
+      median_gap_sec: number;
+    }>;
+  } | null;
 }
 
 export interface AiErrorDetail {

@@ -122,6 +122,57 @@ def test_build_telemetry_payload_and_kpis():
     assert len(payload["timeline"]) == 5
 
 
+def test_build_telemetry_payload_includes_forensics_and_reset_warning():
+    now = datetime(2026, 12, 2, 22, 0, 0)
+    times = [now + timedelta(hours=i) for i in range(10)]
+    df_history = pd.DataFrame({
+        "Time": times,
+        "Level": [80 - i * 3 for i in range(10)],
+        "Screen": ["off"] * 10,
+    })
+    report = {
+        "id": 99,
+        "history_data": df_history,
+        "chart_data": pd.DataFrame({"Component": ["Wi-Fi"], "mAh": [2.0]}),
+        "summary_text": "",
+        "structured_telemetry": {
+            "capacity_mah": 4822.0,
+            "stats_cycle": {
+                "start_clock_time": "2026-12-03 10:41:43",
+                "time_on_battery_str": "3m 37s",
+                "discharge_mah": 10.0,
+            },
+            "wakeup_attribution": {
+                "Wifi": {"total": 100, "unattributed": 99, "attributed": 1, "top_uids": {}}
+            },
+            "timeline_rollups": {
+                "bucket_minutes": 15,
+                "buckets": [
+                    {
+                        "bucket_start": "2026-12-02 22:00",
+                        "cpu_awake_ms": 1_800_000,
+                        "cpu_awake_screen_off_ms": 1_800_000,
+                        "screen_on_ms": 0,
+                        "wifi_wake_count": 500,
+                        "suspend_abort_count": 120,
+                        "cell_high_tx_count": 40,
+                        "charge_start_mah": 3847,
+                        "charge_end_mah": 2512,
+                        "wake_reasons": {"1238 dhdpcie_host_wake": 500},
+                        "app_events": {},
+                    }
+                ],
+                "wakeupap_bursts": [],
+            },
+        },
+    }
+    payload = telemetry_service.build_telemetry_payload(report, scope="full")
+    assert payload["data_integrity_warning"]
+    assert payload["window_forensics"]["wifi_wakeups_total"] == 500
+    assert payload["window_forensics"]["wifi_unattributed_pct"] == 99.0
+    assert payload["kpis"]["coulomb_drop_mah"] == 1335.0
+
+
 def test_build_markdown_outputs():
     report = {
         "id": 1,

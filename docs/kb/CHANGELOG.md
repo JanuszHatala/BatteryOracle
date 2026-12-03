@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-03
+- **Battery History Forensics & Stats-Reset Guard:** Added streaming 15-minute `Battery History` rollups in `parser.py` (`extract_timeline_rollups`, `summarize_rollups_in_window`) covering 100% of rows without truncation, computing CPU awake %, screen-off awake %, Wi-Fi kernel wakeups + quoted suspend aborts, cellular high-TX transitions, hardware `charge=` coulomb drops, per-app in-window activity, and `wakeupap=` periodic burst detection.
+- **Stats Cycle, Kernel Wakelocks & Wakeup Attribution:** Added `extract_batterystats_extras` + `evaluate_stats_coverage` in `parser.py` to detect when `Statistics since last charge` reset after an audited window or under-accounts battery drop, extract `All kernel wake locks:`, `CPU wakeup stats` (`Wifi []` vs app-attributed ratio), and `Daily from ...` fallbacks.
+- **Pipeline, Agent Tools & UI Surfacing:** Wired forensics and reset warnings into `telemetry_service.py`, `backfill_reports.py`, `schemas.py`, `agent_tools.py` (`compare_with_previous_reports`, `compare_package_history`, `query_timeline_window`), `agent_service.py`, and `ReportWorkspace.tsx` (Stats Reset warning banner + 4-tile Standby Forensics strip).
+
 ## [2.0.1] - 2026-12-03
 - **3-Segment Version & Sync Rule:** Extended backend (`APP_VERSION` in `api_server.py`) and frontend (`frontend/package.json` injected via `__APP_VERSION__` in `vite.config.ts` and shown in `Header.tsx`) to `2.0.1`, and codified patch-increment on every completed implementation with a successful build in `.agents/rules/knowledge-base.md` and `AGENTS.md`.
 - **UTC Storage + Configured Timezone Display:** Standardized backend timestamps in `db.py` (`utc_now_str`, `utc_now_iso`), `agent_service.py`, and `api_server.py` to UTC; added `frontend/src/utils/datetime.ts` and `TimezoneContext.tsx` so UI timestamps convert into the user's configured `device_timezone` (`Europe/Warsaw` default).

@@ -4,6 +4,20 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.2 - 2026-12-03
+
+### New
+- **Full-Window Battery History Forensics:** Every bug report now computes full-window standby metrics across 100% of recorded history without tail truncation, including CPU awake percentage, Wi-Fi kernel wakeups and suspend aborts per hour, cellular high-power transmit transitions, and hardware coulomb-counter energy drops.
+- **Stats Cycle Reset Guard:** Automatically detects when Android's cumulative power statistics reset after an audited night or standby window and displays a clear warning banner so post-reset morning activity is never misattributed to overnight drain.
+- **Wi-Fi Wakeup Attribution & Burst Detection:** Surfaces how much Wi-Fi wakeup traffic comes from unattributed LAN/router packets versus Android apps, and flags apps triggering rapid periodic wakeup bursts.
+- **Standby Forensics Strip:** Displays CPU Awake %, Wi-Fi Wakes and Aborts, Coulomb Drop / Cellular High-TX, and Unattributed Wi-Fi % directly beneath the main KPI cards.
+
+### Changes & Improvements
+- **Accurate Historical & App Comparisons:** Historical report and per-app comparisons now include in-window CPU awake time, Wi-Fi wakeup rates, and whether a report's cumulative stats had reset.
+- **Preserved Event Log Coverage:** High-frequency CPU running state toggles no longer crowd out meaningful app wakelocks, jobs, syncs, alarms, and GPS events in the timeline window.
+
+---
+
 ## Version 2.0.1 - 2026-12-03
 
 ### New

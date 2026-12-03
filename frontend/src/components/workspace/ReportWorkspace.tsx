@@ -9,7 +9,7 @@ import { api } from '../../api/client';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
 import { useTimezone } from '../ui/TimezoneContext';
-import { Smartphone, Calendar, FileText, Cpu, Edit3, AlignLeft } from 'lucide-react';
+import { Smartphone, Calendar, FileText, Cpu, Edit3, AlignLeft, AlertTriangle, Activity, Wifi, Radio } from 'lucide-react';
 import { EditReportModal } from './EditReportModal';
 
 interface ReportWorkspaceProps {
@@ -247,12 +247,106 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         onResetNightWindow={handleResetNightWindow}
       />
 
+      {/* Data Integrity Warning (Stats Reset / Accounting Gap) */}
+      {telemetry?.data_integrity_warning && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-200">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <span className="font-semibold text-amber-300">Stats Cycle Reset / Scope Mismatch: </span>
+            {telemetry.data_integrity_warning}
+          </div>
+        </div>
+      )}
+
       {/* KPI Cards Grid */}
       {telemetry?.kpis ? (
         <KpiGrid kpis={telemetry.kpis} topConsumer={topDrainer} />
       ) : (
         <div className="p-4 bg-slate-900/40 border border-slate-800 rounded-lg text-center text-sm text-slate-500">
           Loading KPI telemetry metrics...
+        </div>
+      )}
+
+      {/* Standby Forensics Strip (Battery History 100% Window Rollups) */}
+      {telemetry?.window_forensics && (
+        telemetry.window_forensics.cpu_awake_pct != null ||
+        telemetry.window_forensics.wifi_wakeups_total != null ||
+        telemetry.window_forensics.wifi_unattributed_pct != null
+      ) && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Activity className={`w-3.5 h-3.5 shrink-0 ${
+                (telemetry.window_forensics.cpu_awake_pct ?? 0) > 25 && (scope === 'night' || scope === 'screen_off')
+                  ? 'text-amber-400'
+                  : 'text-emerald-400'
+              }`} />
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">CPU Awake</div>
+                <div className="text-xs font-semibold text-slate-100 truncate">
+                  {telemetry.window_forensics.cpu_awake_pct != null
+                    ? `${telemetry.window_forensics.cpu_awake_pct}% (${((telemetry.window_forensics.cpu_awake_minutes ?? 0) / 60).toFixed(1)}h)`
+                    : 'N/A'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2"
+            title={
+              telemetry.window_forensics.top_wake_reasons?.length
+                ? telemetry.window_forensics.top_wake_reasons
+                    .slice(0, 3)
+                    .map((r) => `${r.reason} (${r.count}x)`)
+                    .join('\n')
+                : undefined
+            }
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Wifi className={`w-3.5 h-3.5 shrink-0 ${
+                (telemetry.window_forensics.wifi_wakeups_per_hr ?? 0) >= 100 ? 'text-rose-400' : 'text-cyan-400'
+              }`} />
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Wi-Fi Wakes · Aborts</div>
+                <div className="text-xs font-semibold text-slate-100 truncate">
+                  {telemetry.window_forensics.wifi_wakeups_per_hr != null
+                    ? `${telemetry.window_forensics.wifi_wakeups_per_hr}/hr · ${telemetry.window_forensics.suspend_aborts_total ?? 0} aborts`
+                    : 'N/A'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Radio className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {telemetry.window_forensics.coulomb_drop_mah != null ? 'Coulomb · Cell TX' : 'Cellular High-TX'}
+                </div>
+                <div className="text-xs font-semibold text-slate-100 truncate">
+                  {telemetry.window_forensics.coulomb_drop_mah != null
+                    ? `${telemetry.window_forensics.coulomb_drop_mah} mAh · ${telemetry.window_forensics.cell_high_tx_count ?? 0} tx`
+                    : `${telemetry.window_forensics.cell_high_tx_count ?? 0} events`}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wifi className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Unattributed Wifi []</div>
+                <div className="text-xs font-semibold text-slate-100 truncate">
+                  {telemetry.window_forensics.wifi_unattributed_pct != null
+                    ? `${telemetry.window_forensics.wifi_unattributed_pct}% (${telemetry.window_forensics.wifi_unattributed_count?.toLocaleString()})`
+                    : 'N/A'}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

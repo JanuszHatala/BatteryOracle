@@ -69,8 +69,17 @@ def process_bugreport_upload(
         # Extract Batterystats & Point-in-Time Config
         power_lines, wake_lines, device_info_str = parser.extract_batterystats(target_txt)
         wakeup_reason_lines = parser.extract_wakeup_reasons(target_txt)
+        extras = parser.extract_batterystats_extras(target_txt)
+        year_match = re.search(r"(\d{4})", file_timestamp or "")
+        base_year = year_match.group(1) if year_match else "2026"
+        timeline_rollups = parser.extract_timeline_rollups(target_txt, base_year=base_year, uid_map=uid_map)
         structured_telemetry = parser.parse_structured_telemetry(
-            power_lines, wake_lines, wakeup_reason_lines=wakeup_reason_lines, uid_map=uid_map
+            power_lines,
+            wake_lines,
+            wakeup_reason_lines=wakeup_reason_lines,
+            uid_map=uid_map,
+            extras=extras,
+            timeline_rollups=timeline_rollups,
         )
         config_snapshot = parser.extract_bugreport_config_snapshot(target_txt)
 
@@ -84,8 +93,6 @@ def process_bugreport_upload(
         if progress_callback:
             progress_callback("history", 65, "Extracting battery discharge & timeline history...")
 
-        year_match = re.search(r"(\d{4})", file_timestamp or "")
-        base_year = year_match.group(1) if year_match else "2026"
         history_df = parser.extract_battery_history(target_txt, base_year=base_year)
         raw_timeline_events = parser.extract_timeline_events(target_txt, base_year=base_year)
         timeline_events = parser.compact_timeline_events(raw_timeline_events)
@@ -288,6 +295,24 @@ def build_telemetry_payload(
     else:
         kpis = parser.compute_window_kpis(sliced_df, full_history_df=df_h)
 
+    st_tel = report.get("structured_telemetry") or {}
+    uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
+    rollup_summary = parser.summarize_rollups_in_window(
+        st_tel.get("timeline_rollups"), s_dt, e_dt, uid_map=uid_map
+    )
+    stats_coverage = parser.evaluate_stats_coverage(
+        st_tel, kpis, s_dt, e_dt, rollup_summary=rollup_summary
+    )
+    window_forensics = _build_window_forensics_dict(st_tel, rollup_summary, stats_coverage)
+    if rollup_summary:
+        kpis["cpu_awake_pct"] = rollup_summary.get("cpu_awake_pct")
+        kpis["cpu_awake_minutes"] = rollup_summary.get("cpu_awake_minutes")
+        kpis["wifi_wakeups_per_hr"] = rollup_summary.get("wifi_wakeups_per_hr")
+        kpis["wifi_wakeups_total"] = rollup_summary.get("wifi_wakeups_total")
+        kpis["suspend_aborts_total"] = rollup_summary.get("suspend_aborts_total")
+        kpis["cell_high_tx_count"] = rollup_summary.get("cell_high_tx_count")
+        kpis["coulomb_drop_mah"] = rollup_summary.get("coulomb_drop_mah")
+
     # Format timeline points
     timeline = []
     if sliced_df is not None and not sliced_df.empty:
@@ -361,8 +386,108 @@ def build_telemetry_payload(
         "session_bounds": {
             "min_time": r_min.isoformat() if r_min else None,
             "max_time": r_max.isoformat() if r_max else None
-        }
+        },
+        "data_integrity_warning": stats_coverage.get("warning_message"),
+        "window_forensics": window_forensics,
     }
+
+
+def _build_window_forensics_dict(
+    structured_telemetry: Dict[str, Any],
+    rollup_summary: Dict[str, Any],
+    stats_coverage: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Build compact JSON-safe forensic summary for UI and API responses."""
+    wifi_attr = ((structured_telemetry or {}).get("wakeup_attribution") or {}).get("Wifi") or {}
+    wifi_total = int(wifi_attr.get("total") or 0)
+    wifi_unattr = int(wifi_attr.get("unattributed") or 0)
+    wifi_unattr_pct = round((wifi_unattr / wifi_total) * 100.0, 1) if wifi_total > 0 else None
+
+    if not rollup_summary and not stats_coverage.get("stats_reset_detected") and wifi_total == 0:
+        return None
+
+    return {
+        "cpu_awake_pct": rollup_summary.get("cpu_awake_pct"),
+        "cpu_awake_minutes": rollup_summary.get("cpu_awake_minutes"),
+        "screen_off_cpu_awake_pct": rollup_summary.get("screen_off_cpu_awake_pct"),
+        "wifi_wakeups_total": rollup_summary.get("wifi_wakeups_total"),
+        "wifi_wakeups_per_hr": rollup_summary.get("wifi_wakeups_per_hr"),
+        "suspend_aborts_total": rollup_summary.get("suspend_aborts_total"),
+        "cell_high_tx_count": rollup_summary.get("cell_high_tx_count"),
+        "coulomb_drop_mah": rollup_summary.get("coulomb_drop_mah"),
+        "top_wake_reasons": (rollup_summary.get("top_wake_reasons") or [])[:5],
+        "wifi_unattributed_pct": wifi_unattr_pct,
+        "wifi_unattributed_count": wifi_unattr if wifi_total > 0 else None,
+        "wifi_total_attributed_events": wifi_total if wifi_total > 0 else None,
+        "stats_reset_detected": bool(stats_coverage.get("stats_reset_detected")),
+        "in_window_bursts": (rollup_summary.get("in_window_bursts") or [])[:3],
+    }
+
+
+def _format_forensics_for_llm(
+    structured_telemetry: Dict[str, Any],
+    rollup_summary: Dict[str, Any],
+    stats_coverage: Dict[str, Any],
+) -> str:
+    """Format Battery History Window Forensics, Wifi [] attribution, and stats-reset warnings for LLM prompts."""
+    out: List[str] = []
+    if stats_coverage.get("warning_message"):
+        out.append(f"⚠️ DATA INTEGRITY WARNING (Stats Reset / Scope Mismatch): {stats_coverage['warning_message']}")
+
+    if rollup_summary:
+        out.append("=== 🔬 BATTERY HISTORY WINDOW FORENSICS (100% Full-Window Coverage) ===")
+        out.append(
+            f"• CPU Awake: {rollup_summary.get('cpu_awake_minutes')}m ({rollup_summary.get('cpu_awake_pct')}% of window; "
+            f"screen-off awake {rollup_summary.get('screen_off_cpu_awake_pct')}%) | "
+            f"Screen-On: {rollup_summary.get('screen_on_minutes')}m"
+        )
+        out.append(
+            f"• Wi-Fi Kernel Wakes: {rollup_summary.get('wifi_wakeups_total')} ({rollup_summary.get('wifi_wakeups_per_hr')}/hr) | "
+            f"Suspend Aborts: {rollup_summary.get('suspend_aborts_total')} | "
+            f"Cellular High-TX: {rollup_summary.get('cell_high_tx_count')} transitions"
+            + (f" | Coulomb Drop: {rollup_summary.get('coulomb_drop_mah')} mAh" if rollup_summary.get("coulomb_drop_mah") is not None else "")
+        )
+        top_wr = rollup_summary.get("top_wake_reasons") or []
+        if top_wr:
+            out.append("• In-Window Top Kernel Wake Reasons: " + "; ".join(f"{r['reason']} ({r['count']}x)" for r in top_wr[:6]))
+        app_act = rollup_summary.get("app_activity") or {}
+        if app_act:
+            ranked_apps = sorted(
+                app_act.values(),
+                key=lambda a: (a.get("wakeupap", 0) + a.get("wakelock", 0) + a.get("job", 0) + a.get("sync", 0) + a.get("gps", 0)),
+                reverse=True,
+            )[:8]
+            app_strs = []
+            for a in ranked_apps:
+                tot = a["wakeupap"] + a["wakelock"] + a["job"] + a["sync"] + a["gps"]
+                if tot <= 0:
+                    continue
+                app_strs.append(
+                    f"{a['friendly']} (wakeupap={a['wakeupap']}, wl={a['wakelock']}, job={a['job']}, sync={a['sync']}, gps={a['gps']})"
+                )
+            if app_strs:
+                out.append("• In-Window App Activity: " + "; ".join(app_strs))
+        bursts = rollup_summary.get("in_window_bursts") or []
+        if bursts:
+            out.append(
+                "• Periodic wakeupap Bursts in Window: "
+                + "; ".join(f"{b['friendly']} {b['count']}x (~{b['median_gap_sec']}s gap, {b['start'][11:16]}-{b['end'][11:16]})" for b in bursts[:4])
+            )
+
+    wifi_attr = ((structured_telemetry or {}).get("wakeup_attribution") or {}).get("Wifi") or {}
+    if wifi_attr.get("total"):
+        tot = wifi_attr["total"]
+        unattr = wifi_attr.get("unattributed", 0)
+        pct = round((unattr / tot) * 100.0, 1)
+        out.append(
+            f"• 24h Wi-Fi Wakeup Attribution (CPU wakeup stats): {unattr}/{tot} ({pct}%) unattributed 'Wifi []' (external LAN/router packets)"
+        )
+
+    kwls = (structured_telemetry or {}).get("kernel_wakelocks") or []
+    if kwls:
+        out.append("• Top Kernel Wake Locks (cycle): " + "; ".join(f"{k['name']}={k['duration_str']}({k['count']}x)" for k in kwls[:6]))
+
+    return "\n".join(out)
 
 
 def build_single_report_markdown(
@@ -545,6 +670,16 @@ def build_executive_digest_for_agent(
     if kpis.get("screen_on_minutes", 0) > 0 and scope in ["night", "custom"]:
         lines.append(f"• Screen-On in Window: {kpis.get('screen_on_minutes')}m | Screen-Off Rate: {kpis.get('screen_off_rate_per_hr')}%/hr ({kpis.get('screen_off_drop_pct')}% drop)")
 
+    rollup_summary = parser.summarize_rollups_in_window(
+        st.get("timeline_rollups"), s_dt, e_dt, uid_map=uid_map
+    )
+    stats_coverage = parser.evaluate_stats_coverage(
+        st, kpis, s_dt, e_dt, rollup_summary=rollup_summary
+    )
+    forensics_str = _format_forensics_for_llm(st, rollup_summary, stats_coverage)
+    if forensics_str:
+        lines.append(forensics_str)
+
     hw = st.get("screen_off_hardware") if scope in ["night", "screen_off"] else st.get("global_hardware")
     if hw:
         hw_top = sorted(hw.items(), key=lambda x: x[1], reverse=True)[:8]
@@ -657,6 +792,18 @@ def run_single_diagnosis(
         timeline_activity=timeline_activity_str,
         structured_telemetry=report.get("structured_telemetry"),
     )
+
+    st_single = report.get("structured_telemetry") or {}
+    uid_map_single = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
+    rollup_single = parser.summarize_rollups_in_window(
+        st_single.get("timeline_rollups"), s_dt, e_dt, uid_map=uid_map_single
+    )
+    cov_single = parser.evaluate_stats_coverage(
+        st_single, kpis, s_dt, e_dt, rollup_summary=rollup_single
+    )
+    forensics_single = _format_forensics_for_llm(st_single, rollup_single, cov_single)
+    if forensics_single:
+        filtered_telemetry = f"{forensics_single}\n\n{filtered_telemetry}"
 
     active_inv_profile = db.get_latest_device_profile()
     profile_summary = parser.format_bugreport_config_for_llm(

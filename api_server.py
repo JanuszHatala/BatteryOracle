@@ -21,7 +21,7 @@ import agent_tools
 import agent_service
 
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 
 
 @asynccontextmanager
@@ -394,7 +394,9 @@ def get_report_telemetry(
         timeline=[schemas.TimelinePoint(**p) for p in payload["timeline"]],
         components=[schemas.PowerComponent(**c) for c in payload["components"]],
         night_bounds=payload.get("night_bounds"),
-        session_bounds=payload.get("session_bounds")
+        session_bounds=payload.get("session_bounds"),
+        data_integrity_warning=payload.get("data_integrity_warning"),
+        window_forensics=payload.get("window_forensics"),
     )
 
 

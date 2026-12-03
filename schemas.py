@@ -81,6 +81,13 @@ class KpiMetrics(BaseModel):
     screen_on_minutes: Optional[float] = None
     screen_off_drop_pct: Optional[int] = None
     screen_off_rate_per_hr: Optional[float] = None
+    cpu_awake_pct: Optional[float] = None
+    cpu_awake_minutes: Optional[float] = None
+    wifi_wakeups_per_hr: Optional[float] = None
+    wifi_wakeups_total: Optional[int] = None
+    suspend_aborts_total: Optional[int] = None
+    cell_high_tx_count: Optional[int] = None
+    coulomb_drop_mah: Optional[float] = None
 
 
 class TelemetryResponse(BaseModel):
@@ -90,6 +97,8 @@ class TelemetryResponse(BaseModel):
     components: List[PowerComponent]
     night_bounds: Optional[Dict[str, Any]] = None
     session_bounds: Optional[Dict[str, Optional[str]]] = None
+    data_integrity_warning: Optional[str] = None
+    window_forensics: Optional[Dict[str, Any]] = None
 
 
 # --- Diagnosis & Comparative Schemas ---
