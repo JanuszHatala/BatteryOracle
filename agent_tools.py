@@ -461,6 +461,8 @@ def execute_tool(
                 forensic_str += f", awake={wf['cpu_awake_pct']}%, wifi_wakes={wf.get('wifi_wakeups_per_hr', 0)}/hr"
                 if (wf.get("cellular_off_pct") or 0) > 0:
                     forensic_str += f", cell_off={wf['cellular_off_pct']}%"
+                if wf.get("wifi_connected_pct") is not None and ((wf.get("cellular_off_pct") or 0) > 0 or wf.get("wifi_connected_pct", 0) > 0):
+                    forensic_str += f", wifi_conn={wf['wifi_connected_pct']}%"
                 if (wf.get("wifi_multicast_pct") or 0) > 0:
                     forensic_str += f", mcast={wf['wifi_multicast_pct']}%"
             reset_tag = " [STATS RESET]" if wf.get("stats_reset_detected") else ""

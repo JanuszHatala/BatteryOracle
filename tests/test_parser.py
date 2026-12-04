@@ -401,3 +401,45 @@ def test_sanitize_ai_output_fixes_broken_latex_arrows():
     assert "ightarrow" not in cleaned
     assert cleaned.count("→") == 3
 
+
+def test_timeline_rollups_wifi_on_and_connected(tmp_path):
+    """Verify +wifi/-wifi and wifi_suppl=completed track wifi_on_pct and wifi_connected_pct even during phone_state=off."""
+    hist_txt = """Battery History (10 total entries):
+  12-03 22:00:00.000 100 84011a18 status=discharging charge=4800 +wifi wifi_suppl=completed phone_state=in
+  12-03 22:30:00.000 099 84011a18 phone_state=off
+  12-03 23:00:00.000 098 84011a18 charge=4750 phone_state=in
+Per-PID Stats:
+"""
+    p = tmp_path / "hist_wifi.txt"
+    p.write_text(hist_txt, encoding="utf-8")
+
+    rollups = parser.extract_timeline_rollups(str(p), base_year="2026")
+    s_dt = datetime(2026, 12, 3, 22, 0, 0)
+    e_dt = datetime(2026, 12, 3, 23, 0, 0)
+    summary = parser.summarize_rollups_in_window(rollups, s_dt, e_dt)
+
+    assert summary["wifi_on_pct"] == 100.0
+    assert summary["wifi_connected_pct"] == 100.0
+    assert summary["cellular_off_pct"] == 50.0
+
+
+def test_sanitize_ai_output_appops_safety_and_redundancy():
+    raw = (
+        "```bash\n"
+        "adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore\n"
+        "adb shell cmd appops set com.facebook.katana RUN_IN_BACKGROUND ignore\n"
+        "adb shell cmd appops set pl.allegro RUN_IN_BACKGROUND ignore\n"
+        "```"
+    )
+    cfg = {
+        "appops": {
+            "run_in_background_ignore": ["com.facebook.katana"],
+            "run_any_in_background_ignore": ["com.facebook.katana"],
+        }
+    }
+    cleaned = parser.sanitize_ai_output(raw, {}, config_snapshot=cfg)
+    assert "# BLOCKED (unsafe on Google Play Services" in cleaned
+    assert "# SKIPPED (already restricted in this bugreport config):" in cleaned
+    assert "\nadb shell cmd appops set pl.allegro RUN_IN_BACKGROUND ignore\n" in cleaned
+
+

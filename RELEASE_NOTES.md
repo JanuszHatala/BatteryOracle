@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.8 - 2026-12-04
+
+### Improvements
+- **Wi-Fi ON & Connected Tracking:** Tracks when Wi-Fi stays enabled and connected during standby or Airplane Mode alongside cellular-off and multicast-lock durations, preventing misattribution of Wi-Fi state.
+- **Deterministic ADB Command Guard:** Automatically blocks unsafe background restrictions on Google Play Services and skips redundant background restriction commands for apps already restricted in the bug report configuration.
+- **Premise Verification & Auto-Revision:** Prompts the Interactive Agent to check user assumptions against hard telemetry, automatically issue a revised report version when new context overturns the prior root cause, and avoid unverified router toggle claims.
+- **Brain Near-Duplicate Deduplication:** Merges near-identical experiment notes for the same report in Agent Brain instead of creating duplicate entries.
+
+---
+
 ## Version 2.0.7 - 2026-12-04
 
 ### New & Improved

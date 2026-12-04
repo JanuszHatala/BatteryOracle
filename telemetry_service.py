@@ -138,7 +138,7 @@ def process_bugreport_upload(
                     messages=[{"role": "system", "content": formatted_diag_prompt}],
                     action_type="initial_diagnosis"
                 )
-                initial_analysis = parser.sanitize_ai_output(raw_analysis, summary_text)
+                initial_analysis = parser.sanitize_ai_output(raw_analysis, summary_text, config_snapshot=config_snapshot)
                 reasoning_trace = f"Analyzed {len(power_lines)} power records and {len(wake_lines)} wakelocks for {device_info_str}."
             except Exception as e:
                 initial_analysis = f"AI diagnosis import deferred: {e}"
@@ -419,6 +419,10 @@ def _build_window_forensics_dict(
         "cellular_off_minutes": rollup_summary.get("cellular_off_minutes"),
         "wifi_multicast_pct": rollup_summary.get("wifi_multicast_pct"),
         "wifi_multicast_minutes": rollup_summary.get("wifi_multicast_minutes"),
+        "wifi_on_pct": rollup_summary.get("wifi_on_pct"),
+        "wifi_on_minutes": rollup_summary.get("wifi_on_minutes"),
+        "wifi_connected_pct": rollup_summary.get("wifi_connected_pct"),
+        "wifi_connected_minutes": rollup_summary.get("wifi_connected_minutes"),
         "coulomb_drop_mah": rollup_summary.get("coulomb_drop_mah"),
         "top_wake_reasons": (rollup_summary.get("top_wake_reasons") or [])[:5],
         "wifi_unattributed_pct": wifi_unattr_pct,
@@ -458,16 +462,21 @@ def _format_forensics_for_llm(
         )
         cell_off_pct = rollup_summary.get("cellular_off_pct")
         mcast_pct = rollup_summary.get("wifi_multicast_pct")
-        if cell_off_pct is not None or mcast_pct is not None:
+        wifi_on_pct = rollup_summary.get("wifi_on_pct")
+        wifi_conn_pct = rollup_summary.get("wifi_connected_pct")
+        if cell_off_pct is not None or mcast_pct is not None or wifi_on_pct is not None:
             state_line = (
                 f"• Radio & Multicast States: Cellular Radio OFF (Airplane/SIM off): {cell_off_pct or 0.0}% "
                 f"({rollup_summary.get('cellular_off_minutes') or 0.0}m) | "
+                f"Wi-Fi ON: {wifi_on_pct or 0.0}% (Connected: {wifi_conn_pct or 0.0}%) | "
                 f"Wi-Fi Multicast Lock Held: {mcast_pct or 0.0}% ({rollup_summary.get('wifi_multicast_minutes') or 0.0}m)"
             )
-            if (cell_off_pct or 0.0) >= 25.0:
-                state_line += " — NOTE: Cellular radio was powered OFF for a large share of this window (likely Airplane Mode or SIM off); do NOT attribute drain drop solely to Developer Options or blame cellular standby during OFF periods."
+            if (cell_off_pct or 0.0) >= 25.0 and (wifi_conn_pct or 0.0) >= 50.0:
+                state_line += " - NOTE: Cellular radio was OFF while Wi-Fi REMAINED ON & CONNECTED (Android kept Wi-Fi active during Airplane Mode); do NOT claim Wi-Fi was off!"
+            elif (cell_off_pct or 0.0) >= 25.0:
+                state_line += " - NOTE: Cellular radio was powered OFF for a large share of this window (likely Airplane Mode or SIM off); do NOT attribute drain drop solely to Developer Options or blame cellular standby during OFF periods."
             if (mcast_pct or 0.0) >= 25.0:
-                state_line += " — NOTE: Wi-Fi Multicast Lock was held persistently; LAN broadcast/multicast packets can wake the Wi-Fi chip directly."
+                state_line += " - NOTE: Wi-Fi Multicast Lock was held persistently; LAN broadcast/multicast packets can wake the Wi-Fi chip directly."
             out.append(state_line)
         top_wr = rollup_summary.get("top_wake_reasons") or []
         if top_wr:
@@ -865,7 +874,7 @@ def run_single_diagnosis(
         report_id=report["id"],
         action_type=f"diagnosis_{scope}"
     )
-    analysis = parser.sanitize_ai_output(raw_analysis, report.get("summary_text", ""))
+    analysis = parser.sanitize_ai_output(raw_analysis, report.get("summary_text", ""), config_snapshot=report.get("config_snapshot"))
     trace = f"Analyzed {scope} telemetry for {report.get('custom_name', 'Report')} ({kpis['start_time']} - {kpis['end_time']})."
     return analysis, trace
 

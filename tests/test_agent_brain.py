@@ -166,3 +166,29 @@ def test_brain_monitoring_rule_protection_and_stale_decay():
     refreshed = db.get_agent_memory_by_id(m_hyp["id"])
     assert refreshed["status"] == "resolved"
 
+
+def test_brain_environment_fact_near_duplicate_deduplication():
+    dev = "Google Blazer"
+    m1 = agent_brain.upsert_memory(
+        dev,
+        "environment_fact",
+        "environment:airplane_mode_experiment",
+        "User enabled Airplane Mode during R#80 night as a one-time isolation experiment.",
+        report_id=80,
+        pinned=False,
+        from_llm=True,
+    )
+    m2 = agent_brain.upsert_memory(
+        dev,
+        "environment_fact",
+        "environment:report_80_airplane_mode_test",
+        "User turned on Airplane Mode for R#80 night window as a controlled test experiment.",
+        report_id=80,
+        pinned=False,
+        from_llm=True,
+    )
+    assert m2["id"] == m1["id"]
+    active = db.list_agent_memory(dev, category="environment_fact", status="active")
+    assert len(active) == 1
+
+

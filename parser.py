@@ -478,7 +478,7 @@ def clean_markdown_breaks(text: str) -> str:
             cleaned.append('\n'.join(proc_lines))
     return ''.join(cleaned)
 
-def sanitize_ai_output(text, summary_or_map=None):
+def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None):
     """Post-process AI-generated markdown text to ensure no bare UIDs remain and no raw HTML breaks disrupt tables.
     Converts any remaining 'App u0a167', '`u0a167`', or bare 'u0a167' to 'Google Play Services (u0a167)'.
     """
@@ -534,7 +534,43 @@ def sanitize_ai_output(text, summary_or_map=None):
         out = re.sub(rf'`{re.escape(uid)}`', target, out)
         # 4. Replace bare u0a167 not preceded by '(' or already inside friendly name
         out = re.sub(rf'(?<!\()\b{re.escape(uid)}\b(?!\))', target, out)
-        
+
+    # 5. Deterministic AppOps safety & redundancy guard (GMS block + already-restricted skip)
+    bg_ign = set()
+    any_ign = set()
+    if isinstance(config_snapshot, dict):
+        appops = config_snapshot.get("appops") or {}
+        bg_ign = set(appops.get("run_in_background_ignore") or [])
+        any_ign = set(appops.get("run_any_in_background_ignore") or [])
+
+    appops_cmd_re = re.compile(
+        r'\badb\s+shell\s+cmd\s+appops\s+set\s+([a-zA-Z0-9\._]+)\s+(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND)\s+ignore\b',
+        re.IGNORECASE,
+    )
+    guarded_lines = []
+    for ln in out.splitlines():
+        m_cmd = appops_cmd_re.search(ln)
+        if m_cmd and not ln.lstrip().startswith("#"):
+            pkg_name, op_name = m_cmd.group(1), m_cmd.group(2).upper()
+            stripped = ln.strip()
+            if pkg_name == "com.google.android.gms":
+                indent = ln[: len(ln) - len(ln.lstrip())]
+                guarded_lines.append(
+                    f"{indent}# BLOCKED (unsafe on Google Play Services - breaks FCM push & causes WorkManager retry thrashing): {stripped}"
+                )
+                continue
+            if config_snapshot and (
+                (op_name == "RUN_IN_BACKGROUND" and pkg_name in (bg_ign | any_ign))
+                or (op_name == "RUN_ANY_IN_BACKGROUND" and pkg_name in any_ign)
+            ):
+                indent = ln[: len(ln) - len(ln.lstrip())]
+                guarded_lines.append(
+                    f"{indent}# SKIPPED (already restricted in this bugreport config): {stripped}"
+                )
+                continue
+        guarded_lines.append(ln)
+    out = "\n".join(guarded_lines)
+
     return out
 
 def extract_uid_mapping(filepath):
@@ -1303,6 +1339,8 @@ def extract_timeline_rollups(
     job_re = re.compile(r'\+job=(u\d+a\d+|\d+)')
     sync_re = re.compile(r'\+sync=(u\d+a\d+|\d+)')
     gps_re = re.compile(r'\+gps(?:=(u\d+a\d+|\d+))?')
+    wifi_on_re = re.compile(r'(?:^|\s)([+-])wifi(?:\s|$)')
+    wifi_suppl_re = re.compile(r'\bwifi_suppl=(\S+)')
 
     buckets: Dict[str, Dict[str, Any]] = {}
     uid_wakeupap_times: Dict[str, List[datetime]] = {}
@@ -1320,6 +1358,8 @@ def extract_timeline_rollups(
     is_charging = False
     is_cell_off = False
     is_wifi_multicast = False
+    is_wifi_on = False
+    is_wifi_connected = False
 
     def _get_bucket(bkey: str) -> Dict[str, Any]:
         b = buckets.get(bkey)
@@ -1331,6 +1371,8 @@ def extract_timeline_rollups(
                 "screen_on_ms": 0,
                 "cellular_off_ms": 0,
                 "wifi_multicast_ms": 0,
+                "wifi_on_ms": 0,
+                "wifi_connected_ms": 0,
                 "wifi_wake_count": 0,
                 "suspend_abort_count": 0,
                 "cell_high_tx_count": 0,
@@ -1359,7 +1401,7 @@ def extract_timeline_rollups(
 
     def _process_stream(f):
         nonlocal in_history, total_rows, first_ts, last_ts, prev_dt, prev_month, cur_year
-        nonlocal is_running, is_screen_on, is_charging, is_cell_off, is_wifi_multicast
+        nonlocal is_running, is_screen_on, is_charging, is_cell_off, is_wifi_multicast, is_wifi_on, is_wifi_connected
         for line in f:
             if isinstance(line, bytes):
                 line = line.decode("utf-8", errors="ignore")
@@ -1412,6 +1454,10 @@ def extract_timeline_rollups(
                         _add_spanned_duration(prev_dt, dt, "cellular_off_ms")
                     if is_wifi_multicast:
                         _add_spanned_duration(prev_dt, dt, "wifi_multicast_ms")
+                    if is_wifi_on:
+                        _add_spanned_duration(prev_dt, dt, "wifi_on_ms")
+                    if is_wifi_connected:
+                        _add_spanned_duration(prev_dt, dt, "wifi_connected_ms")
             prev_dt = dt
 
             if "+running" in rest:
@@ -1438,6 +1484,23 @@ def extract_timeline_rollups(
                 is_wifi_multicast = True
             elif "-wifi_multicast" in rest:
                 is_wifi_multicast = False
+
+            m_wifi = wifi_on_re.search(rest)
+            if m_wifi:
+                if m_wifi.group(1) == "+":
+                    is_wifi_on = True
+                else:
+                    is_wifi_on = False
+                    is_wifi_connected = False
+
+            m_suppl = wifi_suppl_re.search(rest)
+            if m_suppl:
+                suppl_state = m_suppl.group(1).lower()
+                if suppl_state == "completed":
+                    is_wifi_on = True
+                    is_wifi_connected = True
+                elif suppl_state in ("disconnected", "uninitialized", "inactive", "disabled", "interface_disabled"):
+                    is_wifi_connected = False
 
             if "+cellular_high_tx_power" in rest:
                 if is_cell_off:
@@ -1517,6 +1580,8 @@ def extract_timeline_rollups(
             "screen_on_ms": b["screen_on_ms"],
             "cellular_off_ms": b["cellular_off_ms"],
             "wifi_multicast_ms": b["wifi_multicast_ms"],
+            "wifi_on_ms": b["wifi_on_ms"],
+            "wifi_connected_ms": b["wifi_connected_ms"],
             "wifi_wake_count": b["wifi_wake_count"],
             "suspend_abort_count": b["suspend_abort_count"],
             "cell_high_tx_count": b["cell_high_tx_count"],
@@ -1591,6 +1656,8 @@ def summarize_rollups_in_window(
     screen_on_ms = 0
     cellular_off_ms = 0
     wifi_multicast_ms = 0
+    wifi_on_ms = 0
+    wifi_connected_ms = 0
     wifi_wakes = 0
     suspend_aborts = 0
     cell_high_tx = 0
@@ -1621,6 +1688,8 @@ def summarize_rollups_in_window(
         screen_on_ms += int(b.get("screen_on_ms") or 0)
         cellular_off_ms += int(b.get("cellular_off_ms") or 0)
         wifi_multicast_ms += int(b.get("wifi_multicast_ms") or 0)
+        wifi_on_ms += int(b.get("wifi_on_ms") or 0)
+        wifi_connected_ms += int(b.get("wifi_connected_ms") or 0)
         wifi_wakes += int(b.get("wifi_wake_count") or 0)
         suspend_aborts += int(b.get("suspend_abort_count") or 0)
         cell_high_tx += int(b.get("cell_high_tx_count") or 0)
@@ -1700,6 +1769,10 @@ def summarize_rollups_in_window(
         "cellular_off_pct": round(min(100.0, (cellular_off_ms / window_ms) * 100.0), 1),
         "wifi_multicast_minutes": round(wifi_multicast_ms / 60_000.0, 1),
         "wifi_multicast_pct": round(min(100.0, (wifi_multicast_ms / window_ms) * 100.0), 1),
+        "wifi_on_minutes": round(wifi_on_ms / 60_000.0, 1),
+        "wifi_on_pct": round(min(100.0, (wifi_on_ms / window_ms) * 100.0), 1),
+        "wifi_connected_minutes": round(wifi_connected_ms / 60_000.0, 1),
+        "wifi_connected_pct": round(min(100.0, (wifi_connected_ms / window_ms) * 100.0), 1),
         "wifi_wakeups_total": wifi_wakes,
         "wifi_wakeups_per_hr": round(wifi_wakes / max(0.1, window_hrs), 1),
         "suspend_aborts_total": suspend_aborts,

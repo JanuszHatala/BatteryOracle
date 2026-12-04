@@ -21,7 +21,7 @@ import agent_tools
 import agent_service
 
 
-APP_VERSION = "2.0.7"
+APP_VERSION = "2.0.8"
 
 
 @asynccontextmanager

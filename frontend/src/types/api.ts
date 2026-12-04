@@ -135,6 +135,10 @@ export interface TelemetryResponse {
     cellular_off_minutes?: number | null;
     wifi_multicast_pct?: number | null;
     wifi_multicast_minutes?: number | null;
+    wifi_on_pct?: number | null;
+    wifi_on_minutes?: number | null;
+    wifi_connected_pct?: number | null;
+    wifi_connected_minutes?: number | null;
     coulomb_drop_mah?: number | null;
     top_wake_reasons?: Array<{ reason: string; count: number }>;
     wifi_unattributed_pct?: number | null;

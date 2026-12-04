@@ -336,6 +336,9 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
             className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2"
             title={[
               ...(telemetry.window_forensics.top_wake_reasons?.slice(0, 3).map((r) => `${r.reason} (${r.count}x)`) || []),
+              ...(telemetry.window_forensics.wifi_connected_pct != null
+                ? [`Wi-Fi ON: ${telemetry.window_forensics.wifi_on_pct ?? 0}% (Connected: ${telemetry.window_forensics.wifi_connected_pct}%)`]
+                : []),
               ...(telemetry.window_forensics.wifi_multicast_pct != null && telemetry.window_forensics.wifi_multicast_pct >= 25
                 ? [`Wi-Fi Multicast Lock Held: ${telemetry.window_forensics.wifi_multicast_pct}% (${telemetry.window_forensics.wifi_multicast_minutes ?? 0}m)`]
                 : []),

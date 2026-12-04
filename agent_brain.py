@@ -155,6 +155,29 @@ def upsert_memory(
         elif clean_cat not in AUTO_PIN_ALLOWED_CATEGORIES:
             eff_pinned = False
 
+    # Deduplicate near-identical unpinned environment_fact entries from LLM runs
+    if from_llm and clean_cat == "environment_fact" and eff_pinned is False:
+        def _word_set(txt: str) -> set:
+            return {w for w in re.findall(r"[a-z0-9_]+", (txt or "").lower()) if len(w) >= 4}
+
+        new_words = _word_set(clean_summary)
+        new_low = clean_summary.lower()
+        existing_rows = db.list_agent_memory(device_key=device_key, category="environment_fact", status="active")
+        for ex in existing_rows:
+            if ex.get("pinned"):
+                continue
+            ex_words = _word_set(ex.get("summary", ""))
+            union = new_words | ex_words
+            jaccard = (len(new_words & ex_words) / len(union)) if union else 0.0
+            same_rep = bool(report_id and ex.get("last_seen_report_id") == report_id)
+            ex_low = (ex.get("summary") or "").lower()
+            shared_exp = same_rep and any(
+                kw in new_low and kw in ex_low for kw in ("airplane", "experiment", "test")
+            )
+            if jaccard >= 0.55 or (same_rep and jaccard >= 0.30) or shared_exp:
+                clean_entity = ex["entity_key"]
+                break
+
     row = db.upsert_agent_memory_row(
         device_key=device_key,
         category=clean_cat,
