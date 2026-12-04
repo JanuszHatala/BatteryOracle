@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-04
+- **UI Hover & Tooltip Fixes:** Fixed `ScopeSelector.tsx` Night Sleep/Wake expander title disappearing on hover in Light Mode (`hover:text-slate-100` instead of `hover:text-white`), and updated the Context Occupancy tooltip in `InteractiveInvestigationPanel.tsx` with a zero-gap hover bridge and click-to-open action.
+
 ## [2.0.5] - 2026-12-03
 - **Unified Date & Time Formatting:** Added `parseLocalTimestamp`, `formatLocalDateTime`, `formatLocalDate`, `formatLocalTime`, and `formatLocalDateRange` to `frontend/src/utils/datetime.ts`, and unified all date/time displays and tooltips across `Sidebar.tsx`, `ComparativeView.tsx`, `ScopeSelector.tsx`, `KpiGrid.tsx`, `AccountingView.tsx`, `MasterSynthesisView.tsx`, `InteractiveInvestigationPanel.tsx`, `AgentBrainPanel.tsx`, and `ReportWorkspace.tsx` (`Dec 3, 2026, 10:46` / `Dec 3, 22:00` / `24h` clock).
 

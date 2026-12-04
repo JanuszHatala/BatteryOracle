@@ -243,7 +243,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
           <button
             type="button"
             onClick={() => setShowNightEditor(!showNightEditor)}
-            className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-900/50 transition-colors"
+            className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-slate-100 hover:bg-slate-900/50 transition-colors"
           >
             <span className="flex items-center gap-2">
               <Sliders className="w-3.5 h-3.5 text-indigo-400" />

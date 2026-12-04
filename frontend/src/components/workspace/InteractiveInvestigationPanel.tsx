@@ -1382,40 +1382,53 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   </span>
                 </button>
 
-                {/* Hover Tooltip Breakdown */}
-                <div className="opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-40 w-64 p-2.5 rounded-lg bg-slate-900 border border-slate-700 shadow-xl text-[11px] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-100">Context Occupancy</span>
-                    <span className="text-slate-300 font-mono">
-                      {contextStats.total_used.toLocaleString()} / {contextStats.soft_budget.toLocaleString()}t
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400">
-                    Budget: {contextStats.usage_pct_of_budget}% · Model Window: {contextStats.model_context_limit.toLocaleString()}t ({contextStats.usage_pct_of_model}%)
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
-                    {bucketItems.map((b) => {
-                      const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
-                      const segPct = Math.min(100, (val / Math.max(1, contextStats.soft_budget)) * 100);
-                      return segPct > 0 ? <div key={b.key} style={{ width: `${segPct}%` }} className={`${b.bar} h-full`} /> : null;
-                    })}
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
-                    {bucketItems.map((b) => {
-                      const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
-                      return (
-                        <div key={b.key} className="flex items-center justify-between gap-1">
-                          <span className="flex items-center gap-1 text-slate-400 truncate">
-                            <span className={`w-1.5 h-1.5 rounded-full ${b.dot} shrink-0`} />
-                            {b.label}
-                          </span>
-                          <span className="font-mono text-slate-200">{val.toLocaleString()}t</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div className="text-[10px] text-indigo-400 pt-0.5 border-t border-slate-800">
-                    Click pill for full panel & actions
+                {/* Hover Tooltip Breakdown (hoverable & clickable with zero-gap bridge) */}
+                <div className="invisible opacity-0 pointer-events-none group-hover:visible group-hover:opacity-100 group-hover:pointer-events-auto transition-all duration-150 absolute right-0 top-full pt-1.5 z-40">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => togglePanel('context')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        togglePanel('context');
+                      }
+                    }}
+                    className="w-64 p-2.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-indigo-500/60 shadow-xl text-[11px] space-y-2 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-100">Context Occupancy</span>
+                      <span className="text-slate-300 font-mono">
+                        {contextStats.total_used.toLocaleString()} / {contextStats.soft_budget.toLocaleString()}t
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Budget: {contextStats.usage_pct_of_budget}% · Model Window: {contextStats.model_context_limit.toLocaleString()}t ({contextStats.usage_pct_of_model}%)
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
+                      {bucketItems.map((b) => {
+                        const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
+                        const segPct = Math.min(100, (val / Math.max(1, contextStats.soft_budget)) * 100);
+                        return segPct > 0 ? <div key={b.key} style={{ width: `${segPct}%` }} className={`${b.bar} h-full`} /> : null;
+                      })}
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
+                      {bucketItems.map((b) => {
+                        const val = contextStats.buckets[b.key as keyof ContextStats['buckets']] || 0;
+                        return (
+                          <div key={b.key} className="flex items-center justify-between gap-1">
+                            <span className="flex items-center gap-1 text-slate-400 truncate">
+                              <span className={`w-1.5 h-1.5 rounded-full ${b.dot} shrink-0`} />
+                              {b.label}
+                            </span>
+                            <span className="font-mono text-slate-200">{val.toLocaleString()}t</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="text-[10px] text-indigo-400 pt-0.5 border-t border-slate-800">
+                      Click to open full panel & actions
+                    </div>
                   </div>
                 </div>
               </div>

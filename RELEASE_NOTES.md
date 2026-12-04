@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.6 - 2026-12-04
+
+### Fixes
+- **Night Window Expander Contrast:** Fixed the Night Sleep/Wake window title disappearing on hover in Light Mode.
+- **Interactive Context Tooltip:** Kept the Context Occupancy tooltip open when moving the cursor onto it and made clicking the tooltip open the detailed Context panel.
+
+---
+
 ## Version 2.0.5 - 2026-12-03
 
 ### Changes & Improvements
