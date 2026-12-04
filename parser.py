@@ -485,8 +485,13 @@ def sanitize_ai_output(text, summary_or_map=None):
     if not text:
         return text
     
-    # 1. Clean raw <br> HTML markers
+    # 1. Clean raw <br> HTML markers and broken LaTeX arrows / stray carriage returns
     text = clean_markdown_breaks(text)
+    text = text.replace("\r\n", "\n")
+    text = text.replace(r"\longrightarrow", "→").replace(r"\rightarrow", "→").replace(r"\Rightarrow", "→")
+    text = text.replace("\x0dightarrow", "→")
+    text = re.sub(r"(?<=\s|\d|%)ightarrow\b", "→", text)
+    text = text.replace("\r", "")
 
     # 2. Fix common LLM ADB command syntax errors & ensure host 'adb shell' prefix
     # Android shell does not have a standalone 'deviceidle' binary; it belongs to 'dumpsys deviceidle'
@@ -1313,6 +1318,8 @@ def extract_timeline_rollups(
     is_running = False
     is_screen_on = False
     is_charging = False
+    is_cell_off = False
+    is_wifi_multicast = False
 
     def _get_bucket(bkey: str) -> Dict[str, Any]:
         b = buckets.get(bkey)
@@ -1322,9 +1329,12 @@ def extract_timeline_rollups(
                 "cpu_awake_ms": 0,
                 "cpu_awake_screen_off_ms": 0,
                 "screen_on_ms": 0,
+                "cellular_off_ms": 0,
+                "wifi_multicast_ms": 0,
                 "wifi_wake_count": 0,
                 "suspend_abort_count": 0,
                 "cell_high_tx_count": 0,
+                "cell_high_tx_suppressed_count": 0,
                 "charge_start_mah": None,
                 "charge_end_mah": None,
                 "wake_reasons": Counter(),
@@ -1333,9 +1343,23 @@ def extract_timeline_rollups(
             buckets[bkey] = b
         return b
 
+    def _add_spanned_duration(t0: datetime, t1: datetime, field: str) -> None:
+        total_ms = int((t1 - t0).total_seconds() * 1000)
+        if total_ms <= 0 or total_ms > 14_400_000:
+            return
+        cur = t0
+        while cur < t1:
+            cur_b_start = cur.replace(minute=(cur.minute // 15) * 15, second=0, microsecond=0)
+            next_b_start = cur_b_start + timedelta(minutes=15)
+            seg_end = min(t1, next_b_start)
+            seg_ms = int((seg_end - cur).total_seconds() * 1000)
+            if seg_ms > 0:
+                _get_bucket(cur_b_start.strftime("%Y-%m-%d %H:%M"))[field] += seg_ms
+            cur = seg_end
+
     def _process_stream(f):
         nonlocal in_history, total_rows, first_ts, last_ts, prev_dt, prev_month, cur_year
-        nonlocal is_running, is_screen_on, is_charging
+        nonlocal is_running, is_screen_on, is_charging, is_cell_off, is_wifi_multicast
         for line in f:
             if isinstance(line, bytes):
                 line = line.decode("utf-8", errors="ignore")
@@ -1383,6 +1407,11 @@ def extract_timeline_rollups(
                             b["cpu_awake_screen_off_ms"] += delta_ms
                     if is_screen_on:
                         b["screen_on_ms"] += delta_ms
+                if dt > prev_dt:
+                    if is_cell_off:
+                        _add_spanned_duration(prev_dt, dt, "cellular_off_ms")
+                    if is_wifi_multicast:
+                        _add_spanned_duration(prev_dt, dt, "wifi_multicast_ms")
             prev_dt = dt
 
             if "+running" in rest:
@@ -1400,8 +1429,21 @@ def extract_timeline_rollups(
             elif "-charging" in rest or "status=discharging" in rest:
                 is_charging = False
 
+            if "phone_state=off" in rest:
+                is_cell_off = True
+            elif "phone_state=in" in rest or "phone_state=out" in rest or "phone_state=emergency" in rest:
+                is_cell_off = False
+
+            if "+wifi_multicast" in rest:
+                is_wifi_multicast = True
+            elif "-wifi_multicast" in rest:
+                is_wifi_multicast = False
+
             if "+cellular_high_tx_power" in rest:
-                b["cell_high_tx_count"] += 1
+                if is_cell_off:
+                    b["cell_high_tx_suppressed_count"] += 1
+                else:
+                    b["cell_high_tx_count"] += 1
 
             m_chg = charge_re.search(rest)
             if m_chg:
@@ -1473,9 +1515,12 @@ def extract_timeline_rollups(
             "cpu_awake_ms": b["cpu_awake_ms"],
             "cpu_awake_screen_off_ms": b["cpu_awake_screen_off_ms"],
             "screen_on_ms": b["screen_on_ms"],
+            "cellular_off_ms": b["cellular_off_ms"],
+            "wifi_multicast_ms": b["wifi_multicast_ms"],
             "wifi_wake_count": b["wifi_wake_count"],
             "suspend_abort_count": b["suspend_abort_count"],
             "cell_high_tx_count": b["cell_high_tx_count"],
+            "cell_high_tx_suppressed_count": b["cell_high_tx_suppressed_count"],
             "charge_start_mah": b["charge_start_mah"],
             "charge_end_mah": b["charge_end_mah"],
             "wake_reasons": top_wr,
@@ -1544,9 +1589,12 @@ def summarize_rollups_in_window(
     cpu_awake_ms = 0
     cpu_awake_so_ms = 0
     screen_on_ms = 0
+    cellular_off_ms = 0
+    wifi_multicast_ms = 0
     wifi_wakes = 0
     suspend_aborts = 0
     cell_high_tx = 0
+    cell_high_tx_suppressed = 0
     first_charge: Optional[int] = None
     last_charge: Optional[int] = None
     wake_reasons = Counter()
@@ -1571,9 +1619,12 @@ def summarize_rollups_in_window(
         cpu_awake_ms += int(b.get("cpu_awake_ms") or 0)
         cpu_awake_so_ms += int(b.get("cpu_awake_screen_off_ms") or 0)
         screen_on_ms += int(b.get("screen_on_ms") or 0)
+        cellular_off_ms += int(b.get("cellular_off_ms") or 0)
+        wifi_multicast_ms += int(b.get("wifi_multicast_ms") or 0)
         wifi_wakes += int(b.get("wifi_wake_count") or 0)
         suspend_aborts += int(b.get("suspend_abort_count") or 0)
         cell_high_tx += int(b.get("cell_high_tx_count") or 0)
+        cell_high_tx_suppressed += int(b.get("cell_high_tx_suppressed_count") or 0)
 
         cs = b.get("charge_start_mah")
         ce = b.get("charge_end_mah")
@@ -1645,10 +1696,15 @@ def summarize_rollups_in_window(
         "screen_off_cpu_awake_minutes": round(cpu_awake_so_ms / 60_000.0, 1),
         "screen_off_cpu_awake_pct": round(min(100.0, (cpu_awake_so_ms / screen_off_ms) * 100.0), 1),
         "screen_on_minutes": round(screen_on_ms / 60_000.0, 1),
+        "cellular_off_minutes": round(cellular_off_ms / 60_000.0, 1),
+        "cellular_off_pct": round(min(100.0, (cellular_off_ms / window_ms) * 100.0), 1),
+        "wifi_multicast_minutes": round(wifi_multicast_ms / 60_000.0, 1),
+        "wifi_multicast_pct": round(min(100.0, (wifi_multicast_ms / window_ms) * 100.0), 1),
         "wifi_wakeups_total": wifi_wakes,
         "wifi_wakeups_per_hr": round(wifi_wakes / max(0.1, window_hrs), 1),
         "suspend_aborts_total": suspend_aborts,
         "cell_high_tx_count": cell_high_tx,
+        "cell_high_tx_suppressed_count": cell_high_tx_suppressed,
         "coulomb_drop_mah": coulomb_drop_mah,
         "top_wake_reasons": [{"reason": r, "count": c} for r, c in wake_reasons.most_common(8)],
         "app_activity": app_totals,

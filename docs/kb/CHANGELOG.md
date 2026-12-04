@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-04
+- **Radio & Multicast Forensics (`parser.py`, `telemetry_service.py`, `agent_tools.py`, `ReportWorkspace.tsx`):** Added `cellular_off_ms` (`phone_state=off` -> `cellular_off_pct`), `wifi_multicast_ms` (`+wifi_multicast`/`-wifi_multicast` -> `wifi_multicast_pct`), and `cell_high_tx_suppressed_count` to `extract_timeline_rollups` / `summarize_rollups_in_window`, surfaced them in `_build_window_forensics_dict`, `_format_forensics_for_llm`, `compare_with_previous_reports`, and the Standby Forensics UI strip.
+- **One-Shot Brain Alignment & Prompt Guardrails (`telemetry_service.py`, `agent_service.py`, `llm_manager.py`, `parser.py`):** Injected `agent_brain.get_core_device_card` into `run_single_diagnosis`, forbade `RUN_ANY_IN_BACKGROUND ignore` on `com.google.android.gms`, added `>40%` swing `ask_user` enforcement, hardware IRQ glossary, and non-pinned `environment_fact` rules for one-time experiments, and fixed `\r ightarrow` / `ightarrow` arrow corruption in `clean_latex_math` and `sanitize_ai_output`.
+- **Full-Height Report Canvas & Styled `Select` Everywhere (`ReportCanvas.tsx`, `InteractiveInvestigationPanel.tsx`, `AgentBrainPanel.tsx`, `SettingsModal.tsx`):** Made `ReportCanvas` fill `h-full` (`flex-1 min-h-0`), redesigned its header into a non-wrapping 2-row toolbar with full readable title, and replaced all 12 remaining native `<select>` elements across the frontend with `Select.tsx`.
+
 ## [2.0.6] - 2026-12-04
 - **UI Hover & Tooltip Fixes:** Fixed `ScopeSelector.tsx` Night Sleep/Wake expander title disappearing on hover in Light Mode (`hover:text-slate-100` instead of `hover:text-white`), and updated the Context Occupancy tooltip in `InteractiveInvestigationPanel.tsx` with a zero-gap hover bridge and click-to-open action.
 

@@ -125,6 +125,10 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * For example: "Even though Instagram / Google App is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
      * Explain WHY: Android foreground services, high-priority push notifications (FCM), or network socket flush on wakeup bypass basic background restrictions.
       * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or safe ADB freeze commands (`adb shell cmd package suspend <package>` or `adb shell cmd appops set <package> RUN_ANY_IN_BACKGROUND ignore`).
+    - STRICT GMS SAFETY: NEVER recommend `RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and causes WorkManager retry thrashing on Pixel.
+    - TIER-1 CORE DEVICE CARD & RADIO STATES:
+      * If `=== TIER-1 CORE DEVICE CARD ===` is present in telemetry, honor every `[monitoring_rule]` (include a dedicated section evaluating each watched app) and every `[user_preference]` (never recommend actions that contradict pinned preferences, such as manually toggling Wi-Fi off when seamless switching is required).
+      * Inspect `Radio & Multicast States` in `BATTERY HISTORY WINDOW FORENSICS`: if `Cellular Radio OFF` (`phone_state=off`) covers a large share of the window (Airplane Mode / SIM off), do NOT blame cellular standby during OFF periods; distinguish Wi-Fi PCIe wakeups (`dhdpcie_host_wake` / `wlan_rx_wake`) from cellular modem wakeups (`cp2ap_wakeup`).
 
 3. GROUND WI-FI RECOMMENDATIONS IN REGISTERED ROUTER ENVIRONMENT:
    - Check the `=== 📡 KNOWN WIFI ROUTER ENVIRONMENT ===` block in the telemetry.
@@ -1025,6 +1029,11 @@ def clean_latex_math(text: str) -> str:
     """Strip or convert unwanted LaTeX/KaTeX math syntax emitted by LLMs into clean plain text."""
     if not text:
         return ""
+    text = text.replace("\r\n", "\n")
+    text = text.replace(r"\longrightarrow", "→").replace(r"\rightarrow", "→").replace(r"\Rightarrow", "→")
+    text = text.replace("\x0dightarrow", "→")
+    text = re.sub(r"(?<=\s|\d|%)ightarrow\b", "→", text)
+    text = text.replace("\r", "")
     text = text.replace(r"\approx", "~")
     text = text.replace(r"\le", "<=")
     text = text.replace(r"\ge", ">=")

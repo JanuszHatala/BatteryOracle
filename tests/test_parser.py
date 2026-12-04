@@ -364,3 +364,40 @@ def test_batterystats_extras_rollups_and_stats_coverage(tmp_path):
     ])
     assert len(comp) == 1
     assert comp[0]["tokens"] == ["wakeupap=u0a147"]
+
+
+def test_timeline_rollups_cellular_off_and_multicast(tmp_path):
+    """Verify phone_state=off, +wifi_multicast, and +cellular_high_tx_power suppression."""
+    hist_txt = """Battery History (10 total entries):
+  12-03 22:00:00.000 100 84011a18 status=discharging charge=4800 +wifi_multicast phone_state=in
+  12-03 22:15:00.000 099 84011a18 +cellular_high_tx_power
+  12-03 22:30:00.000 098 84011a18 -wifi_multicast phone_state=off
+  12-03 22:45:00.000 097 84011a18 +cellular_high_tx_power
+  12-03 23:00:00.000 096 84011a18 charge=4700 phone_state=in
+Per-PID Stats:
+"""
+    p = tmp_path / "hist_radio.txt"
+    p.write_text(hist_txt, encoding="utf-8")
+
+    rollups = parser.extract_timeline_rollups(str(p), base_year="2026")
+    s_dt = datetime(2026, 12, 3, 22, 0, 0)
+    e_dt = datetime(2026, 12, 3, 23, 0, 0)
+    summary = parser.summarize_rollups_in_window(rollups, s_dt, e_dt)
+
+    # 22:00-22:30 = 30m multicast (50% of 60m); 22:30-23:00 = 30m cell off (50% of 60m)
+    assert summary["wifi_multicast_minutes"] == 30.0
+    assert summary["wifi_multicast_pct"] == 50.0
+    assert summary["cellular_off_minutes"] == 30.0
+    assert summary["cellular_off_pct"] == 50.0
+    # 22:15 was phone_state=in (active=1); 22:45 was phone_state=off (suppressed=1)
+    assert summary["cell_high_tx_count"] == 1
+    assert summary["cell_high_tx_suppressed_count"] == 1
+
+
+def test_sanitize_ai_output_fixes_broken_latex_arrows():
+    raw = "100% \x0dightarrow 94%\n22:00 \\rightarrow 07:30\n100% ightarrow 94%\r\nDone."
+    cleaned = parser.sanitize_ai_output(raw, {})
+    assert "\r" not in cleaned
+    assert "ightarrow" not in cleaned
+    assert cleaned.count("→") == 3
+

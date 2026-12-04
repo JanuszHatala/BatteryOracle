@@ -392,6 +392,8 @@ def execute_tool(
                 bucket_lines.append(
                     f"  {b['bucket_start'][5:]}: awake={awake_m}m, wifi_wakes={b.get('wifi_wake_count', 0)}, "
                     f"aborts={b.get('suspend_abort_count', 0)}, cell_tx={b.get('cell_high_tx_count', 0)}"
+                    + (f", cell_off={round((b.get('cellular_off_ms') or 0) / 60_000.0, 1)}m" if (b.get('cellular_off_ms') or 0) > 0 else "")
+                    + (f", mcast={round((b.get('wifi_multicast_ms') or 0) / 60_000.0, 1)}m" if (b.get('wifi_multicast_ms') or 0) > 0 else "")
                     + (f" | {'; '.join(hits[:3])}" if hits else "")
                 )
             if bucket_lines:
@@ -457,6 +459,10 @@ def execute_tool(
             forensic_str = ""
             if wf.get("cpu_awake_pct") is not None:
                 forensic_str += f", awake={wf['cpu_awake_pct']}%, wifi_wakes={wf.get('wifi_wakeups_per_hr', 0)}/hr"
+                if (wf.get("cellular_off_pct") or 0) > 0:
+                    forensic_str += f", cell_off={wf['cellular_off_pct']}%"
+                if (wf.get("wifi_multicast_pct") or 0) > 0:
+                    forensic_str += f", mcast={wf['wifi_multicast_pct']}%"
             reset_tag = " [STATS RESET]" if wf.get("stats_reset_detected") else ""
             return (
                 f"- {tag}R#{rep['id']} [{ts_short}]{reset_tag}: rate={k.get('rate_per_hr', 0):.2f}%/hr, "

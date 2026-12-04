@@ -4,6 +4,7 @@ import { AgentMemoryItem, DeviceBrainCard } from '../../types/api';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
 import { useDialog } from '../ui/DialogContext';
 import { useTimezone } from '../ui/TimezoneContext';
 import { Brain, Pin, PinOff, Trash2, Edit3, Check, X, Minimize2, Plus, Search, Archive } from 'lucide-react';
@@ -182,25 +183,31 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                 className="pl-8 w-56 text-xs"
               />
             </div>
-            <select
+            <Select
+              size="sm"
+              searchable={false}
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="bg-slate-900 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              <option value="">All Categories</option>
-              {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
-                <option key={k} value={k}>{lbl}</option>
-              ))}
-            </select>
-            <select
+              onChange={(val) => setCategoryFilter(val)}
+              options={[
+                { value: '', label: 'All Categories' },
+                ...Object.entries(CATEGORY_LABELS).map(([k, lbl]) => ({ value: k, label: lbl })),
+              ]}
+              className="w-48"
+              aria-label="Filter by category"
+            />
+            <Select
+              size="sm"
+              searchable={false}
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-slate-900 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              <option value="active">Active</option>
-              <option value="archived">Archived</option>
-              <option value="all">All</option>
-            </select>
+              onChange={(val) => setStatusFilter(val)}
+              options={[
+                { value: 'active', label: 'Active' },
+                { value: 'archived', label: 'Archived' },
+                { value: 'all', label: 'All' },
+              ]}
+              className="w-28"
+              aria-label="Filter by status"
+            />
             {deviceFilter && (
               <Button variant="outline" size="sm" onClick={() => setDeviceFilter('')}>
                 Clear Device Filter ({deviceFilter})
@@ -216,15 +223,14 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
         {showAdd && (
           <form onSubmit={handleCreate} className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <Input value={newDevice} onChange={(e) => setNewDevice(e.target.value)} placeholder="Device Key (e.g. Google Blazer)" />
-            <select
+            <Select
+              size="sm"
+              searchable={false}
               value={newCategory}
-              onChange={(e) => setNewCategory(e.target.value)}
-              className="bg-slate-950 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
-            >
-              {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
-                <option key={k} value={k}>{lbl}</option>
-              ))}
-            </select>
+              onChange={(val) => setNewCategory(val)}
+              options={Object.entries(CATEGORY_LABELS).map(([k, lbl]) => ({ value: k, label: lbl }))}
+              aria-label="New memory category"
+            />
             <Input value={newEntity} onChange={(e) => setNewEntity(e.target.value)} placeholder="Entity Key (e.g. pkg:online.hatala.whereami)" />
             <Input value={newSummary} onChange={(e) => setNewSummary(e.target.value)} placeholder="Concise summary..." />
             <div className="sm:col-span-2 flex items-center justify-between">

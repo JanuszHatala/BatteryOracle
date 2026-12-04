@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.7 - 2026-12-04
+
+### New & Improved
+- **Radio & Multicast Standby Forensics:** Tracks when cellular radio is powered off (such as Airplane Mode or disabled SIM) and when Wi-Fi Multicast Locks are held across every 15-minute history window, suppressing false cellular high-power transmit artifacts while cellular is off.
+- **Agent-Aware One-Shot Reports:** One-Shot diagnoses now read your pinned monitoring rules and device preferences from Agent Brain, respect your router/network preferences, and block unsafe background restrictions on Google Play Services.
+- **Smarter Investigation Guardrails:** Requires the Interactive Agent to ask clarifying questions when overnight drain swings by more than 40%, prevents pinning one-time experiments as permanent preferences, adds a hardware wakeup glossary, and fixes broken arrow formatting in AI reports.
+- **Full-Height Report Canvas & Unified Dropdowns:** Expanded the Report Canvas to fill the full vertical pane height, redesigned its top toolbar so the title stays readable and action buttons never wrap on narrow splits, and replaced all remaining browser-native dropdowns across the app with styled menus.
+
+---
+
 ## Version 2.0.6 - 2026-12-04
 
 ### Fixes

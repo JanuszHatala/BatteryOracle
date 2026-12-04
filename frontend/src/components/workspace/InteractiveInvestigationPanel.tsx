@@ -16,6 +16,7 @@ import {
   DeviceBrainCard
 } from '../../types/api';
 import { Button } from '../ui/Button';
+import { Select } from '../ui/Select';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useDialog } from '../ui/DialogContext';
 import { useTheme } from '../ui/ThemeContext';
@@ -1956,37 +1957,42 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
                     <div className="font-medium text-indigo-300">Agent Reasoning Model</div>
                     <div className="text-[11px] text-slate-500">Default: {defaultAgentProv} · {defaultAgentMod || 'Primary'}</div>
-                    <select
+                    <Select
+                      size="sm"
+                      searchable={false}
                       value={agentProviderOv}
-                      onChange={(e) => {
-                        const p = e.target.value;
+                      onChange={(p) => {
                         setAgentProviderOv(p);
                         setAgentModelOv('');
                         if (p) loadProviderModels(p);
                       }}
-                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                    >
-                      <option value="">Use Global Default ({defaultAgentProv})</option>
-                      {SESSION_PROVIDERS.map((p) => (
-                        <option key={p} value={p}>{p}</option>
-                      ))}
-                    </select>
-                    <select
+                      options={[
+                        { value: '', label: `Use Global Default (${defaultAgentProv})` },
+                        ...SESSION_PROVIDERS.map((p) => ({ value: p, label: p })),
+                      ]}
+                      aria-label="Agent Reasoning Provider"
+                    />
+                    <Select
+                      size="sm"
+                      searchable={agentModelList.length > 8}
                       value={agentModelList.some((m) => m.id === agentModelOv) ? agentModelOv : ''}
-                      onChange={(e) => setAgentModelOv(e.target.value)}
-                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                    >
-                      <option value="">
-                        {loadingModelsFor === activeAgentProv
-                          ? 'Loading models...'
-                          : `Use Provider / Default (${defaultAgentMod || 'auto'})`}
-                      </option>
-                      {agentModelList.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setAgentModelOv(val)}
+                      options={[
+                        {
+                          value: '',
+                          label:
+                            loadingModelsFor === activeAgentProv
+                              ? 'Loading models...'
+                              : `Use Provider / Default (${defaultAgentMod || 'auto'})`,
+                        },
+                        ...agentModelList.map((m) => ({
+                          value: m.id,
+                          label: m.id,
+                          badge: m.status && m.status !== 'available' ? m.status : undefined,
+                        })),
+                      ]}
+                      aria-label="Agent Reasoning Model"
+                    />
                     <input
                       type="text"
                       value={agentModelOv}
@@ -1999,37 +2005,42 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
                     <div className="font-medium text-emerald-300">Compactor / Summarizer Model</div>
                     <div className="text-[11px] text-slate-500">Default: {defaultCompProv} · {defaultCompMod || 'Primary'}</div>
-                    <select
+                    <Select
+                      size="sm"
+                      searchable={false}
                       value={compactorProviderOv}
-                      onChange={(e) => {
-                        const p = e.target.value;
+                      onChange={(p) => {
                         setCompactorProviderOv(p);
                         setCompactorModelOv('');
                         if (p) loadProviderModels(p);
                       }}
-                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                    >
-                      <option value="">Use Global Default ({defaultCompProv})</option>
-                      {SESSION_PROVIDERS.map((p) => (
-                        <option key={p} value={p}>{p}</option>
-                      ))}
-                    </select>
-                    <select
+                      options={[
+                        { value: '', label: `Use Global Default (${defaultCompProv})` },
+                        ...SESSION_PROVIDERS.map((p) => ({ value: p, label: p })),
+                      ]}
+                      aria-label="Compactor Provider"
+                    />
+                    <Select
+                      size="sm"
+                      searchable={compModelList.length > 8}
                       value={compModelList.some((m) => m.id === compactorModelOv) ? compactorModelOv : ''}
-                      onChange={(e) => setCompactorModelOv(e.target.value)}
-                      className="w-full bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-xs"
-                    >
-                      <option value="">
-                        {loadingModelsFor === activeCompProv
-                          ? 'Loading models...'
-                          : `Use Provider / Default (${defaultCompMod || 'auto'})`}
-                      </option>
-                      {compModelList.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id}{m.status && m.status !== 'available' ? ` (${m.status})` : ''}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setCompactorModelOv(val)}
+                      options={[
+                        {
+                          value: '',
+                          label:
+                            loadingModelsFor === activeCompProv
+                              ? 'Loading models...'
+                              : `Use Provider / Default (${defaultCompMod || 'auto'})`,
+                        },
+                        ...compModelList.map((m) => ({
+                          value: m.id,
+                          label: m.id,
+                          badge: m.status && m.status !== 'available' ? m.status : undefined,
+                        })),
+                      ]}
+                      aria-label="Compactor Model"
+                    />
                     <input
                       type="text"
                       value={compactorModelOv}
@@ -2148,15 +2159,19 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   {tools.map((t) => (
                     <div key={t.id} className="flex items-center justify-between gap-2 text-xs bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
                       <span className="text-slate-200 truncate" title={t.description}>{t.name}</span>
-                      <select
+                      <Select
+                        size="sm"
+                        searchable={false}
                         value={toolOverrides[t.id] || t.policy}
-                        onChange={(e) => setToolOverrides((prev) => ({ ...prev, [t.id]: e.target.value as any }))}
-                        className="bg-slate-900 text-slate-200 border border-slate-700 rounded px-1.5 py-0.5 text-[11px]"
-                      >
-                        <option value="auto">Auto</option>
-                        <option value="ask">Ask</option>
-                        <option value="disabled">Disabled</option>
-                      </select>
+                        onChange={(val) => setToolOverrides((prev) => ({ ...prev, [t.id]: val as any }))}
+                        options={[
+                          { value: 'auto', label: 'Auto' },
+                          { value: 'ask', label: 'Ask' },
+                          { value: 'disabled', label: 'Disabled' },
+                        ]}
+                        className="w-28 shrink-0"
+                        aria-label={`Policy for ${t.name}`}
+                      />
                     </div>
                   ))}
                 </div>

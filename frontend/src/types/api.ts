@@ -130,6 +130,11 @@ export interface TelemetryResponse {
     wifi_wakeups_per_hr?: number | null;
     suspend_aborts_total?: number | null;
     cell_high_tx_count?: number | null;
+    cell_high_tx_suppressed_count?: number | null;
+    cellular_off_pct?: number | null;
+    cellular_off_minutes?: number | null;
+    wifi_multicast_pct?: number | null;
+    wifi_multicast_minutes?: number | null;
     coulomb_drop_mah?: number | null;
     top_wake_reasons?: Array<{ reason: string; count: number }>;
     wifi_unattributed_pct?: number | null;

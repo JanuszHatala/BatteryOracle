@@ -834,16 +834,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-medium text-slate-300 block">Agent Reasoning Provider</label>
-                  <select
+                  <Select
+                    size="sm"
+                    searchable={false}
                     value={agentProvider}
-                    onChange={(e) => setAgentProvider(e.target.value)}
-                    className="w-full bg-slate-950 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">Inherit Primary ({provider})</option>
-                    {providersList.map((p) => (
-                      <option key={p.name} value={p.name}>{p.name}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setAgentProvider(val)}
+                    options={[
+                      { value: '', label: `Inherit Primary (${provider})` },
+                      ...providersList.map((p) => ({ value: p.name, label: p.name })),
+                    ]}
+                    aria-label="Agent Reasoning Provider"
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-medium text-slate-300 block">Agent Reasoning Model ID</label>
@@ -856,16 +857,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-medium text-slate-300 block">Compactor / Summary Provider</label>
-                  <select
+                  <Select
+                    size="sm"
+                    searchable={false}
                     value={compactorProvider}
-                    onChange={(e) => setCompactorProvider(e.target.value)}
-                    className="w-full bg-slate-950 text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">Inherit Primary ({provider})</option>
-                    {providersList.map((p) => (
-                      <option key={p.name} value={p.name}>{p.name}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setCompactorProvider(val)}
+                    options={[
+                      { value: '', label: `Inherit Primary (${provider})` },
+                      ...providersList.map((p) => ({ value: p.name, label: p.name })),
+                    ]}
+                    aria-label="Compactor / Summary Provider"
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-medium text-slate-300 block">Compactor Model ID</label>
@@ -956,15 +958,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="text-slate-200 font-medium">{t.name}</div>
                         <div className="text-[10px] text-slate-500 truncate">{t.description}</div>
                       </div>
-                      <select
+                      <Select
+                        size="sm"
+                        searchable={false}
                         value={toolPolicies[t.id] || t.policy}
-                        onChange={(e) => setToolPolicies((prev) => ({ ...prev, [t.id]: e.target.value as any }))}
-                        className="bg-slate-900 text-slate-200 border border-slate-700 rounded px-2 py-1 text-[11px] shrink-0"
-                      >
-                        <option value="auto">Auto</option>
-                        <option value="ask">Ask</option>
-                        <option value="disabled">Disabled</option>
-                      </select>
+                        onChange={(val) => setToolPolicies((prev) => ({ ...prev, [t.id]: val as any }))}
+                        options={[
+                          { value: 'auto', label: 'Auto' },
+                          { value: 'ask', label: 'Ask' },
+                          { value: 'disabled', label: 'Disabled' },
+                        ]}
+                        className="w-28 shrink-0"
+                        aria-label={`Tool policy for ${t.name}`}
+                      />
                     </div>
                   ))}
                 </div>

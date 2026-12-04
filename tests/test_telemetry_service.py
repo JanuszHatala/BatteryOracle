@@ -209,3 +209,41 @@ def test_build_markdown_outputs():
         analysis_text="Comparative analysis synthesis text."
     )
     assert "# 🔀 Battery Oracle: Multi-Report Comparative Analysis" in cmp_md
+
+
+def test_run_single_diagnosis_injects_brain_card(monkeypatch):
+    """Verify One-Shot diagnosis prepends Tier-1 Core Device Card when available."""
+    captured = {}
+
+    def _fake_llm(messages, report_id=None, action_type=None):
+        captured["prompt"] = messages[0]["content"]
+        return "Mock One-Shot Diagnosis"
+
+    import agent_brain
+    monkeypatch.setattr(
+        agent_brain,
+        "get_core_device_card",
+        lambda dk: {"device_key": dk, "card_markdown": "=== TIER-1 CORE DEVICE CARD ===\n- [monitoring_rule] pkg:online.hatala.whereami: Always track."},
+    )
+    monkeypatch.setattr(telemetry_service.llm_manager, "call_llm_tracked", _fake_llm)
+    monkeypatch.setattr(telemetry_service.db, "get_latest_device_profile", lambda: None)
+    monkeypatch.setattr(telemetry_service.db, "get_active_wifi_routers", lambda: [])
+
+    report = {
+        "id": 80,
+        "custom_name": "R80",
+        "filename": "nonexistent.zip",
+        "timestamp_str": "2026-12-04 07:47",
+        "device_info": "Google Blazer",
+        "summary_text": "Estimated Power Use:\nScreen: 10 mAh",
+        "history_data": pd.DataFrame({
+            "timestamp": pd.to_datetime(["2026-12-03 22:00:00", "2026-12-04 07:34:00"]),
+            "level": [100, 94],
+            "screen": [False, False],
+        }),
+    }
+    analysis, _ = telemetry_service.run_single_diagnosis(report, scope="night")
+    assert analysis == "Mock One-Shot Diagnosis"
+    assert "=== TIER-1 CORE DEVICE CARD ===" in captured["prompt"]
+    assert "pkg:online.hatala.whereami" in captured["prompt"]
+

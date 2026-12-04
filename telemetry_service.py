@@ -414,6 +414,11 @@ def _build_window_forensics_dict(
         "wifi_wakeups_per_hr": rollup_summary.get("wifi_wakeups_per_hr"),
         "suspend_aborts_total": rollup_summary.get("suspend_aborts_total"),
         "cell_high_tx_count": rollup_summary.get("cell_high_tx_count"),
+        "cell_high_tx_suppressed_count": rollup_summary.get("cell_high_tx_suppressed_count"),
+        "cellular_off_pct": rollup_summary.get("cellular_off_pct"),
+        "cellular_off_minutes": rollup_summary.get("cellular_off_minutes"),
+        "wifi_multicast_pct": rollup_summary.get("wifi_multicast_pct"),
+        "wifi_multicast_minutes": rollup_summary.get("wifi_multicast_minutes"),
         "coulomb_drop_mah": rollup_summary.get("coulomb_drop_mah"),
         "top_wake_reasons": (rollup_summary.get("top_wake_reasons") or [])[:5],
         "wifi_unattributed_pct": wifi_unattr_pct,
@@ -442,12 +447,28 @@ def _format_forensics_for_llm(
             f"screen-off awake {rollup_summary.get('screen_off_cpu_awake_pct')}%) | "
             f"Screen-On: {rollup_summary.get('screen_on_minutes')}m"
         )
+        cell_tx_active = rollup_summary.get("cell_high_tx_count") or 0
+        cell_tx_supp = rollup_summary.get("cell_high_tx_suppressed_count") or 0
+        cell_tx_str = f"{cell_tx_active} active" + (f" ({cell_tx_supp} suppressed while phone_state=off)" if cell_tx_supp > 0 else " transitions")
         out.append(
             f"• Wi-Fi Kernel Wakes: {rollup_summary.get('wifi_wakeups_total')} ({rollup_summary.get('wifi_wakeups_per_hr')}/hr) | "
             f"Suspend Aborts: {rollup_summary.get('suspend_aborts_total')} | "
-            f"Cellular High-TX: {rollup_summary.get('cell_high_tx_count')} transitions"
+            f"Cellular High-TX: {cell_tx_str}"
             + (f" | Coulomb Drop: {rollup_summary.get('coulomb_drop_mah')} mAh" if rollup_summary.get("coulomb_drop_mah") is not None else "")
         )
+        cell_off_pct = rollup_summary.get("cellular_off_pct")
+        mcast_pct = rollup_summary.get("wifi_multicast_pct")
+        if cell_off_pct is not None or mcast_pct is not None:
+            state_line = (
+                f"• Radio & Multicast States: Cellular Radio OFF (Airplane/SIM off): {cell_off_pct or 0.0}% "
+                f"({rollup_summary.get('cellular_off_minutes') or 0.0}m) | "
+                f"Wi-Fi Multicast Lock Held: {mcast_pct or 0.0}% ({rollup_summary.get('wifi_multicast_minutes') or 0.0}m)"
+            )
+            if (cell_off_pct or 0.0) >= 25.0:
+                state_line += " — NOTE: Cellular radio was powered OFF for a large share of this window (likely Airplane Mode or SIM off); do NOT attribute drain drop solely to Developer Options or blame cellular standby during OFF periods."
+            if (mcast_pct or 0.0) >= 25.0:
+                state_line += " — NOTE: Wi-Fi Multicast Lock was held persistently; LAN broadcast/multicast packets can wake the Wi-Fi chip directly."
+            out.append(state_line)
         top_wr = rollup_summary.get("top_wake_reasons") or []
         if top_wr:
             out.append("• In-Window Top Kernel Wake Reasons: " + "; ".join(f"{r['reason']} ({r['count']}x)" for r in top_wr[:6]))
@@ -820,6 +841,15 @@ def run_single_diagnosis(
     router_summary = parser.format_router_context_for_llm(active_routers)
     if router_summary:
         filtered_telemetry = f"{router_summary}\n\n{filtered_telemetry}"
+
+    try:
+        import agent_brain
+        dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+        brain_card = agent_brain.get_core_device_card(dev_key)
+        if brain_card and brain_card.get("card_markdown"):
+            filtered_telemetry = f"{brain_card['card_markdown']}\n\n{filtered_telemetry}"
+    except Exception:
+        pass
 
     timezone = db.get_setting("device_timezone", "UTC")
     formatted_diag_prompt = diag_prompt_tmpl.format(
