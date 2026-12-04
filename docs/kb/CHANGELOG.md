@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.10] - 2026-12-04
+- **Compact Responsive Summary Header (`DiagnosisCard.tsx`):** Added `@container` query layout and collapsed the AI Diagnostic Summary header into a single non-wrapping row with responsive `@[480px]` / `@[520px]` / `@[640px]` / `@[740px]` labels.
+- **Prompt & Memory Tightening (`llm_manager.py`, `agent_service.py`):** Reinforced skipping UI/ADB restrictions for already-restricted or absent apps in `single_diagnosis`, and required `synthesize_report` / `memory_updates` to cross-check `Radio & Multicast States` before recording user-claimed radio states.
+
 ## [2.0.9] - 2026-12-04
 - **One-Shot Prompt & Sanitizer Hardening (`llm_manager.py`, `parser.py`):** Added a mandatory `Pinned Monitoring Rules Compliance` slot to `DEFAULT_PROMPTS["single_diagnosis"]`, discouraged `cmd package suspend` in favor of `RUN_IN_BACKGROUND ignore`, added cumulative-vs-window `mobile_radio` and router web-admin grounding guards, and added `cmd package unsuspended` -> `cmd package unsuspend` normalization in `sanitize_ai_output`.
 - **Interactive Anchoring & Standby Calibration (`agent_service.py`):** Updated `_build_conversation_context` to anchor to the latest `interactive` artifact in scope before falling back to `one_shot`, and added `< 0.8` / `0.8-1.3` / `>= 1.5%/hr` standby rate calibration and `wifi_multicast_pct` comparison guidance in `_build_system_prompt`.

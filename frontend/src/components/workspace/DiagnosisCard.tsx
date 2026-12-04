@@ -39,51 +39,63 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
   const scopeLabel = SCOPE_LABELS[scope] || scope;
 
   return (
-    <Card className="p-5 flex flex-col space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-indigo-400" />
-          <h3 className="text-base font-semibold text-slate-100">AI Diagnostic Summary</h3>
-          <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium">
+    <Card className="@container p-4 sm:p-5 flex flex-col space-y-3">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+          <h3 className="text-sm font-semibold text-slate-100 truncate">AI Diagnostic Summary</h3>
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium whitespace-nowrap shrink-0">
             {scopeLabel}
           </span>
           {diagnosisMarkdown && analysisMode && (
-            <span className={`text-[11px] px-2 py-0.5 rounded-full border font-medium ${
+            <span className={`text-[11px] px-2 py-0.5 rounded-full border font-medium whitespace-nowrap shrink-0 ${
               analysisMode === 'interactive'
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                 : 'bg-slate-800 text-slate-400 border-slate-700'
             }`}>
-              {artifactVersion ? `v${artifactVersion} · ` : ''}{analysisMode === 'interactive' ? 'Interactive Agent' : 'One-Shot'}
+              {artifactVersion ? `v${artifactVersion}` : ''}
+              <span className="hidden @[480px]:inline">
+                {artifactVersion ? ' · ' : ''}{analysisMode === 'interactive' ? 'Agent' : 'One-Shot'}
+              </span>
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {diagnosisMarkdown && artifactId && onOpenInCanvas && (
             <Button
               variant="outline"
               size="sm"
               onClick={() => onOpenInCanvas(artifactId)}
+              title="Open in Canvas"
+              aria-label="Open in Canvas"
+              className="whitespace-nowrap px-2 py-1"
             >
-              <ExternalLink className="w-4 h-4 mr-1.5 text-indigo-400" />
-              Open in Canvas
+              <ExternalLink className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span className="hidden @[640px]:inline ml-1">Canvas</span>
             </Button>
           )}
           <Button
             variant="outline"
             size="sm"
             onClick={onExportMarkdown}
+            title="Export Markdown"
+            aria-label="Export Markdown"
+            className="whitespace-nowrap px-2 py-1"
           >
-            <Download className="w-4 h-4 mr-1.5" />
-            Export Markdown
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden @[740px]:inline ml-1">Export</span>
           </Button>
           <Button
             variant="primary"
             size="sm"
             onClick={onDiagnose}
             disabled={isDiagnosing}
+            title={diagnosisMarkdown ? 'Re-run One-Shot Diagnosis' : 'Run One-Shot Diagnosis'}
+            aria-label={diagnosisMarkdown ? 'Re-run One-Shot Diagnosis' : 'Run One-Shot Diagnosis'}
+            className="whitespace-nowrap px-2 py-1"
           >
-            <RefreshCw className={`w-4 h-4 mr-1.5 ${isDiagnosing ? 'animate-spin' : ''}`} />
-            {diagnosisMarkdown ? 'One-Shot Re-Run' : 'One-Shot Diagnosis'}
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isDiagnosing ? 'animate-spin' : ''}`} />
+            <span className="hidden @[520px]:inline ml-1">{diagnosisMarkdown ? 'Re-Run' : 'Diagnose'}</span>
           </Button>
         </div>
       </div>

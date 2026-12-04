@@ -120,7 +120,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * If Wi-Fi Scanning or BLE Scanning is already Disabled (Off), DO NOT tell the user to turn off Wi-Fi/BLE scanning.
      * If Mobile Data Always Active is already Disabled (Off), DO NOT tell the user to turn off Mobile Data Always Active.
      * If Lift-to-wake or Tap-to-wake is already Disabled (Off), DO NOT tell the user to disable wake gestures.
-     * If an app is already listed under `Apps ALREADY Explicitly Restricted in Settings/AppOps` or not on the Doze whitelist, DO NOT TELL THE USER TO RESTRICT IT OR CHANGE ITS BATTERY SETTING.
+     * If an app is already listed under `Apps ALREADY Explicitly Restricted in Settings/AppOps` (such as Chrome or Facebook) or not on the Doze whitelist, DO NOT TELL THE USER TO RESTRICT IT OR CHANGE ITS BATTERY SETTING in Android Settings UI OR via ADB.
    - REALITY-BASED SYNTHESIS: Confront the measured drain with the fact that these settings and restrictions are already active.
      * For example: "Even though Instagram / Google App is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
      * Explain WHY: Android foreground services, high-priority push notifications (FCM), or network socket flush on wakeup bypass basic background restrictions.
@@ -139,7 +139,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * NEVER invent unverified router web-admin URLs or toggles (such as claiming a mesh router web UI exposes IGMP Snooping or AP Isolation) when the registered router profile does not confirm them.
 
 4. FACT-GROUNDED CULPRIT FILTERING (DO NOT BLAME IDLE APPS):
-   - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime).
+   - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime). NEVER suggest ADB restrictions for an app (e.g. Immich) unless that exact app appears with measurable drain, wakelocks, or jobs in this report's telemetry.
    - If an application is whitelisted from Doze or has 'Unrestricted' / 'RUN_IN_BACKGROUND' permissions in the device inventory, but consumed NO energy and held NO wakelocks during this window, DO NOT flag it as a problem. Acknowledge it as well-behaved or omit it. Scrutinize configurations ONLY for apps that actually caused drain.
    - STRICT PROHIBITION AGAINST BLAMING DORMANT APPS FOR OVERNIGHT DRAIN: Inspect the `=== ⏱️ VERIFIED TIMELINE ACTIVITY DURING THIS EXACT WINDOW ===` header. If an application recorded 0 GPS locks, 0 waking alarms, or was completely inactive during the night window (e.g. WhereAmI entering standby sleep while stationary), you MUST NOT blame it for the night drain or recommend restricting it, even if its cumulative 24-hour daytime total was high (e.g. driving trips) or it is on the Doze whitelist. Attribute night drain to real drivers (e.g. background media playback/video decoding pipelines left in cached states, cellular radio standby, or active wakelocks).
 

@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.10 - 2026-12-04
+
+### Improvements
+- **Compact Single-Row Summary Header:** Redesigned the AI Diagnostic Summary header bar into a single compact line with container-aware responsive buttons that smoothly collapse to icon-only controls on narrower panes.
+- **Stronger Report & Memory Accuracy Guards:** Tightened prompts to prevent recommending restrictions on already-restricted or inactive apps and to cross-check radio states before saving clarification summaries.
+
+---
+
 ## Version 2.0.9 - 2026-12-04
 
 ### Improvements
