@@ -246,4 +246,7 @@ def test_run_single_diagnosis_injects_brain_card(monkeypatch):
     assert analysis == "Mock One-Shot Diagnosis"
     assert "=== TIER-1 CORE DEVICE CARD ===" in captured["prompt"]
     assert "pkg:online.hatala.whereami" in captured["prompt"]
+    single_prompt = telemetry_service.llm_manager.DEFAULT_PROMPTS["single_diagnosis"]
+    assert "Pinned Monitoring Rules Compliance" in single_prompt
+    assert "NEVER recommend `cmd package suspend`" in single_prompt
 

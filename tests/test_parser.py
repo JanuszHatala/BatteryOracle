@@ -429,6 +429,7 @@ def test_sanitize_ai_output_appops_safety_and_redundancy():
         "adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore\n"
         "adb shell cmd appops set com.facebook.katana RUN_IN_BACKGROUND ignore\n"
         "adb shell cmd appops set pl.allegro RUN_IN_BACKGROUND ignore\n"
+        "adb shell cmd package unsuspended pl.allegro\n"
         "```"
     )
     cfg = {
@@ -441,5 +442,7 @@ def test_sanitize_ai_output_appops_safety_and_redundancy():
     assert "# BLOCKED (unsafe on Google Play Services" in cleaned
     assert "# SKIPPED (already restricted in this bugreport config):" in cleaned
     assert "\nadb shell cmd appops set pl.allegro RUN_IN_BACKGROUND ignore\n" in cleaned
+    assert "adb shell cmd package unsuspend pl.allegro" in cleaned
+    assert "unsuspended" not in cleaned
 
 

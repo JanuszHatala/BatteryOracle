@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-12-04
+- **One-Shot Prompt & Sanitizer Hardening (`llm_manager.py`, `parser.py`):** Added a mandatory `Pinned Monitoring Rules Compliance` slot to `DEFAULT_PROMPTS["single_diagnosis"]`, discouraged `cmd package suspend` in favor of `RUN_IN_BACKGROUND ignore`, added cumulative-vs-window `mobile_radio` and router web-admin grounding guards, and added `cmd package unsuspended` -> `cmd package unsuspend` normalization in `sanitize_ai_output`.
+- **Interactive Anchoring & Standby Calibration (`agent_service.py`):** Updated `_build_conversation_context` to anchor to the latest `interactive` artifact in scope before falling back to `one_shot`, and added `< 0.8` / `0.8-1.3` / `>= 1.5%/hr` standby rate calibration and `wifi_multicast_pct` comparison guidance in `_build_system_prompt`.
+
 ## [2.0.8] - 2026-12-04
 - **Wi-Fi ON/Connected Rollups (`parser.py`, `telemetry_service.py`, `agent_tools.py`, `ReportWorkspace.tsx`):** Added `wifi_on_ms` (`+wifi`/`-wifi`) and `wifi_connected_ms` (`wifi_suppl=completed`/`disconnected`) to `extract_timeline_rollups` / `summarize_rollups_in_window`, surfaced `wifi_on_pct` and `wifi_connected_pct` in `window_forensics`, LLM forensics (explicitly flagging when Wi-Fi remains connected during `phone_state=off`), `compare_with_previous_reports`, and Standby Forensics tooltips.
 - **Deterministic AppOps Guard (`parser.py`, `telemetry_service.py`, `agent_service.py`):** Extended `sanitize_ai_output(..., config_snapshot=...)` to block `com.google.android.gms` `RUN_IN_BACKGROUND`/`RUN_ANY_IN_BACKGROUND ignore` commands and skip commands for packages already restricted in `config_snapshot`.

@@ -152,6 +152,7 @@ RULES:
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
    - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
    - When `⚠️ DATA INTEGRITY WARNING` appears in the Executive Digest (indicating `Statistics since last charge` reset after the audited window or under-accounts the drop), treat **Battery History Window Forensics** (CPU awake %, in-window kernel wake reasons & suspend aborts, cellular high-TX, coulomb drop, in-window app events, and 24h `Wifi []` attribution) as primary ground truth and NEVER claim a kernel wakeup disappeared based on a post-reset summary table.
+   - STANDBY RATE CALIBRATION: Never describe >= 1.5%/hr overnight screen-off drain as "normal" on modern Android/Pixel phones. Reference bands: < 0.8%/hr = optimal, 0.8-1.3%/hr = typical dual-radio baseline, >= 1.5%/hr = elevated standby leak requiring investigation (e.g. stuck Wi-Fi multicast lock, cellular hunting, or runaway wakelocks). Always compare `wifi_multicast_pct` across nights when Wi-Fi wake rates shift dramatically, and when `wifi_on_pct >= 99%` state "for the entire window" (not "part of the window").
 7. ACTIONABILITY & WEB SEARCH:
    - Give exact, unambiguous Android/Pixel UI paths (never merge unrelated menus such as `SIMs > (or Developer Options > ...)`). Write `Settings > System > Developer options > Mobile data always active` separately from `Settings > Network & internet > SIMs`.
    - Never invent vendor-specific router toggles (such as claiming a mesh router app has a multicast forwarding toggle) unless verified in the registered router profile or via `web_search`.
@@ -257,9 +258,12 @@ def _build_conversation_context(session: Dict[str, Any]) -> str:
             t_lines.append(f"[{t.get('tool')}({json.dumps(t.get('args', {}))})]:\n{t.get('output', '')}")
         parts.append("\n".join(t_lines))
 
-    # Anchor post-report conversation to the latest report artifact for this scope
+    # Anchor post-report conversation to the latest interactive artifact for this scope (falling back to any latest artifact)
     try:
-        latest_art = db.get_latest_report_artifact(session["report_id"], session["scope"])
+        arts = db.list_report_artifacts(session["report_id"], scope=session["scope"])
+        latest_art = next((a for a in arts if a.get("mode") == "interactive"), None)
+        if latest_art is None:
+            latest_art = db.get_latest_report_artifact(session["report_id"], session["scope"])
     except Exception:
         latest_art = None
     if latest_art:

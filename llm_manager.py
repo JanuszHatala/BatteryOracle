@@ -124,7 +124,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
    - REALITY-BASED SYNTHESIS: Confront the measured drain with the fact that these settings and restrictions are already active.
      * For example: "Even though Instagram / Google App is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
      * Explain WHY: Android foreground services, high-priority push notifications (FCM), or network socket flush on wakeup bypass basic background restrictions.
-      * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or safe ADB freeze commands (`adb shell cmd package suspend <package>` or `adb shell cmd appops set <package> RUN_ANY_IN_BACKGROUND ignore`).
+      * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or targeted ADB AppOps commands (`adb shell cmd appops set <package> RUN_IN_BACKGROUND ignore`). NEVER recommend `cmd package suspend` unless the user explicitly asks to completely freeze and hide an app icon (suspending blocks launching the app until `adb shell cmd package unsuspend <package>` is run).
     - STRICT GMS SAFETY: NEVER recommend `RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and causes WorkManager retry thrashing on Pixel.
     - TIER-1 CORE DEVICE CARD & RADIO STATES:
       * If `=== TIER-1 CORE DEVICE CARD ===` is present in telemetry, honor every `[monitoring_rule]` (include a dedicated section evaluating each watched app) and every `[user_preference]` (never recommend actions that contradict pinned preferences, such as manually toggling Wi-Fi off when seamless switching is required).
@@ -136,6 +136,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * Directly reference the user's specific router model(s) (e.g. Asus RT-AX88U Pro, TP-Link Deco, Fritz!Box).
      * Provide concrete, model-specific navigation instructions based on the firmware OS path provided (e.g. In AsusWRT: `Wireless > Professional > DTIM Interval set to 3; Enable 802.11ax / Target Wake Time (TWT)`).
      * Do NOT give generic, ungrounded router advice when exact models and paths are specified in the prompt.
+     * NEVER invent unverified router web-admin URLs or toggles (such as claiming a mesh router web UI exposes IGMP Snooping or AP Isolation) when the registered router profile does not confirm them.
 
 4. FACT-GROUNDED CULPRIT FILTERING (DO NOT BLAME IDLE APPS):
    - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime).
@@ -194,10 +195,11 @@ STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 
 ### 1. 📊 Executive Summary & Drain Profile
 - **Discharge Rate & Standby Assessment**: Overall %/hr and whether this represents normal operation, moderate background activity, or an elevated standby leak.
-- **Drain Balance**: Active screen-on consumption vs background idle loss.
+- **Drain Balance**: Active screen-on consumption vs background idle loss. If Cellular Radio OFF covers a large share of the window (Airplane Mode / SIM off), NEVER present cumulative session `mobile_radio` mAh as overnight screen-off drain.
 
 ### 2. 🔍 Root-Cause Analysis (Actionable Culprits)
 - **Top Verified Consumers**: Breakdown of real apps, radio subsystems, and hardware modules with measured consumption (mAh).
+- **Pinned Monitoring Rules Compliance (MANDATORY if any `[monitoring_rule]` is listed in Tier-1 Core Device Card)**: Explicitly evaluate every watched package (e.g. `online.hatala.whereami`) with its exact in-window activity, wakeups, GPS/jobs, and Doze whitelist status. Never omit this check.
 - **Wakelocks & Deep Sleep Blockers**: Specific partial wakelocks or alarms keeping the CPU awake.
 - **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling.
 

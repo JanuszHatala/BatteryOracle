@@ -890,5 +890,33 @@ def test_descriptive_artifact_title_and_no_duplicate_v1_seeding():
     assert len(arts) == 1
 
 
+def test_conversation_context_anchors_to_latest_interactive_artifact():
+    rid = _seed_report()
+    db.create_report_artifact(
+        report_id=rid,
+        scope="night",
+        mode="interactive",
+        title="Interactive Night v1",
+        content_md="Interactive body v1",
+    )
+    db.create_report_artifact(
+        report_id=rid,
+        scope="night",
+        mode="one_shot",
+        title="One-Shot Night v2",
+        content_md="One-shot body v2",
+    )
+    ctx = agent_service._build_conversation_context({
+        "report_id": rid,
+        "scope": "night",
+        "trace": [],
+        "qa_history": [],
+        "messages": [],
+    })
+    assert "Interactive body v1" in ctx
+    assert "One-shot body v2" not in ctx
+
+
+
 
 

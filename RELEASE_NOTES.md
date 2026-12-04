@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.9 - 2026-12-04
+
+### Improvements
+- **Consistent Monitoring Checks in One-Shot Reports:** One-shot reports now include a dedicated compliance check for every pinned app monitoring rule, avoid freezing or hiding app icons by default, and avoid inventing unverified router web-admin settings.
+- **Improved Interactive Agent Anchoring & Calibration:** Interactive Agent follow-ups now stay anchored to your latest Interactive report even if you run a One-Shot report afterward, and use calibrated overnight standby rate thresholds so elevated drain is never labeled normal.
+- **ADB Undo Command Fix:** Automatically corrects common undo command typos in generated shell snippets.
+
+---
+
 ## Version 2.0.8 - 2026-12-04
 
 ### Improvements
