@@ -464,6 +464,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         onDiagnose={handleDiagnose}
         onExportMarkdown={handleExportMarkdown}
         onOpenInCanvas={onOpenInCanvas}
+        onArtifactsChanged={onRefreshReport}
         scope={scope}
       />
 

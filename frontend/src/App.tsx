@@ -7,6 +7,7 @@ import { UploadModal } from './components/reports/UploadModal';
 import { ComparativeView } from './components/reports/ComparativeView';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { ReportWorkspace } from './components/workspace/ReportWorkspace';
+import { EditReportModal } from './components/workspace/EditReportModal';
 import { InteractiveInvestigationPanel } from './components/workspace/InteractiveInvestigationPanel';
 import { AnalysisScope } from './components/workspace/ScopeSelector';
 import { FloatingWindow } from './components/chat/FloatingWindow';
@@ -92,6 +93,7 @@ function AppContent({
   }, []);
 
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [editingSidebarReport, setEditingSidebarReport] = useState<ReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadData = async (preferredDeviceKey?: string) => {
@@ -335,6 +337,7 @@ function AppContent({
                 }
               }}
               onDeleteReport={handleDeleteReport}
+              onEditReport={(r) => setEditingSidebarReport(r)}
               isComparativeMode={workspaceView === 'compare'}
               selectedReportIds={selectedReportIds}
               onToggleReportSelection={handleToggleReportSelection}
@@ -363,6 +366,7 @@ function AppContent({
                 setIsPeeking(false);
               }}
               onDeleteReport={handleDeleteReport}
+              onEditReport={(r) => setEditingSidebarReport(r)}
               isComparativeMode={workspaceView === 'compare'}
               selectedReportIds={selectedReportIds}
               onToggleReportSelection={handleToggleReportSelection}
@@ -627,6 +631,20 @@ function AppContent({
           }
         }}
       />
+
+      {editingSidebarReport && (
+        <EditReportModal
+          isOpen={Boolean(editingSidebarReport)}
+          onClose={() => setEditingSidebarReport(null)}
+          report={editingSidebarReport}
+          onSaved={() => {
+            loadData();
+            if (editingSidebarReport.id === selectedReportId) {
+              loadReportDetail(editingSidebarReport.id, true);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

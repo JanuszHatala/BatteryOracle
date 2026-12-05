@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.16"
+APP_VERSION = "2.0.17"
 
 
 @asynccontextmanager
@@ -1961,6 +1961,17 @@ def get_report_artifact_endpoint(artifact_id: int):
     if not art:
         raise HTTPException(status_code=404, detail="Report artifact not found.")
     return art
+
+
+@app.put("/api/v1/artifacts/{artifact_id}")
+def update_report_artifact_endpoint(artifact_id: int, req: schemas.ReportArtifactUpdateRequest):
+    clean_title = (req.title or "").strip()[:160]
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Artifact title cannot be empty.")
+    updated = db.update_report_artifact_title(artifact_id, clean_title)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Report artifact not found.")
+    return updated
 
 
 @app.delete("/api/v1/artifacts/{artifact_id}")

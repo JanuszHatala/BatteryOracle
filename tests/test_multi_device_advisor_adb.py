@@ -283,3 +283,25 @@ def test_api_devices_experiments_and_adb_status_endpoints(isolated_env):
     res_adb = client.get("/api/v1/adb/status")
     assert res_adb.status_code == 200
     assert "available" in res_adb.json()
+
+
+def test_api_rename_artifact_title(isolated_env):
+    rep = _make_report("art1", "Google Pixel 10 | Build: B1", "Artifact Night")
+    art = db.create_report_artifact(
+        report_id=rep["id"],
+        scope="night",
+        content_md="### 1. Summary\nBody",
+        mode="one_shot",
+        title="Original Title",
+    )
+    client = TestClient(api_server.app)
+
+    res_ok = client.put(f"/api/v1/artifacts/{art['id']}", json={"title": "Renamed Night Findings"})
+    assert res_ok.status_code == 200
+    assert res_ok.json()["title"] == "Renamed Night Findings"
+
+    res_empty = client.put(f"/api/v1/artifacts/{art['id']}", json={"title": "   "})
+    assert res_empty.status_code == 400
+
+    res_missing = client.put("/api/v1/artifacts/999999", json={"title": "Nope"})
+    assert res_missing.status_code == 404

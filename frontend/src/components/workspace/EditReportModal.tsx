@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
-import { ReportDetail } from '../../types/api';
+import { ReportSummary } from '../../types/api';
 import { api } from '../../api/client';
 import { useDialog } from '../ui/DialogContext';
 import { Edit3, FileText } from 'lucide-react';
@@ -9,7 +9,7 @@ import { Edit3, FileText } from 'lucide-react';
 interface EditReportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  report: ReportDetail;
+  report: Pick<ReportSummary, 'id' | 'custom_name' | 'description' | 'filename'>;
   onSaved: () => void;
 }
 

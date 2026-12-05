@@ -2063,6 +2063,19 @@ def get_latest_report_artifact(report_id: int, scope: str) -> Optional[dict]:
     return _deserialize_report_artifact(dict(row)) if row else None
 
 
+def update_report_artifact_title(artifact_id: int, title: str) -> Optional[dict]:
+    clean_title = (title or "").strip()[:160]
+    if not clean_title:
+        return None
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE report_artifacts SET title = ? WHERE id = ?", (clean_title, artifact_id))
+    updated = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return get_report_artifact(artifact_id) if updated else None
+
+
 def delete_report_artifact(artifact_id: int) -> bool:
     conn = get_connection()
     cursor = conn.cursor()

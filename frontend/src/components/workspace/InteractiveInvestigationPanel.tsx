@@ -340,6 +340,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
+  const [editingArtifactId, setEditingArtifactId] = useState<number | null>(null);
+  const [editingArtifactTitle, setEditingArtifactTitle] = useState('');
+  const [savingArtifactTitle, setSavingArtifactTitle] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'scope' | 'all'>('scope');
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -1433,6 +1436,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   };
 
+  const handleRenameArtifact = async (artifactId: number, newTitle: string) => {
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
+    setSavingArtifactTitle(true);
+    try {
+      const updatedArt = await api.updateReportArtifact(artifactId, { title: trimmed });
+      await refreshArtifacts();
+      if (canvasArtifact?.id === artifactId) {
+        setCanvasArtifact(updatedArt);
+      }
+      setEditingArtifactId(null);
+      setEditingArtifactTitle('');
+      onCompleted();
+    } catch (err) {
+      showError(err, 'Renaming Report Version');
+    } finally {
+      setSavingArtifactTitle(false);
+    }
+  };
+
   const handleDeleteArtifact = async (artifactId: number) => {
     try {
       await api.deleteReportArtifact(artifactId);
@@ -1626,6 +1649,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         versionsInScope={versionsForCanvasScope.length > 0 ? versionsForCanvasScope : [canvasArtifact]}
         onSelectVersion={(art) => setCanvasArtifact(art)}
         onBack={() => setCanvasArtifact(null)}
+        onRenameArtifact={handleRenameArtifact}
         onDeleteArtifact={handleDeleteArtifact}
       />
     );
@@ -2455,40 +2479,105 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 </div>
               ) : (
                 <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                  {visibleLibraryArtifacts.map((art) => (
-                    <button
-                      key={art.id}
-                      type="button"
-                      onClick={() => {
-                        setCanvasArtifact(art);
-                        setActivePanel(null);
-                      }}
-                      className="w-full text-left p-2 rounded-lg bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 transition flex items-start justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
-                            v{art.version}
-                          </span>
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                            {art.scope}
-                          </span>
-                          <span className={`text-[11px] px-1.5 py-0.5 rounded ${
-                            art.mode === 'interactive'
-                              ? 'bg-emerald-500/10 text-emerald-300'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}>
-                            {art.mode === 'interactive' ? 'Interactive' : 'One-Shot'}
-                          </span>
-                          <span className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
+                  {visibleLibraryArtifacts.map((art) => {
+                    const isEditingThis = editingArtifactId === art.id;
+                    return (
+                      <div
+                        key={art.id}
+                        onClick={() => {
+                          if (isEditingThis) return;
+                          setCanvasArtifact(art);
+                          setActivePanel(null);
+                        }}
+                        className="w-full text-left p-2 rounded-lg bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 transition flex items-start justify-between gap-2 cursor-pointer group"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
+                              v{art.version}
+                            </span>
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                              {art.scope}
+                            </span>
+                            <span className={`text-[11px] px-1.5 py-0.5 rounded ${
+                              art.mode === 'interactive'
+                                ? 'bg-emerald-500/10 text-emerald-300'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}>
+                              {art.mode === 'interactive' ? 'Interactive' : 'One-Shot'}
+                            </span>
+                            {isEditingThis ? (
+                              <div className="flex items-center gap-1 flex-1 min-w-[160px]" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="text"
+                                  value={editingArtifactTitle}
+                                  onChange={(e) => setEditingArtifactTitle(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleRenameArtifact(art.id, editingArtifactTitle);
+                                    if (e.key === 'Escape') setEditingArtifactId(null);
+                                  }}
+                                  autoFocus
+                                  className="flex-1 min-w-0 bg-slate-900 border border-indigo-500 rounded px-2 py-0.5 text-xs text-slate-100 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={savingArtifactTitle || !editingArtifactTitle.trim()}
+                                  onClick={() => handleRenameArtifact(art.id, editingArtifactTitle)}
+                                  className="p-1 rounded bg-emerald-600 text-white disabled:opacity-40"
+                                  title="Save title"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingArtifactId(null)}
+                                  className="p-1 rounded text-slate-400 hover:text-slate-200"
+                                  title="Cancel"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
+                            )}
+                          </div>
+                          {art.summary_snippet && (
+                            <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
+                          )}
                         </div>
-                        {art.summary_snippet && (
-                          <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
-                        )}
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <span className="text-[11px] text-slate-500 mr-1">{formatDateTime(art.created_at)}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingArtifactId(art.id);
+                              setEditingArtifactTitle(art.title || '');
+                            }}
+                            title="Rename version title"
+                            className="p-1 rounded text-slate-500 hover:text-indigo-300 hover:bg-slate-900 transition"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Delete Report v${art.version}?`,
+                                message: `Permanently delete v${art.version} (${art.scope})?`,
+                                confirmLabel: 'Delete',
+                                variant: 'danger'
+                              });
+                              if (ok) await handleDeleteArtifact(art.id);
+                            }}
+                            title="Delete version"
+                            className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-slate-900 transition"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
-                      <span className="text-[11px] text-slate-500 shrink-0">{formatDateTime(art.created_at)}</span>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

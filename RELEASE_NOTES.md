@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.17 - 2026-12-05
+
+### New Features
+- **Sidebar Bugreport Edit Action:** Added an inline Edit button next to Delete in the reports sidebar so you can rename bug reports or edit their notes directly from the list.
+- **Rename & Delete AI Report Versions Everywhere:** Added Rename Title and Delete Version controls directly in the Diagnostic Summary version bar, the Advisor's Artifacts Library, and Report Canvas (while keeping generated report bodies read-only).
+
+---
+
 ## Version 2.0.16 - 2026-12-05
 
 ### Improvements & Fixes

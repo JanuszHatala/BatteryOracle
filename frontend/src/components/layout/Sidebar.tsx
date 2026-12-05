@@ -7,6 +7,7 @@ import { formatLocalDateTime } from '../../utils/datetime';
 import {
   Search,
   Trash2,
+  Pencil,
   Smartphone,
   Calendar,
   CheckSquare,
@@ -19,6 +20,7 @@ interface SidebarProps {
   reports: ReportSummary[];
   selectedReportId: number | null;
   onSelectReport: (id: number) => void;
+  onEditReport?: (report: ReportSummary) => void;
   onDeleteReport: (id: number) => void;
   isComparativeMode: boolean;
   selectedReportIds: number[];
@@ -34,6 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   reports,
   selectedReportId,
   onSelectReport,
+  onEditReport,
   onDeleteReport,
   isComparativeMode,
   selectedReportIds,
@@ -206,25 +209,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </h4>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      const ok = await confirm({
-                        title: 'Delete Bugreport',
-                        message: `Are you sure you want to permanently delete report "${r.custom_name}" and all its associated chat threads?`,
-                        confirmLabel: 'Delete Report',
-                        variant: 'danger'
-                      });
-                      if (ok) {
-                        onDeleteReport(r.id);
-                      }
-                    }}
-                    className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 p-0.5 rounded transition-opacity shrink-0"
-                    title="Delete report"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onEditReport && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditReport(r);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-indigo-400 p-0.5 rounded transition-opacity cursor-pointer"
+                        title="Edit report name & notes"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const ok = await confirm({
+                          title: 'Delete Bugreport',
+                          message: `Are you sure you want to permanently delete report "${r.custom_name}" and all its associated chat threads?`,
+                          confirmLabel: 'Delete Report',
+                          variant: 'danger'
+                        });
+                        if (ok) {
+                          onDeleteReport(r.id);
+                        }
+                      }}
+                      className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 p-0.5 rounded transition-opacity cursor-pointer"
+                      title="Delete report"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 mb-1.5">

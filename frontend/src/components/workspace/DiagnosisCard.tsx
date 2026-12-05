@@ -2,10 +2,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
-import { Sparkles, RefreshCw, FileText, Download, ExternalLink, Bot } from 'lucide-react';
+import { Sparkles, RefreshCw, FileText, Download, ExternalLink, Bot, Pencil, Trash2, Check, X } from 'lucide-react';
 import { MarkdownView } from '../ui/MarkdownView';
 import { useTheme } from '../ui/ThemeContext';
 import { useTimezone } from '../ui/TimezoneContext';
+import { useDialog } from '../ui/DialogContext';
 import { ReportArtifact } from '../../types/api';
 import { api } from '../../api/client';
 
@@ -20,6 +21,7 @@ interface DiagnosisCardProps {
   onDiagnose: () => void;
   onExportMarkdown: () => void;
   onOpenInCanvas?: (artifactId?: number | null) => void;
+  onArtifactsChanged?: () => void;
   scope?: string;
 }
 
@@ -40,24 +42,32 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
   onDiagnose,
   onExportMarkdown,
   onOpenInCanvas,
+  onArtifactsChanged,
   scope = 'all'
 }) => {
   const { theme } = useTheme();
   const { formatDateTime } = useTimezone();
+  const { confirm, showError } = useDialog();
   const scopeLabel = SCOPE_LABELS[scope] || scope;
 
   const [viewMode, setViewMode] = useState<'one_shot' | 'interactive'>('one_shot');
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(null);
+  const [isRenamingTitle, setIsRenamingTitle] = useState(false);
+  const [renameTitleInput, setRenameTitleInput] = useState('');
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [deletingVersion, setDeletingVersion] = useState(false);
 
   // Always default back to One-Shot when switching reports or scopes
   useEffect(() => {
     setViewMode('one_shot');
     setSelectedArtifactId(null);
+    setIsRenamingTitle(false);
   }, [reportId, scope]);
 
   // Reset selected version when toggling mode
   useEffect(() => {
     setSelectedArtifactId(null);
+    setIsRenamingTitle(false);
   }, [viewMode]);
 
   const scopeArtifacts = useMemo(
@@ -100,6 +110,42 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
       window.open(api.getArtifactExportUrl(activeArtifact.id, 'md'), '_blank');
     } else {
       onExportMarkdown();
+    }
+  };
+
+  const handleSaveRename = async () => {
+    if (!activeArtifact || !renameTitleInput.trim()) return;
+    setSavingTitle(true);
+    try {
+      await api.updateReportArtifact(activeArtifact.id, { title: renameTitleInput.trim() });
+      setIsRenamingTitle(false);
+      onArtifactsChanged?.();
+    } catch (err) {
+      showError(err, 'Renaming Report Version');
+    } finally {
+      setSavingTitle(false);
+    }
+  };
+
+  const handleDeleteVersion = async () => {
+    if (!activeArtifact) return;
+    const ok = await confirm({
+      title: `Delete Report v${activeArtifact.version}?`,
+      message: `This will permanently remove v${activeArtifact.version} (${activeArtifact.mode === 'interactive' ? 'Agent' : 'One-Shot'}) from this report's history.`,
+      confirmLabel: 'Delete Version',
+      variant: 'danger'
+    });
+    if (!ok) return;
+    setDeletingVersion(true);
+    try {
+      await api.deleteReportArtifact(activeArtifact.id);
+      setSelectedArtifactId(null);
+      setIsRenamingTitle(false);
+      onArtifactsChanged?.();
+    } catch (err) {
+      showError(err, 'Deleting Report Version');
+    } finally {
+      setDeletingVersion(false);
     }
   };
 
@@ -198,21 +244,88 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
         </div>
 
         {activeVersions.length > 0 && (
-          <Select
-            size="sm"
-            searchable={false}
-            value={String(activeArtifact?.id || activeVersions[0].id)}
-            onChange={(val) => setSelectedArtifactId(Number(val))}
-            options={activeVersions.map((v, idx) => ({
-              value: String(v.id),
-              label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}${idx === 0 ? ' · Latest' : ''}`,
-              badge: v.mode === 'interactive' ? 'Agent' : 'One-Shot',
-            }))}
-            className="w-auto min-w-[210px] max-w-[275px]"
-            aria-label="Select report version"
-          />
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <Select
+              size="sm"
+              searchable={false}
+              value={String(activeArtifact?.id || activeVersions[0].id)}
+              onChange={(val) => {
+                setSelectedArtifactId(Number(val));
+                setIsRenamingTitle(false);
+              }}
+              options={activeVersions.map((v, idx) => ({
+                value: String(v.id),
+                label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}${idx === 0 ? ' · Latest' : ''}`,
+                badge: v.mode === 'interactive' ? 'Agent' : 'One-Shot',
+              }))}
+              className="w-auto min-w-[200px] max-w-[265px]"
+              aria-label="Select report version"
+            />
+            {activeArtifact && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenameTitleInput(activeArtifact.title || '');
+                    setIsRenamingTitle((v) => !v);
+                  }}
+                  title="Rename report version title"
+                  className="p-1.5 rounded-md border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-indigo-300 hover:border-indigo-500/40 transition cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteVersion}
+                  disabled={deletingVersion}
+                  title={`Delete v${activeArtifact.version}`}
+                  className="p-1.5 rounded-md border border-slate-800 bg-slate-900/80 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition disabled:opacity-40 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
         )}
       </div>
+
+      {activeArtifact && (isRenamingTitle ? (
+        <div className="flex items-center gap-1.5 bg-slate-900/70 border border-indigo-500/40 rounded-lg px-2.5 py-1.5">
+          <input
+            type="text"
+            value={renameTitleInput}
+            onChange={(e) => setRenameTitleInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSaveRename();
+              if (e.key === 'Escape') setIsRenamingTitle(false);
+            }}
+            placeholder="Report version title..."
+            autoFocus
+            className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+          />
+          <button
+            type="button"
+            onClick={handleSaveRename}
+            disabled={savingTitle || !renameTitleInput.trim()}
+            className="p-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 cursor-pointer"
+            title="Save title"
+          >
+            <Check className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsRenamingTitle(false)}
+            className="p-1 rounded text-slate-400 hover:text-slate-200 cursor-pointer"
+            title="Cancel"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ) : (
+        <div className="text-[11px] text-slate-400 truncate" title={activeArtifact.title}>
+          <span className="text-slate-500">Title:</span> <span className="text-slate-300 font-medium">{activeArtifact.title}</span>
+        </div>
+      ))}
 
       <div className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-sm max-w-none text-slate-300`}>
         {isDiagnosing && viewMode === 'one_shot' ? (

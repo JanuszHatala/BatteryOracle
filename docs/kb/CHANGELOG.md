@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.17] - 2026-12-05
+- **Report & Artifact Management (`db.py`, `schemas.py`, `api_server.py`, `client.ts`, `Sidebar.tsx`, `EditReportModal.tsx`, `App.tsx`, `DiagnosisCard.tsx`, `ReportWorkspace.tsx`, `InteractiveInvestigationPanel.tsx`, `ReportCanvas.tsx`):** Added `PUT /api/v1/artifacts/{artifact_id}` (`update_report_artifact_title`), inline bugreport Edit (`Pencil`) button in `Sidebar.tsx`, and inline version title Rename + Delete controls in `DiagnosisCard.tsx`, the Artifacts Library drawer, and `ReportCanvas.tsx` (without altering read-only AI report content).
+
 ## [2.0.16] - 2026-12-05
 - **Responsive Header & App Shell (`Header.tsx`, `App.tsx`):** Removed `overflow-hidden` on `<header>`, added responsive two-row tab wrapping below `xl`, added a compact-viewport sidebar drawer toggle (`< 1024px`) with backdrop + auto-collapse on select, capped desktop docked sidebar width to 25% of viewport, and auto-coerced `split` -> `stacked` Advisor layout below `1024px`.
 - **Container-Query Workspace (`ReportWorkspace.tsx`, `KpiGrid.tsx`, `ScopeSelector.tsx`, `DischargeChart.tsx`, `TopConsumersChart.tsx`):** Migrated grids and headers to `@container` / `@[...px]` queries so KPI cards, Standby Forensics strip, scope pills, and charts adapt to their own resizable pane width.

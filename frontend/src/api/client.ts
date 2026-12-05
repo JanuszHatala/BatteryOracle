@@ -685,6 +685,12 @@ export const api = {
   getReportArtifact: (artifactId: number) =>
     request<ReportArtifact>(`/artifacts/${artifactId}`),
 
+  updateReportArtifact: (artifactId: number, payload: { title: string }) =>
+    request<ReportArtifact>(`/artifacts/${artifactId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+
   deleteReportArtifact: (artifactId: number) =>
     request<{ status: string; artifact_id: number }>(`/artifacts/${artifactId}`, {
       method: 'DELETE'

@@ -8,7 +8,9 @@ import {
   Share2,
   Trash2,
   FileText,
-  AlertCircle
+  AlertCircle,
+  Pencil,
+  X
 } from 'lucide-react';
 import { ReportArtifact } from '../../types/api';
 import { api } from '../../api/client';
@@ -24,6 +26,7 @@ interface ReportCanvasProps {
   versionsInScope: ReportArtifact[];
   onSelectVersion: (artifact: ReportArtifact) => void;
   onBack: () => void;
+  onRenameArtifact?: (artifactId: number, title: string) => Promise<void>;
   onDeleteArtifact: (artifactId: number) => Promise<void>;
 }
 
@@ -32,6 +35,7 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
   versionsInScope,
   onSelectVersion,
   onBack,
+  onRenameArtifact,
   onDeleteArtifact
 }) => {
   const { confirm } = useDialog();
@@ -41,6 +45,9 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameText, setRenameText] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
 
   const sortedVersions = [...versionsInScope].sort((a, b) => b.version - a.version);
   const latestVersion = sortedVersions[0];
@@ -122,12 +129,78 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
           <span className="text-slate-700 shrink-0">|</span>
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <FileText className="w-4 h-4 text-indigo-400 shrink-0" />
-            <span
-              className="text-xs sm:text-sm font-semibold text-slate-100 leading-snug line-clamp-2 break-words"
-              title={artifact.title}
-            >
-              {artifact.title}
-            </span>
+            {isRenaming && onRenameArtifact ? (
+              <div className="flex items-center gap-1 flex-1 min-w-0">
+                <input
+                  type="text"
+                  value={renameText}
+                  onChange={(e) => setRenameText(e.target.value)}
+                  onKeyDown={async (e) => {
+                    if (e.key === 'Enter' && renameText.trim()) {
+                      setSavingRename(true);
+                      try {
+                        await onRenameArtifact(artifact.id, renameText.trim());
+                        setIsRenaming(false);
+                      } finally {
+                        setSavingRename(false);
+                      }
+                    } else if (e.key === 'Escape') {
+                      setIsRenaming(false);
+                    }
+                  }}
+                  autoFocus
+                  className="flex-1 min-w-0 bg-slate-950 border border-indigo-500 rounded px-2 py-0.5 text-xs text-slate-100 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingRename || !renameText.trim()}
+                  onClick={async () => {
+                    if (!renameText.trim()) return;
+                    setSavingRename(true);
+                    try {
+                      await onRenameArtifact(artifact.id, renameText.trim());
+                      setIsRenaming(false);
+                    } finally {
+                      setSavingRename(false);
+                    }
+                  }}
+                  className="p-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 cursor-pointer"
+                  title="Save title"
+                >
+                  <Check className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsRenaming(false)}
+                  className="p-1 rounded text-slate-400 hover:text-slate-200 cursor-pointer"
+                  title="Cancel"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ) : (
+              <>
+                <span
+                  className="text-xs sm:text-sm font-semibold text-slate-100 leading-snug line-clamp-2 break-words"
+                  title={artifact.title}
+                >
+                  {artifact.title}
+                </span>
+                {onRenameArtifact && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenameText(artifact.title || '');
+                      setIsRenaming(true);
+                    }}
+                    className="p-1 rounded text-slate-400 hover:text-indigo-300 hover:bg-slate-800 shrink-0 cursor-pointer"
+                    title="Rename report title"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
 

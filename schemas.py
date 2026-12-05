@@ -57,6 +57,10 @@ class ReportUpdateRequest(BaseModel):
     reset_night_window: Optional[bool] = False
 
 
+class ReportArtifactUpdateRequest(BaseModel):
+    title: str
+
+
 # --- Telemetry & KPI Schemas ---
 
 class TimelinePoint(BaseModel):
