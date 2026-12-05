@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.14] - 2026-12-05
+- **Explicit Latest Version Marker (`DiagnosisCard.tsx`, `ReportCanvas.tsx`):** Appended `· Latest` to the newest version option in both version dropdowns.
+- **Full Discharge Curve on Custom Scope (`telemetry_service.py`, `ReportWorkspace.tsx`, `DischargeChart.tsx`, `tests/test_telemetry_service.py`):** Kept `timeline` full-session in `build_telemetry_payload(..., scope="custom")` while clamping KPIs/forensics to `[s_dt, e_dt]`, and rendered an emerald `Custom (HH:MM-HH:MM)` shaded `ReferenceArea` with toggle and tooltip marker.
+- **Completeness Retry & Sanitizer (`agent_service.py`, `parser.py`):** Tightened `synthesize_report` retry threshold to `heading_count < 3` and normalized `dumpsys wifi multicalists` -> `dumpsys wifi` in `sanitize_ai_output`.
+
 ## [2.0.13] - 2026-12-05
 - **Separated Summary Views & Inline Version Picker (`App.tsx`, `ReportWorkspace.tsx`, `DiagnosisCard.tsx`):** Passed `artifactRefreshNonce` and `artifacts` into `ReportWorkspace` / `DiagnosisCard`, added a `One-Shot | Agent` segmented switcher (defaulting strictly to `One-Shot` on load and scope/report switches), and added an inline `<Select>` version picker for browsing all versions in the active mode and scope.
 - **Scope-Aware Agent Actions (`InteractiveInvestigationPanel.tsx`):** Added an inline `Run Agent (<Scope>)` banner when no `interactive` artifact exists for the active scope, and replaced the `Revise` button label with context-aware `Run (<Scope>)` / `Re-run Report`.

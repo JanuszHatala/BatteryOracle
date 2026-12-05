@@ -497,6 +497,7 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
     # Android shell does not have a standalone 'deviceidle' binary; it belongs to 'dumpsys deviceidle'
     text = re.sub(r'\badb\s+shell\s+deviceidle\b', 'adb shell dumpsys deviceidle', text)
     text = re.sub(r'\bcmd\s+package\s+unsuspended\b', 'cmd package unsuspend', text)
+    text = re.sub(r'\bdumpsys\s+wifi\s+multicalists?\b', 'dumpsys wifi', text)
 
     # Prefix bare on-device commands (cmd appops, dumpsys, settings, pm, am) with 'adb shell '
     pattern_lines = r'(?m)^(\s*)(?!(?:adb\s+shell|#|\/\/))\b(cmd\s+appops|cmd\s+package|dumpsys|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend|grant|revoke)|am\s+broadcast)\b'

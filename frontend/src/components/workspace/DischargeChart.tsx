@@ -25,6 +25,8 @@ interface DischargeChartProps {
   nightEndHour?: number;
   customNightStart?: string | null;
   customNightEnd?: string | null;
+  customWindowStart?: string | null;
+  customWindowEnd?: string | null;
   activeScope?: string;
   hideNightShadingToggle?: boolean;
 }
@@ -36,6 +38,8 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
   nightEndHour = 7,
   customNightStart,
   customNightEnd,
+  customWindowStart,
+  customWindowEnd,
   activeScope = 'all',
   hideNightShadingToggle = false
 }) => {
@@ -43,14 +47,16 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
   const isLight = theme === 'light';
   const [showNightShading, setShowNightShading] = useState(true);
   const [showScreenOffShading, setShowScreenOffShading] = useState(true);
+  const [showCustomWindowShading, setShowCustomWindowShading] = useState(true);
 
-  const customBoundsMs = useMemo(() => {
-    if (!customNightStart || !customNightEnd) return null;
-    const s = new Date(customNightStart).getTime();
-    const e = new Date(customNightEnd).getTime();
+  const parseRangeBounds = (startStr?: string | null, endStr?: string | null) => {
+    if (!startStr || !endStr) return null;
+    const norm = (v: string) => (v.includes(' ') && !v.includes('T') ? v.replace(' ', 'T') : v);
+    const d1 = new Date(norm(startStr));
+    const d2 = new Date(norm(endStr));
+    const s = d1.getTime();
+    const e = d2.getTime();
     if (isNaN(s) || isNaN(e) || e <= s) return null;
-    const d1 = new Date(customNightStart);
-    const d2 = new Date(customNightEnd);
     return {
       startMs: s,
       endMs: e,
@@ -59,7 +65,17 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
       startHhmm: d1.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
       endHhmm: d2.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
     };
-  }, [customNightStart, customNightEnd]);
+  };
+
+  const customBoundsMs = useMemo(
+    () => parseRangeBounds(customNightStart, customNightEnd),
+    [customNightStart, customNightEnd]
+  );
+
+  const customWindowBoundsMs = useMemo(
+    () => parseRangeBounds(customWindowStart, customWindowEnd),
+    [customWindowStart, customWindowEnd]
+  );
 
   // Determine whether timeline spans multiple calendar days
   const spansMultipleDays = useMemo(() => {
@@ -122,6 +138,12 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
       }
 
       const isScreenOff = item.is_screen_on === false;
+      const isCustomWindow = Boolean(
+        customWindowBoundsMs &&
+          pointMs !== null &&
+          pointMs >= customWindowBoundsMs.startMs &&
+          pointMs <= customWindowBoundsMs.endMs
+      );
 
       return {
         ...item,
@@ -129,10 +151,11 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
         displayLabel,
         fullLabel,
         isNightWindow,
-        isScreenOff
+        isScreenOff,
+        isCustomWindow
       };
     });
-  }, [data, nightStartHour, nightEndHour, customBoundsMs, spansMultipleDays]);
+  }, [data, nightStartHour, nightEndHour, customBoundsMs, customWindowBoundsMs, spansMultipleDays]);
 
   // Find contiguous night intervals by unique point index
   const nightBands = useMemo(() => {
@@ -177,6 +200,28 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
     return bands;
   }, [formattedData, activeScope]);
 
+  // Find contiguous custom-window interval by unique point index (used in custom scope)
+  const customWindowBands = useMemo(() => {
+    if (activeScope !== 'custom' || !customWindowBoundsMs) return [];
+    const bands: { startIdx: number; endIdx: number }[] = [];
+    let currentStartIdx: number | null = null;
+
+    formattedData.forEach((pt, i) => {
+      if (pt.isCustomWindow && currentStartIdx === null) {
+        currentStartIdx = i;
+      } else if (!pt.isCustomWindow && currentStartIdx !== null) {
+        bands.push({ startIdx: currentStartIdx, endIdx: i });
+        currentStartIdx = null;
+      }
+    });
+
+    if (currentStartIdx !== null && formattedData.length > 0) {
+      bands.push({ startIdx: currentStartIdx, endIdx: formattedData.length - 1 });
+    }
+
+    return bands;
+  }, [formattedData, activeScope, customWindowBoundsMs]);
+
   if (!data || data.length === 0) {
     return (
       <Card className="p-6 text-center text-slate-400 text-sm">
@@ -190,6 +235,7 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
     : `${String(nightStartHour).padStart(2, '0')}:00–${String(nightEndHour).padStart(2, '0')}:00`;
 
   const isScreenOffMode = activeScope === 'screen_off';
+  const isCustomMode = activeScope === 'custom' && Boolean(customWindowBoundsMs);
 
   return (
     <Card className="p-4 flex flex-col h-[340px]">
@@ -220,6 +266,25 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
                   : 'bg-slate-700/40 border-slate-600/40 opacity-40'
               }`} />
               <span>Screen-Off Shading</span>
+            </label>
+          ) : isCustomMode && customWindowBoundsMs ? (
+            <label className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
+              showCustomWindowShading
+                ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200 font-medium'
+                : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-300'
+            }`}>
+              <input
+                type="checkbox"
+                checked={showCustomWindowShading}
+                onChange={(e) => setShowCustomWindowShading(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-950 text-emerald-500 focus:ring-emerald-500 w-3 h-3"
+              />
+              <span className={`w-2.5 h-2 rounded-xs border inline-block transition-opacity ${
+                showCustomWindowShading
+                  ? 'bg-emerald-500/40 border-emerald-400/60 opacity-100'
+                  : 'bg-slate-700/40 border-slate-600/40 opacity-40'
+              }`} />
+              <span>Custom ({customWindowBoundsMs.startHhmm}–{customWindowBoundsMs.endHhmm})</span>
             </label>
           ) : !hideNightShadingToggle ? (
             /* Night shading toggle for Full Timeline and Custom Window */
@@ -279,8 +344,9 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
                 const pt = formattedData[Number(idx)];
                 if (!pt) return '';
                 const screenTag = pt.isScreenOff ? ' • 📴 Screen Off' : ' • 📱 Screen On';
-                const nightTag = pt.isNightWindow ? ' • 🌙 Night Window' : '';
-                return `${pt.fullLabel}${screenTag}${nightTag}`;
+                const customTag = isCustomMode && pt.isCustomWindow ? ' • ⏱️ Custom Window' : '';
+                const nightTag = !isCustomMode && pt.isNightWindow ? ' • 🌙 Night Window' : '';
+                return `${pt.fullLabel}${screenTag}${customTag}${nightTag}`;
               }}
               formatter={(val: any) => [`${val}%`, 'Battery Level']}
               labelStyle={{ color: '#94a3b8', marginBottom: '4px' }}
@@ -301,8 +367,23 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
                 />
               ))}
 
-            {/* Night Shading Bands (hidden in Night Drain scope or when toggle unchecked) */}
-            {!isScreenOffMode && !hideNightShadingToggle && showNightShading &&
+            {/* Custom Window Shading Bands */}
+            {isCustomMode && showCustomWindowShading &&
+              customWindowBands.map((band, idx) => (
+                <ReferenceArea
+                  key={`cw-${idx}`}
+                  x1={band.startIdx}
+                  x2={band.endIdx}
+                  fill="#10b981"
+                  fillOpacity={0.22}
+                  stroke="#34d399"
+                  strokeOpacity={0.55}
+                  strokeDasharray="3 3"
+                />
+              ))}
+
+            {/* Night Shading Bands (hidden in Night Drain, Screen-Off, or Custom Window scope) */}
+            {!isScreenOffMode && !isCustomMode && !hideNightShadingToggle && showNightShading &&
               nightBands.map((band, idx) => (
                 <ReferenceArea
                   key={`nb-${idx}`}

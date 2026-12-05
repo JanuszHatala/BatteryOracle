@@ -441,6 +441,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
           nightEndHour={nightEndHour}
           customNightStart={telemetry?.night_bounds?.is_custom ? (telemetry?.night_bounds?.start || report.custom_night_start) : null}
           customNightEnd={telemetry?.night_bounds?.is_custom ? (telemetry?.night_bounds?.end || report.custom_night_end) : null}
+          customWindowStart={scope === 'custom' ? (customStart || telemetry?.kpis?.start_time || null) : null}
+          customWindowEnd={scope === 'custom' ? (customEnd || telemetry?.kpis?.end_time || null) : null}
           activeScope={scope}
           hideNightShadingToggle={scope === 'night'}
         />

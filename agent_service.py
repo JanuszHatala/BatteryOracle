@@ -1320,10 +1320,10 @@ def _run_agent_loop_stream(
                 protected_packages=protected_pkgs,
             )
             heading_count = len(re.findall(r"(?m)^#{1,3}\s+", clean_md))
-            if not synthesis_retried and 250 <= len(clean_md) < 1600 and heading_count < 2:
+            if not synthesis_retried and len(clean_md) >= 250 and heading_count < 3:
                 synthesis_retried = True
                 retry_directive_override = (
-                    "\n\nDIRECTIVE: Your previous 'synthesize_report' output was incomplete (only 1 section). "
+                    "\n\nDIRECTIVE: Your previous 'synthesize_report' output was incomplete (missing required sections). "
                     "Re-emit 'synthesize_report' with ALL 4 complete sections in 'report_markdown': "
                     "### 1. Executive Summary & Drain Profile, ### 2. Root-Cause Analysis & Telemetry Evidence, "
                     "### 3. Historical Comparison & Pinned Monitoring Rules, and ### 4. Prioritized Action Plan & Trade-Offs."

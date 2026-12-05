@@ -203,12 +203,12 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
             searchable={false}
             value={String(activeArtifact?.id || activeVersions[0].id)}
             onChange={(val) => setSelectedArtifactId(Number(val))}
-            options={activeVersions.map((v) => ({
+            options={activeVersions.map((v, idx) => ({
               value: String(v.id),
-              label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}`,
+              label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}${idx === 0 ? ' · Latest' : ''}`,
               badge: v.mode === 'interactive' ? 'Agent' : 'One-Shot',
             }))}
-            className="w-auto min-w-[185px] max-w-[240px]"
+            className="w-auto min-w-[210px] max-w-[275px]"
             aria-label="Select report version"
           />
         )}

@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.14 - 2026-12-05
+
+### Improvements
+- **Explicit Latest Version Marker:** Added a `Latest` marker to the newest version in both the Diagnostic Summary dropdown and the Report Canvas version switcher.
+- **Full Discharge Curve with Custom Window Highlighting:** Switching to Custom Window now keeps the full session discharge curve visible and highlights the selected custom interval with a dedicated shaded band and toggle.
+- **Stronger Report Completeness & Command Cleanup:** Tightened the interactive report completeness retry to catch partially truncated 2-section reports and normalized invalid Wi-Fi dumpsys subcommands.
+
+---
+
 ## Version 2.0.13 - 2026-12-05
 
 ### New & Improved

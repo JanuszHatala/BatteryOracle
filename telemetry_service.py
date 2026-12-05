@@ -313,10 +313,11 @@ def build_telemetry_payload(
         kpis["cell_high_tx_count"] = rollup_summary.get("cell_high_tx_count")
         kpis["coulomb_drop_mah"] = rollup_summary.get("coulomb_drop_mah")
 
-    # Format timeline points
+    # Format timeline points (for custom scope, keep full curve so user sees custom window in full context)
     timeline = []
-    if sliced_df is not None and not sliced_df.empty:
-        for _, row in sliced_df.iterrows():
+    timeline_df = df_h if (scope == "custom" and df_h is not None and not df_h.empty) else sliced_df
+    if timeline_df is not None and not timeline_df.empty:
+        for _, row in timeline_df.iterrows():
             t = row["Time"]
             t_str = t.isoformat() if hasattr(t, "isoformat") else str(t)
             scr = row.get("Screen")

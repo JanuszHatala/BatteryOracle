@@ -284,3 +284,35 @@ def test_format_forensics_includes_multicast_force_stop_guidance():
     assert "adb shell am force-stop <package>" in txt
 
 
+def test_custom_scope_returns_full_timeline_with_clamped_kpis():
+    now = datetime(2026, 9, 4, 0, 0, 0)
+    times = [now + timedelta(hours=i) for i in range(10)]
+    df_history = pd.DataFrame({
+        "Time": times,
+        "Level": [100 - i * 2 for i in range(10)],
+        "Screen": ["off"] * 10,
+    })
+    report = {
+        "id": 1,
+        "custom_name": "Custom Curve Test",
+        "timestamp_str": "2026-09-04 10:00",
+        "filename": "test.zip",
+        "device_info": "Test Device",
+        "summary_text": "Estimated Power Use:\nScreen: 50 mAh",
+        "history_data": df_history,
+        "custom_night_start": None,
+        "custom_night_end": None,
+    }
+    payload = telemetry_service.build_telemetry_payload(
+        report,
+        scope="custom",
+        custom_start=(now + timedelta(hours=2)).isoformat(),
+        custom_end=(now + timedelta(hours=6)).isoformat(),
+    )
+    # Full 10-point curve is preserved for charting while KPIs clamp to 2h..6h
+    assert len(payload["timeline"]) == 10
+    assert payload["kpis"]["duration_hrs"] == 4.0
+    assert payload["kpis"]["drop_pct"] == 8
+
+
+

@@ -229,12 +229,12 @@ export const ReportCanvas: React.FC<ReportCanvasProps> = ({
                 const chosen = sortedVersions.find((v) => v.id === Number(val));
                 if (chosen) onSelectVersion(chosen);
               }}
-              options={sortedVersions.map((v) => ({
+              options={sortedVersions.map((v, idx) => ({
                 value: String(v.id),
-                label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}`,
+                label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}${idx === 0 ? ' · Latest' : ''}`,
                 badge: v.mode === 'interactive' ? 'Agent' : 'One-Shot',
               }))}
-              className="w-auto min-w-[200px] max-w-[260px]"
+              className="w-auto min-w-[220px] max-w-[290px]"
               aria-label="Report version selector"
             />
           )}
