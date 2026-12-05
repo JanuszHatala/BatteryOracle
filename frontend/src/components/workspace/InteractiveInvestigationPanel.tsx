@@ -1632,12 +1632,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden rounded-xl border border-indigo-500/30 bg-slate-950/80 p-3 space-y-2.5">
+    <div className="@container h-full flex flex-col overflow-hidden rounded-xl border border-indigo-500/30 bg-slate-950/80 p-2.5 @[420px]:p-3 space-y-2.5">
       {/* Slim Single-Row Header */}
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 @[400px]:gap-2 min-w-0">
           <Bot className="w-4 h-4 text-indigo-400 shrink-0" />
-          <span className="font-semibold text-sm text-slate-100 truncate">Device Advisor</span>
+          <span className="hidden @[320px]:inline font-semibold text-sm text-slate-100 truncate">Device Advisor</span>
           <span
             title={`Focused on ${reportName || `Report #${reportId}`} (${SCOPE_LABELS[scope] || scope})${hasArchive ? ' · Raw dumpsys archive available' : ' · DB telemetry only'}`}
             className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium shrink-0 inline-flex items-center gap-1.5"
@@ -1806,56 +1806,63 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               return (
                 <div key={`art-wrap-${msg.artifact_id || idx}`} className="space-y-1.5">
                   {renderActivityAccordion(`msg-${idx}`, artSteps)}
-                  <div
-                    className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3"
-                  >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">
-                        v{msg.version || 1}
-                      </span>
-                      <span className="text-sm font-semibold text-slate-100 truncate">
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                    {/* Row 1: Status + Version + Timestamp on left, Open in Canvas + Remove on right */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold shrink-0">
+                          v{msg.version || 1}
+                        </span>
+                        {msg.created_at && (
+                          <span className="text-[11px] text-slate-400 truncate">{formatDateTime(msg.created_at)}</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => handleOpenArtifactById(msg.artifact_id)}
+                          className="h-7 px-2.5 text-xs whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 mr-1 shrink-0" />
+                          <span className="hidden @[380px]:inline">Open in Canvas</span>
+                          <span className="@[380px]:hidden">Canvas</span>
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => handleRevertFromMessage(idx)}
+                          disabled={status === 'running'}
+                          title="Remove card from thread (report stays in Artifacts)"
+                          className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-900/70 transition disabled:opacity-40 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Row 2: Title + Non-Wrapping Model Pill */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-semibold text-slate-100 leading-snug line-clamp-2 flex-1 min-w-[180px]">
                         {msg.title || 'Battery Diagnostic Report'}
                       </span>
                       {msg.model && (
                         <span
                           title={msg.provider ? `${msg.provider}: ${msg.model}` : msg.model}
-                          className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800"
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 whitespace-nowrap shrink-0"
                         >
                           {formatShortModel(msg.model)}
                         </span>
                       )}
-                      {msg.created_at && (
-                        <span className="text-[11px] text-slate-400">{formatDateTime(msg.created_at)}</span>
-                      )}
                     </div>
+
+                    {/* Row 3: Full-Width Snippet */}
                     {msg.summary_snippet && (
-                      <p className="text-xs text-slate-300/90 line-clamp-2 pl-6">
+                      <p className="text-xs text-slate-300/90 line-clamp-2 leading-relaxed">
                         {msg.summary_snippet}
                       </p>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => handleOpenArtifactById(msg.artifact_id)}
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                      Open in Canvas
-                    </Button>
-                    <button
-                      type="button"
-                      onClick={() => handleRevertFromMessage(idx)}
-                      disabled={status === 'running'}
-                      title="Remove this item and all following messages"
-                      className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-900/70 transition disabled:opacity-40"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
                 </div>
               );
             }
@@ -2901,33 +2908,33 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           status === 'completed' || status === 'idle' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval');
 
         const leftToolsCluster = (
-          <div className="flex items-center gap-1 min-w-0" ref={moreMenuRef}>
+          <div className="flex flex-wrap items-center gap-1 min-w-0" ref={moreMenuRef}>
             <button
               type="button"
               onClick={() => togglePanel('models')}
               title="Session Model Overrides"
-              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'models'
                   ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
                   : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
               }`}
             >
               <Cpu className="w-3 h-3 text-indigo-400 shrink-0" />
-              <span className="truncate max-w-[115px]">{modelLabel || 'Models'}</span>
+              <span className="truncate max-w-[84px] @[480px]:max-w-[125px]">{modelLabel || 'Models'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => togglePanel('artifacts')}
               title="Report Artifacts Library"
-              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'artifacts'
                   ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
                   : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
               }`}
             >
               <FolderOpen className="w-3 h-3 text-indigo-400 shrink-0" />
-              <span className="hidden xs:inline">Artifacts</span>
+              <span className="hidden @[680px]:inline">Artifacts</span>
               <span className="text-[10px] px-1 rounded bg-slate-800 text-slate-300">{artifacts.length}</span>
             </button>
 
@@ -2935,14 +2942,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               type="button"
               onClick={() => togglePanel('experiments')}
               title={`Cross-Day Experiments (${deviceKey})`}
-              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'experiments'
                   ? 'bg-amber-500/20 border-amber-500/60 text-amber-200'
                   : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-amber-500/50 hover:text-slate-100'
               }`}
             >
               <FlaskConical className="w-3 h-3 text-amber-400 shrink-0" />
-              <span className="hidden lg:inline">Experiments</span>
+              <span className="hidden @[600px]:inline">Experiments</span>
               {experiments.filter((e) => e.status === 'active' || e.status === 'proposed').length > 0 && (
                 <span className="text-[10px] px-1 rounded bg-amber-500/20 text-amber-300">
                   {experiments.filter((e) => e.status === 'active' || e.status === 'proposed').length}
@@ -2954,7 +2961,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               type="button"
               onClick={() => togglePanel('adb')}
               title="Live & Wireless ADB Connection"
-              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'adb'
                   ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200'
                   : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-emerald-500/50 hover:text-slate-100'
@@ -2962,14 +2969,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${(adbStatus?.devices || []).some((d) => d.state === 'device') ? 'bg-emerald-400' : 'bg-slate-500'}`} />
               <Usb className="w-3 h-3 text-emerald-400 shrink-0" />
-              <span className="hidden xl:inline">ADB</span>
+              <span className="hidden @[640px]:inline">ADB</span>
             </button>
 
             <button
               type="button"
               onClick={() => togglePanel('tools')}
               title="Session Tool Policies"
-              className={`hidden sm:inline-flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer ${
+              className={`hidden @[760px]:inline-flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'tools'
                   ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
                   : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-indigo-500/50 hover:text-slate-100'
@@ -2983,7 +2990,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               type="button"
               onClick={() => togglePanel('brain')}
               title={`Agent Brain · ${deviceKey}`}
-              className={`hidden md:inline-flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer ${
+              className={`hidden @[760px]:inline-flex h-7 px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'brain'
                   ? 'bg-amber-500/20 border-amber-500/60 text-amber-200'
                   : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-amber-500/50 hover:text-slate-100'
@@ -2996,7 +3003,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               )}
             </button>
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setShowMoreMenu((v) => !v)}
@@ -3008,7 +3015,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 }`}
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">More</span>
+                <span className="hidden @[520px]:inline">More</span>
               </button>
 
               {showMoreMenu && (
@@ -3016,7 +3023,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <button
                     type="button"
                     onClick={() => togglePanel('tools')}
-                    className="sm:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                    className="@[760px]:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                   >
                     <Sliders className="w-3.5 h-3.5 text-slate-400" />
                     <span>Tools</span>
@@ -3024,7 +3031,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <button
                     type="button"
                     onClick={() => togglePanel('brain')}
-                    className="md:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
+                    className="@[760px]:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center gap-2"
                   >
                     <Brain className="w-3.5 h-3.5 text-amber-400" />
                     <span>Agent Brain</span>
@@ -3158,9 +3165,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 disabled={status === 'running'}
                 className="w-full bg-transparent px-3 pt-2.5 pb-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
               />
-              <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-1 border-t border-slate-800/60">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-1.5 pt-1.5 border-t border-slate-800/60">
                 {leftToolsCluster}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                   <button
                     type="button"
                     onClick={() => handleSendFollowup(true)}
@@ -3170,24 +3177,24 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                         ? `Generate a new Interactive Agent report version for ${SCOPE_LABELS[scope] || scope}`
                         : `Generate an Interactive Agent report for ${SCOPE_LABELS[scope] || scope}`
                     }
-                    className="h-7 px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
+                    className="h-7 px-2 @[340px]:px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap"
                   >
-                    <Sparkles className="w-3 h-3 text-indigo-400" />
-                    <span>{hasAgentForScope ? 'Re-run Report' : `Run (${SHORT_SCOPE_LABELS[scope] || scope})`}</span>
+                    <Sparkles className="w-3 h-3 text-indigo-400 shrink-0" />
+                    <span className="hidden @[340px]:inline">{hasAgentForScope ? 'Re-run Report' : `Run (${SHORT_SCOPE_LABELS[scope] || scope})`}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSendFollowup(false)}
                     disabled={status === 'running' || !followupInput.trim()}
-                    className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
+                    className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <Send className="w-3 h-3" />
+                    <Send className="w-3 h-3 shrink-0" />
                     <span>Send</span>
                   </button>
                 </div>
               </div>
             </div>
-            <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[11px] text-slate-400">
               <button
                 type="button"
                 onClick={handleToggleEnterMode}

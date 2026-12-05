@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.16] - 2026-12-05
+- **Responsive Header & App Shell (`Header.tsx`, `App.tsx`):** Removed `overflow-hidden` on `<header>`, added responsive two-row tab wrapping below `xl`, added a compact-viewport sidebar drawer toggle (`< 1024px`) with backdrop + auto-collapse on select, capped desktop docked sidebar width to 25% of viewport, and auto-coerced `split` -> `stacked` Advisor layout below `1024px`.
+- **Container-Query Workspace (`ReportWorkspace.tsx`, `KpiGrid.tsx`, `ScopeSelector.tsx`, `DischargeChart.tsx`, `TopConsumersChart.tsx`):** Migrated grids and headers to `@container` / `@[...px]` queries so KPI cards, Standby Forensics strip, scope pills, and charts adapt to their own resizable pane width.
+- **Artifact Card & Bottom Toolbar (`InteractiveInvestigationPanel.tsx`):** Redesigned inline `Open in Canvas` artifact cards into a clean 3-row layout with non-wrapping model badges, added `@container` rules to the Advisor panel header and bottom toolbar (`flex-wrap`, `@[600px]`/`@[680px]`/`@[760px]` labels, `ml-auto` action cluster) to eliminate button overlap.
+
 ## [2.0.15] - 2026-12-05
 - **Multi-Device Registry & Isolation (`db.py`, `agent_brain.py`, `agent_tools.py`, `api_server.py`, `Header.tsx`, `App.tsx`, `DeviceProfileView.tsx`):** Added `devices` table with startup backfill, `reports.device_key` / `device_profiles.device_key` / `agent_sessions.device_key`, global `<Select>` Device Selector in `Header.tsx`, per-device report/profile filtering, cross-device tool guard in `_resolve_target_report`, and `Shared` badge on Wi-Fi Router Environment.
 - **Continuous Device Forensic Advisor (`agent_service.py`, `InteractiveInvestigationPanel.tsx`):** Shifted Advisor sessions to device-scoped persistence (`get_active_device_agent_session`, `archive_device_agent_sessions`), added dynamic `ACTIVE DEVICE FOCUS` injection, `switch_session_focus` with `focus_switch` dividers and auto-compaction on report switch, `inspect_saved_diagnoses(mode="one_shot")` cross-verification, Advisor-first prompting, quick-action starter chips, and `Start Fresh Thread` archiving.

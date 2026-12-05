@@ -50,11 +50,11 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
   }));
 
   return (
-    <Card className="p-4 flex flex-col h-[340px]">
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-slate-200">Top Energy Drainers (mAh)</h3>
-          <span className="text-xs text-slate-500">({topItems.length})</span>
+    <Card className="p-4 flex flex-col h-[340px] min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h3 className="text-sm font-semibold text-slate-200 truncate">Top Energy Drainers (mAh)</h3>
+          <span className="text-xs text-slate-500 shrink-0">({topItems.length})</span>
         </div>
 
         {/* Inline Bar / Pie Chart Toggle */}

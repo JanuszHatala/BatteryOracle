@@ -192,7 +192,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   const deviceMeta = parseDeviceInfo(report.device_info);
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="@container space-y-5 pb-12">
       {/* Compact Device Info & Metadata Header Card */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 shadow-sm">
         {/* Row 1: Title + Model Chip + Compact Edit/Note Actions */}
@@ -329,7 +329,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         telemetry.window_forensics.wifi_wakeups_total != null ||
         telemetry.window_forensics.wifi_unattributed_pct != null
       ) && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 @[380px]:grid-cols-2 @[760px]:grid-cols-4 gap-2.5">
           <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Activity className={`w-3.5 h-3.5 shrink-0 ${
@@ -434,7 +434,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
       )}
 
       {/* Charts Grid: Discharge curve + Top energy drainers */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 @[760px]:grid-cols-2 gap-4 @[640px]:gap-6">
         <DischargeChart
           data={dischargeData}
           nightStartHour={nightStartHour}

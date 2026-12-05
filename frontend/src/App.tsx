@@ -81,6 +81,15 @@ function AppContent({
   const [isPeeking, setIsPeeking] = useState(false);
   const peekCloseTimerRef = useRef<NodeJS.Timeout | null>(null);
   const resizeSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  );
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -256,6 +265,12 @@ function AppContent({
   };
 
   const showSidebar = workspaceView === 'single' || workspaceView === 'compare';
+  const isCompactViewport = viewportWidth < 1024;
+  const effectiveChatLayout: ChatLayoutMode =
+    isCompactViewport && chatLayout === 'split' ? 'stacked' : chatLayout;
+  const effectiveSidebarWidth = isCompactViewport
+    ? Math.min(sidebarWidth, Math.max(260, Math.floor(viewportWidth * 0.82)))
+    : Math.min(sidebarWidth, Math.max(220, Math.floor(viewportWidth * 0.25)));
   const visibleReports = activeDeviceKey
     ? reports.filter((r) => !r.device_key || r.device_key === activeDeviceKey)
     : reports;
@@ -276,12 +291,16 @@ function AppContent({
         selectedCount={selectedReportIds.length}
         chatLayout={chatLayout}
         onSelectChatLayout={handleSelectChatLayout}
+        showSidebarToggle={showSidebar}
+        sidebarOpen={!sidebarCollapsed}
+        onToggleSidebar={handleToggleSidebarCollapse}
+        isCompactViewport={isCompactViewport}
       />
 
       {/* Main Container */}
       <div className="flex flex-1 overflow-hidden relative">
-        {/* Hover activation strip on left edge when collapsed */}
-        {showSidebar && sidebarCollapsed && (
+        {/* Hover activation strip on left edge when collapsed (Desktop) */}
+        {showSidebar && sidebarCollapsed && !isCompactViewport && (
           <div
             className="absolute left-0 top-0 bottom-0 w-3 z-30 group cursor-pointer flex items-center justify-center hover:bg-sky-500/10 transition-colors"
             onMouseEnter={() => {
@@ -294,29 +313,40 @@ function AppContent({
           </div>
         )}
 
-        {/* Sidebar (shown in Single Report and Merged & Compare views) */}
-        {showSidebar && !sidebarCollapsed && (
-          <Sidebar
-            reports={visibleReports}
-            selectedReportId={selectedReportId}
-            onSelectReport={(id) => {
-              setSelectedReportId(id);
-              if (workspaceView !== 'single' && workspaceView !== 'compare') {
-                setWorkspaceView('single');
-              }
-            }}
-            onDeleteReport={handleDeleteReport}
-            isComparativeMode={workspaceView === 'compare'}
-            selectedReportIds={selectedReportIds}
-            onToggleReportSelection={handleToggleReportSelection}
-            width={sidebarWidth}
-            onResize={handleSidebarResize}
-            onToggleCollapse={handleToggleSidebarCollapse}
+        {/* Sidebar (Docked on >= 1024px, Overlay Drawer on < 1024px) */}
+        {showSidebar && !sidebarCollapsed && isCompactViewport && (
+          <div
+            className="absolute inset-0 z-30 bg-slate-950/60 backdrop-blur-[1px]"
+            onClick={handleToggleSidebarCollapse}
           />
         )}
+        {showSidebar && !sidebarCollapsed && (
+          <div className={isCompactViewport ? 'absolute inset-y-0 left-0 z-40 shadow-2xl flex' : 'flex shrink-0 h-full'}>
+            <Sidebar
+              reports={visibleReports}
+              selectedReportId={selectedReportId}
+              onSelectReport={(id) => {
+                setSelectedReportId(id);
+                if (workspaceView !== 'single' && workspaceView !== 'compare') {
+                  setWorkspaceView('single');
+                }
+                if (isCompactViewport) {
+                  handleToggleSidebarCollapse();
+                }
+              }}
+              onDeleteReport={handleDeleteReport}
+              isComparativeMode={workspaceView === 'compare'}
+              selectedReportIds={selectedReportIds}
+              onToggleReportSelection={handleToggleReportSelection}
+              width={effectiveSidebarWidth}
+              onResize={isCompactViewport ? undefined : handleSidebarResize}
+              onToggleCollapse={handleToggleSidebarCollapse}
+            />
+          </div>
+        )}
 
-        {/* Slide-out peek drawer when collapsed and hovered */}
-        {showSidebar && sidebarCollapsed && isPeeking && (
+        {/* Slide-out peek drawer when collapsed and hovered (Desktop) */}
+        {showSidebar && sidebarCollapsed && isPeeking && !isCompactViewport && (
           <div
             className="absolute left-0 top-0 bottom-0 z-40 shadow-2xl flex"
             onMouseEnter={handleCancelPeekClose}
@@ -330,12 +360,13 @@ function AppContent({
                 if (workspaceView !== 'single' && workspaceView !== 'compare') {
                   setWorkspaceView('single');
                 }
+                setIsPeeking(false);
               }}
               onDeleteReport={handleDeleteReport}
               isComparativeMode={workspaceView === 'compare'}
               selectedReportIds={selectedReportIds}
               onToggleReportSelection={handleToggleReportSelection}
-              width={sidebarWidth}
+              width={effectiveSidebarWidth}
               onResize={handleSidebarResize}
               isPeeking={true}
               onPin={handleToggleSidebarCollapse}
@@ -379,15 +410,15 @@ function AppContent({
               <span className="text-sm">Loading report telemetry...</span>
             </div>
           ) : currentReport ? (
-            chatLayout === 'split' ? (
+            effectiveChatLayout === 'split' ? (
               // Side-by-side Resizable Panels (inner wrapper scrolls independently inside Panel)
               <PanelGroup
                 autoSaveId="battery_oracle_chat_split"
                 direction="horizontal"
                 className="flex-1 w-full h-full"
               >
-                <Panel id="workspace" defaultSize={55} minSize={30}>
-                  <div className="h-full w-full overflow-y-auto p-6">
+                <Panel id="workspace" defaultSize={55} minSize={35}>
+                  <div className="h-full w-full overflow-y-auto p-3 sm:p-4 lg:p-5">
                     <ReportWorkspace
                       report={currentReport}
                       nightStartHour={settings?.night_start_hour}
@@ -409,8 +440,8 @@ function AppContent({
                   </div>
                 </Panel>
                 <PanelResizeHandle className="w-1.5 bg-slate-800 hover:bg-indigo-500 transition-colors cursor-col-resize" />
-                <Panel id="chat" defaultSize={45} minSize={25}>
-                  <div className="p-3 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
+                <Panel id="chat" defaultSize={45} minSize={28}>
+                  <div className="p-2.5 sm:p-3 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
                     <InteractiveInvestigationPanel
                       reportId={currentReport.id}
                       reportName={currentReport.custom_name || currentReport.filename}
@@ -438,7 +469,7 @@ function AppContent({
                   </div>
                 </Panel>
               </PanelGroup>
-            ) : chatLayout === 'stacked' ? (
+            ) : effectiveChatLayout === 'stacked' ? (
               // Stacked Top / Bottom Resizable Panels
               <PanelGroup
                 autoSaveId="battery_oracle_chat_stacked"
@@ -446,7 +477,7 @@ function AppContent({
                 className="flex-1 w-full h-full"
               >
                 <Panel id="workspace" defaultSize={60} minSize={30}>
-                  <div className="h-full w-full overflow-y-auto p-6">
+                  <div className="h-full w-full overflow-y-auto p-3 sm:p-4 lg:p-5">
                     <ReportWorkspace
                       report={currentReport}
                       nightStartHour={settings?.night_start_hour}
@@ -498,8 +529,8 @@ function AppContent({
                 </Panel>
               </PanelGroup>
             ) : (
-              // Floating / Full View
-              <div className="flex-1 overflow-y-auto p-6">
+              // Floating / Hidden Full View
+              <div className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5">
                 <ReportWorkspace
                   report={currentReport}
                   nightStartHour={settings?.night_start_hour}

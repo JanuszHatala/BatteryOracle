@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.16 - 2026-12-05
+
+### Improvements & Fixes
+- **Responsive Top Bar:** Reworked the top navigation bar so workspace tabs wrap cleanly below extra-large screens and the Upload, Theme, and Settings buttons are never clipped off-screen.
+- **Responsive Multi-Pane & Sidebar Layout:** On narrower screens, the reports list now opens as a slide-over drawer instead of squeezing the workspace, the Advisor automatically stacks below the telemetry pane, and all KPI cards, scope selectors, and charts adapt cleanly to their own pane width.
+- **Advisor Toolbar & Artifact Card Polish:** Fixed the overlapping bottom toolbar in the Device Advisor so action pills wrap and collapse gracefully without colliding with `Re-run Report` or `Send`, and redesigned the inline `Open in Canvas` card with cleaner 3-row spacing and non-wrapping model badges.
+
+---
+
 ## Version 2.0.15 - 2026-12-05
 
 ### New Features

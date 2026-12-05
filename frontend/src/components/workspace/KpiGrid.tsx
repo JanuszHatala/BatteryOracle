@@ -23,9 +23,9 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
   const totalDrainPct = kpis.drop_pct ?? 0;
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+    <div className="grid grid-cols-1 @[290px]:grid-cols-2 @[520px]:grid-cols-3 @[780px]:grid-cols-5 gap-2.5 @[600px]:gap-3">
       {/* KPI 1: Drain Rate */}
-      <Card className="p-3.5 flex flex-col justify-between">
+      <Card className="p-3.5 flex flex-col justify-between min-w-0">
         <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
           <span className="font-medium">Drain Rate</span>
           <Zap className="w-3.5 h-3.5 text-amber-400" />
@@ -44,7 +44,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
       </Card>
 
       {/* KPI 2: Total Drain */}
-      <Card className="p-3.5 flex flex-col justify-between">
+      <Card className="p-3.5 flex flex-col justify-between min-w-0">
         <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
           <span className="font-medium">Total Drain</span>
           <Battery className="w-3.5 h-3.5 text-emerald-400" />
@@ -61,7 +61,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
       </Card>
 
       {/* KPI 3: Observed Time */}
-      <Card className="p-3.5 flex flex-col justify-between">
+      <Card className="p-3.5 flex flex-col justify-between min-w-0">
         <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
           <span className="font-medium">Observed Time</span>
           <Clock className="w-3.5 h-3.5 text-blue-400" />
@@ -78,7 +78,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
       </Card>
 
       {/* KPI 4: Time Boundaries */}
-      <Card className="p-3.5 flex flex-col justify-between">
+      <Card className="p-3.5 flex flex-col justify-between min-w-0">
         <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
           <span className="font-medium">Clamp Window</span>
           <ShieldAlert className="w-3.5 h-3.5 text-purple-400" />
@@ -96,7 +96,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
       </Card>
 
       {/* KPI 5: Top Offender */}
-      <Card className="p-3.5 flex flex-col justify-between col-span-2 sm:col-span-1">
+      <Card className="p-3.5 flex flex-col justify-between min-w-0 @[290px]:col-span-2 @[520px]:col-span-1">
         <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
           <span className="font-medium">Top Offender</span>
           <Cpu className="w-3.5 h-3.5 text-rose-400" />
