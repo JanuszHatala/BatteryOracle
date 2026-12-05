@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.18 - 2026-12-05
+
+### Improvements & Fixes
+- **Canvas Report Card Polish:** Moved the model badge into the top bar of inline Canvas report cards alongside the version and timestamp, giving the report title full width on both wide and narrow panels.
+- **Single-Row Advisor Toolbar:** Fixed the bottom Advisor composer toolbar so action icons, `Re-run`, and `Send` always stay aligned on a single clean row, smoothly collapsing secondary tools into `More` as the panel narrows.
+
+---
+
 ## Version 2.0.17 - 2026-12-05
 
 ### New Features

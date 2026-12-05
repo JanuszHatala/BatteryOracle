@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.18] - 2026-12-05
+- **Artifact Card & Single-Row Bottom Toolbar (`InteractiveInvestigationPanel.tsx`):** Moved the model pill into Row 1 of inline Canvas report cards with full-width Row 2 title, and enforced a single-row `flex-nowrap` bottom composer toolbar using progressive `@container` disclosure (`@[310px]`..`@[840px]`) into the `More` menu so `Re-run` and `Send` stay aligned at all widths.
+
 ## [2.0.17] - 2026-12-05
 - **Report & Artifact Management (`db.py`, `schemas.py`, `api_server.py`, `client.ts`, `Sidebar.tsx`, `EditReportModal.tsx`, `App.tsx`, `DiagnosisCard.tsx`, `ReportWorkspace.tsx`, `InteractiveInvestigationPanel.tsx`, `ReportCanvas.tsx`):** Added `PUT /api/v1/artifacts/{artifact_id}` (`update_report_artifact_title`), inline bugreport Edit (`Pencil`) button in `Sidebar.tsx`, and inline version title Rename + Delete controls in `DiagnosisCard.tsx`, the Artifacts Library drawer, and `ReportCanvas.tsx` (without altering read-only AI report content).
 
