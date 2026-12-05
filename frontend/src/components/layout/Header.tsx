@@ -87,7 +87,10 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shadow-sm shadow-emerald-950 shrink-0">
           <Zap className="w-4 h-4" />
         </div>
-        <div className="flex items-center gap-1.5">
+        <div
+          title={`BatteryOracle v${__APP_VERSION__}`}
+          className="flex items-center gap-1.5"
+        >
           <span className="font-bold text-slate-100 text-sm tracking-tight hidden sm:inline">BatteryOracle</span>
           <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/60">{__APP_VERSION__}</span>
         </div>
@@ -125,20 +128,26 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: Device Selector + Engine Status Pill + Chat Layout + Upload + Settings */}
       <div className="order-2 xl:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {devices.length > 0 && onSelectDevice && (
-          <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-0.5 shrink-0" title="Active Android device (isolated reports, Advisor, Brain & experiments)">
-            <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <Select
-              value={activeDeviceKey || devices[0]?.device_key || ''}
-              onChange={(val) => onSelectDevice(val)}
-              options={devices.map((d) => ({
-                value: d.device_key,
-                label: `${d.display_name} (${d.report_count})`
-              }))}
-              className="border-0 bg-transparent text-xs font-medium text-slate-200 py-0.5 pl-1 pr-5 min-w-[96px] max-w-[140px] sm:max-w-[175px]"
-            />
-          </div>
-        )}
+        {devices.length > 0 && onSelectDevice && (() => {
+          const currentDev = devices.find((d) => d.device_key === activeDeviceKey) || devices[0];
+          const devTitle = currentDev
+            ? `Active Device: ${currentDev.display_name} (${currentDev.report_count} reports) — isolated Advisor, Brain & experiments`
+            : 'Active Android device (isolated reports, Advisor, Brain & experiments)';
+          return (
+            <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-0.5 shrink-0" title={devTitle}>
+              <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <Select
+                value={activeDeviceKey || devices[0]?.device_key || ''}
+                onChange={(val) => onSelectDevice(val)}
+                options={devices.map((d) => ({
+                  value: d.device_key,
+                  label: `${d.display_name} (${d.report_count})`
+                }))}
+                className="border-0 bg-transparent text-xs font-medium text-slate-200 py-0.5 pl-1 pr-5 min-w-[96px] max-w-[140px] sm:max-w-[175px]"
+              />
+            </div>
+          );
+        })()}
         {settings && (
           <button
             onClick={onOpenSettings}
@@ -226,6 +235,7 @@ export const Header: React.FC<HeaderProps> = ({
           variant="primary"
           size="sm"
           onClick={onOpenUpload}
+          title="Upload Android Bugreport"
           className="text-xs bg-emerald-600 hover:bg-emerald-500 px-2 sm:px-2.5 shrink-0"
         >
           <Upload className="w-3.5 h-3.5" />

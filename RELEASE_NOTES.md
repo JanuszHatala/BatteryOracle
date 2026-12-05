@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.20 - 2026-12-05
+
+### Improvements & Fixes
+- **Stable Canvas Card Header:** Fixed the inline Canvas report card header so the version, model badge, timestamp, and Canvas button stay locked on a single stable line across all panel widths without the date jumping underneath. At very narrow widths, the model badge truncates smoothly and the timestamp condenses into a clock icon.
+- **Full Hover Tooltips Across Responsive Views:** Added native hover tooltips across condensed, truncated, and icon-only controls throughout the workspace (including Canvas cards, Advisor toolbar buttons and hints, top header controls, KPI cards, Standby Forensics metrics, scope pills, diagnostic toggles, and chart headers) so full labels, timestamps, and values are always visible on hover.
+
+---
+
 ## Version 2.0.19 - 2026-12-05
 
 ### Improvements

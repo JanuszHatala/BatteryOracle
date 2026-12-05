@@ -1,6 +1,6 @@
 # BatteryOracle Knowledge Base
 
-- **Current Version:** `2.0.19` (Port `8088`)
+- **Current Version:** `2.0.20` (Port `8088`)
 - **Platform / Stack:** Python 3.10-3.14 (FastAPI, Uvicorn, Pydantic v2, SQLite3, Pandas, LiteLLM, `ddgs`) + React 19 (TypeScript, Vite 6, Tailwind CSS v4, Recharts, `react-resizable-panels`) + multi-stage Docker (`linux/amd64`, `linux/arm64`)
 - **Repository Rules:** [AGENTS.md](../../AGENTS.md), [git-workflow.md](../../.agents/rules/git-workflow.md), [knowledge-base.md](../../.agents/rules/knowledge-base.md)
 

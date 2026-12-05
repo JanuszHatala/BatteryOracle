@@ -53,7 +53,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
     <Card className="p-4 flex flex-col h-[340px] min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h3 className="text-sm font-semibold text-slate-200 truncate">Top Energy Drainers (mAh)</h3>
+          <h3 title="Top Energy Drainers (mAh)" className="text-sm font-semibold text-slate-200 truncate">Top Energy Drainers (mAh)</h3>
           <span className="text-xs text-slate-500 shrink-0">({topItems.length})</span>
         </div>
 
@@ -62,6 +62,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
           <button
             type="button"
             onClick={() => setChartType('bar')}
+            title="Bar Chart view"
             className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
               chartType === 'bar'
                 ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'
@@ -74,6 +75,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers 
           <button
             type="button"
             onClick={() => setChartType('pie')}
+            title="Pie Chart view"
             className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
               chartType === 'pie'
                 ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'

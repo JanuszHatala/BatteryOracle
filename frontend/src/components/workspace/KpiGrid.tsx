@@ -54,7 +54,10 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
             {totalDrainPct.toFixed(1)}
             <span className="text-xs font-normal text-slate-400 ml-1">%</span>
           </div>
-          <div className="mt-1 text-xs text-slate-400 truncate">
+          <div
+            title={`${kpis.start_level}% → ${kpis.end_level}%`}
+            className="mt-1 text-xs text-slate-400 truncate"
+          >
             {kpis.start_level}% → {kpis.end_level}%
           </div>
         </div>
@@ -71,7 +74,10 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
             {durationHours}
             <span className="text-xs font-normal text-slate-400 ml-1">hrs</span>
           </div>
-          <div className="mt-1 text-xs text-slate-400 truncate">
+          <div
+            title={kpis.status || 'Complete timeline'}
+            className="mt-1 text-xs text-slate-400 truncate"
+          >
             {kpis.status || 'Complete timeline'}
           </div>
         </div>
@@ -84,12 +90,18 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
           <ShieldAlert className="w-3.5 h-3.5 text-purple-400" />
         </div>
         <div>
-          <div className="text-sm font-semibold text-slate-200 truncate">
+          <div
+            title={`${kpis.start_time ? formatLocalTime(kpis.start_time) : '00:00'} → ${kpis.end_time ? formatLocalTime(kpis.end_time) : '00:00'}`}
+            className="text-sm font-semibold text-slate-200 truncate"
+          >
             {kpis.start_time ? formatLocalTime(kpis.start_time) : '00:00'}
             <span className="mx-1 text-slate-500">→</span>
             {kpis.end_time ? formatLocalTime(kpis.end_time) : '00:00'}
           </div>
-          <div className="mt-1 text-xs text-slate-400 truncate">
+          <div
+            title={kpis.start_time ? formatLocalDate(kpis.start_time) : undefined}
+            className="mt-1 text-xs text-slate-400 truncate"
+          >
             {kpis.start_time ? formatLocalDate(kpis.start_time) : ''}
           </div>
         </div>
@@ -105,7 +117,10 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
           <div className="text-sm font-bold text-slate-100 truncate" title={topConsumer?.component ?? 'None'}>
             {topConsumer ? topConsumer.component : 'None detected'}
           </div>
-          <div className="mt-1 text-xs text-slate-400">
+          <div
+            title={topConsumer ? `${Math.round(topConsumer.mah)} mAh` : 'No drain data'}
+            className="mt-1 text-xs text-slate-400 truncate"
+          >
             {topConsumer ? `${Math.round(topConsumer.mah)} mAh` : 'No drain data'}
           </div>
         </div>

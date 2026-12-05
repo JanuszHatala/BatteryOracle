@@ -330,7 +330,14 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         telemetry.window_forensics.wifi_unattributed_pct != null
       ) && (
         <div className="grid grid-cols-1 @[380px]:grid-cols-2 @[760px]:grid-cols-4 gap-2.5">
-          <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2">
+          <div
+            className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2"
+            title={
+              telemetry.window_forensics.cpu_awake_pct != null
+                ? `CPU Awake: ${telemetry.window_forensics.cpu_awake_pct}% (${((telemetry.window_forensics.cpu_awake_minutes ?? 0) / 60).toFixed(1)} hrs / ${telemetry.window_forensics.cpu_awake_minutes ?? 0} mins)`
+                : 'CPU Awake: N/A'
+            }
+          >
             <div className="flex items-center gap-2 min-w-0">
               <Activity className={`w-3.5 h-3.5 shrink-0 ${
                 (telemetry.window_forensics.cpu_awake_pct ?? 0) > 25 && (scope === 'night' || scope === 'screen_off')
@@ -417,7 +424,14 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2">
+          <div
+            className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center justify-between gap-2"
+            title={
+              telemetry.window_forensics.wifi_unattributed_pct != null
+                ? `Unattributed Wi-Fi wakes (empty [] bracket): ${telemetry.window_forensics.wifi_unattributed_pct}% (${telemetry.window_forensics.wifi_unattributed_count?.toLocaleString()} wakes)`
+                : 'Unattributed Wi-Fi: N/A'
+            }
+          >
             <div className="flex items-center gap-2 min-w-0">
               <Wifi className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <div className="min-w-0">

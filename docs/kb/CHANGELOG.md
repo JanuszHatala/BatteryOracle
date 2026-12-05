@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.20] - 2026-12-05
+- **Stable Artifact Card Row 1 & Responsive Tooltips (`InteractiveInvestigationPanel.tsx`, `Header.tsx`, `KpiGrid.tsx`, `ReportWorkspace.tsx`, `ScopeSelector.tsx`, `DiagnosisCard.tsx`, `DischargeChart.tsx`, `TopConsumersChart.tsx`):** Enforced `flex-nowrap` on inline Canvas artifact card Row 1 with `min-w-0 truncate` on the model badge, a `@[330px]` clock icon fallback for timestamps, and `@[480px]` `Open in Canvas` expansion so the timestamp never wraps underneath. Added comprehensive `title` hover tooltips across all truncated, shortened, or icon-only responsive controls.
+
 ## [2.0.19] - 2026-12-05
 - **Single-Line Composer Footer Hints (`InteractiveInvestigationPanel.tsx`):** Enforced `flex-nowrap` and responsive `@[280px]` / `@[440px]` compact labels on the Enter-mode toggle and `/compact` hint so the footer stays on one line at narrow panel widths.
 

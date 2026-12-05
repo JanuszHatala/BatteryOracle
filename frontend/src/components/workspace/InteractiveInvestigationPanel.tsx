@@ -56,7 +56,8 @@ import {
   Plus,
   Archive,
   Play,
-  Terminal
+  Terminal,
+  Clock
 } from 'lucide-react';
 
 type ActivePanel = null | 'models' | 'artifacts' | 'tools' | 'brain' | 'context' | 'experiments' | 'adb';
@@ -1661,7 +1662,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex items-center gap-1.5 @[400px]:gap-2 min-w-0">
           <Bot className="w-4 h-4 text-indigo-400 shrink-0" />
-          <span className="hidden @[320px]:inline font-semibold text-sm text-slate-100 truncate">Device Advisor</span>
+          <span
+            title="Device Advisor"
+            className="hidden @[320px]:inline font-semibold text-sm text-slate-100 truncate"
+          >
+            Device Advisor
+          </span>
           <span
             title={`Focused on ${reportName || `Report #${reportId}`} (${SCOPE_LABELS[scope] || scope})${hasArchive ? ' · Raw dumpsys archive available' : ' · DB telemetry only'}`}
             className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium shrink-0 inline-flex items-center gap-1.5"
@@ -1832,22 +1838,31 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   {renderActivityAccordion(`msg-${idx}`, artSteps)}
                   <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
                     {/* Row 1: Status + Version + Model + Timestamp on left, Open in Canvas + Remove on right */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 flex-nowrap min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                         <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold shrink-0">
+                        <span
+                          title={`Report Version ${msg.version || 1}`}
+                          className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold shrink-0"
+                        >
                           v{msg.version || 1}
                         </span>
                         {msg.model && (
                           <span
                             title={msg.provider ? `${msg.provider}: ${msg.model}` : msg.model}
-                            className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 truncate max-w-[120px] @[420px]:max-w-[180px]"
+                            className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800 min-w-0 truncate max-w-[180px]"
                           >
                             {formatShortModel(msg.model)}
                           </span>
                         )}
                         {msg.created_at && (
-                          <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">{formatDateTime(msg.created_at)}</span>
+                          <span
+                            title={`Generated: ${formatDateTime(msg.created_at, { includeYear: true })}`}
+                            className="text-[11px] text-slate-400 whitespace-nowrap shrink-0 inline-flex items-center"
+                          >
+                            <span className="hidden @[330px]:inline">{formatDateTime(msg.created_at)}</span>
+                            <Clock className="w-3 h-3 inline @[330px]:hidden" />
+                          </span>
                         )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -1855,12 +1870,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                           variant="primary"
                           size="sm"
                           onClick={() => handleOpenArtifactById(msg.artifact_id)}
-                          title="Open in Canvas"
+                          title={`Open Report v${msg.version || 1} in Canvas`}
                           className="h-7 px-2 @[380px]:px-2.5 text-xs whitespace-nowrap"
                         >
                           <ExternalLink className="w-3.5 h-3.5 @[320px]:mr-1 shrink-0" />
-                          <span className="hidden @[420px]:inline">Open in Canvas</span>
-                          <span className="hidden @[320px]:inline @[420px]:hidden">Canvas</span>
+                          <span className="hidden @[480px]:inline">Open in Canvas</span>
+                          <span className="hidden @[320px]:inline @[480px]:hidden">Canvas</span>
                         </Button>
                         <button
                           type="button"
@@ -1875,13 +1890,19 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     </div>
 
                     {/* Row 2: Full-Width Title */}
-                    <div className="text-sm font-semibold text-slate-100 leading-snug line-clamp-2">
+                    <div
+                      title={msg.title || 'Battery Diagnostic Report'}
+                      className="text-sm font-semibold text-slate-100 leading-snug line-clamp-2"
+                    >
                       {msg.title || 'Battery Diagnostic Report'}
                     </div>
 
                     {/* Row 3: Full-Width Snippet */}
                     {msg.summary_snippet && (
-                      <p className="text-xs text-slate-300/90 line-clamp-2 leading-relaxed">
+                      <p
+                        title={msg.summary_snippet}
+                        className="text-xs text-slate-300/90 line-clamp-2 leading-relaxed"
+                      >
                         {msg.summary_snippet}
                       </p>
                     )}
@@ -2537,15 +2558,20 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
+                              <span title={art.title} className="text-xs font-medium text-slate-100 truncate">{art.title}</span>
                             )}
                           </div>
                           {art.summary_snippet && (
-                            <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
+                            <p title={art.summary_snippet} className="text-[11px] text-slate-400 mt-1 line-clamp-1">{art.summary_snippet}</p>
                           )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <span className="text-[11px] text-slate-500 mr-1">{formatDateTime(art.created_at)}</span>
+                          <span
+                            title={`Generated: ${formatDateTime(art.created_at, { includeYear: true })}`}
+                            className="text-[11px] text-slate-500 mr-1 whitespace-nowrap"
+                          >
+                            {formatDateTime(art.created_at)}
+                          </span>
                           <button
                             type="button"
                             onClick={() => {
@@ -3254,12 +3280,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             )}
             {latestScopeArtifact && (
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 min-w-0">
-                <span className="truncate min-w-0">
+                <span
+                  title={`Conversing about Report v${latestScopeArtifact.version} (${latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})`}
+                  className="truncate min-w-0"
+                >
                   Conversing about <strong className="text-indigo-300">v{latestScopeArtifact.version}</strong> ({latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})
                 </span>
                 <button
                   type="button"
                   onClick={() => setCanvasArtifact(latestScopeArtifact)}
+                  title={`Open Report v${latestScopeArtifact.version} in Canvas`}
                   className="text-indigo-400 hover:text-indigo-300 underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Open v{latestScopeArtifact.version} in Canvas
@@ -3345,7 +3375,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   {effectiveEnterMode === 'send' ? 'Enter: Send' : 'Ctrl+Enter: Send'}
                 </span>
               </button>
-              <span className="text-slate-500 whitespace-nowrap shrink-0">
+              <span
+                title="Markdown formatting & /compact command supported"
+                className="text-slate-500 whitespace-nowrap shrink-0"
+              >
                 <span className="hidden @[440px]:inline">Markdown & /compact supported</span>
                 <span className="hidden @[280px]:inline @[440px]:hidden">MD · /compact</span>
               </span>

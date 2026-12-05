@@ -240,7 +240,7 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
   return (
     <Card className="p-4 flex flex-col h-[340px] min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 min-h-7">
-        <h3 className="text-sm font-semibold text-slate-200 truncate min-w-0">{title}</h3>
+        <h3 title={title} className="text-sm font-semibold text-slate-200 truncate min-w-0">{title}</h3>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 shrink-0">
           <span className="flex items-center gap-1.5 text-[11px] text-slate-300">
             <span className="w-2.5 h-0.5 bg-indigo-400 inline-block rounded" />
@@ -249,7 +249,9 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
 
           {/* Screen Off mode controls */}
           {isScreenOffMode ? (
-            <label className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
+            <label
+              title="Toggle Screen-Off window shading"
+              className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
               showScreenOffShading
                 ? 'bg-sky-950/40 border-sky-500/50 text-sky-200 font-medium'
                 : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-300'
@@ -268,7 +270,9 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
               <span>Screen-Off Shading</span>
             </label>
           ) : isCustomMode && customWindowBoundsMs ? (
-            <label className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
+            <label
+              title={`Toggle Custom Window shading (${customWindowBoundsMs.startHhmm}–${customWindowBoundsMs.endHhmm})`}
+              className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
               showCustomWindowShading
                 ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200 font-medium'
                 : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-300'
@@ -288,7 +292,9 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
             </label>
           ) : !hideNightShadingToggle ? (
             /* Night shading toggle for Full Timeline and Custom Window */
-            <label className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
+            <label
+              title={`Toggle Night Window shading (${nightHoursText})`}
+              className={`flex items-center gap-1.5 cursor-pointer select-none transition-colors border px-2 py-0.5 rounded-md text-[11px] ${
               showNightShading
                 ? 'bg-indigo-950/40 border-indigo-500/50 text-indigo-200 font-medium'
                 : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-slate-300'

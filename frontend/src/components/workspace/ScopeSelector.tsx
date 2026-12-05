@@ -197,6 +197,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
               key={scope.id}
               onClick={() => onSelectScope(scope.id)}
               disabled={isLoading}
+              title={`${scope.label}: ${scope.detail}`}
               className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs @[480px]:text-sm font-medium transition-all text-left border min-w-0 ${
                 isActive
                   ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200 shadow-sm shadow-indigo-500/10'

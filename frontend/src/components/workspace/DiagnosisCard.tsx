@@ -155,8 +155,11 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
           <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
-          <h3 className="text-sm font-semibold text-slate-100 truncate">AI Diagnostic Summary</h3>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium whitespace-nowrap shrink-0">
+          <h3 title="AI Diagnostic Summary" className="text-sm font-semibold text-slate-100 truncate">AI Diagnostic Summary</h3>
+          <span
+            title={`Active Scope: ${scopeLabel}`}
+            className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium whitespace-nowrap shrink-0"
+          >
             {scopeLabel}
           </span>
         </div>
@@ -210,6 +213,7 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('one_shot')}
+            title={`View One-Shot Diagnostic Reports (${oneShotVersions.length})`}
             className={`px-2.5 py-1 rounded-md font-medium transition inline-flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'one_shot'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -227,6 +231,7 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
           <button
             type="button"
             onClick={() => setViewMode('interactive')}
+            title={`View Interactive Agent Reports (${agentVersions.length})`}
             className={`px-2.5 py-1 rounded-md font-medium transition inline-flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'interactive'
                 ? 'bg-emerald-600 text-white shadow-sm'
