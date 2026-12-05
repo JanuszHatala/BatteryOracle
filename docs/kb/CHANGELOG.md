@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.11] - 2026-12-05
+- **Stats Reset Warning Date (`parser.py`, `tests/test_parser.py`):** Formatted `stats_start_dt` as `Mon D, HH:MM` (e.g. `Dec 4, 13:40`) in `evaluate_stats_coverage` `ui_warning` so the Post-Charge Stats Reset banner displays both date and time.
+
 ## [2.0.10] - 2026-12-04
 - **Compact Responsive Summary Header (`DiagnosisCard.tsx`):** Added `@container` query layout and collapsed the AI Diagnostic Summary header into a single non-wrapping row with responsive `@[480px]` / `@[520px]` / `@[640px]` / `@[740px]` labels.
 - **Prompt & Memory Tightening (`llm_manager.py`, `agent_service.py`):** Reinforced skipping UI/ADB restrictions for already-restricted or absent apps in `single_diagnosis`, and required `synthesize_report` / `memory_updates` to cross-check `Radio & Multicast States` before recording user-claimed radio states.

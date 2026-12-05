@@ -354,6 +354,7 @@ def test_batterystats_extras_rollups_and_stats_coverage(tmp_path):
     assert cov["stats_reset_detected"] is True
     assert cov["accounting_gap"] is True
     assert "reset" in cov["warning_message"].lower()
+    assert "Dec 3, 10:41" in cov["warning_message"]
     assert "Do NOT attribute" not in cov["warning_message"]
     assert "Do NOT attribute" in cov["llm_warning_message"]
 

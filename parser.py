@@ -1833,17 +1833,20 @@ def evaluate_stats_coverage(
     ui_warning: Optional[str] = None
     llm_warning: Optional[str] = None
     if stats_reset_detected and stats_start_str:
-        reset_hhmm = stats_start_str[11:16] if len(stats_start_str) >= 16 else stats_start_str
+        if stats_start_dt is not None:
+            reset_label = f"{stats_start_dt.strftime('%b')} {stats_start_dt.day}, {stats_start_dt.strftime('%H:%M')}"
+        else:
+            reset_label = stats_start_str[:16]
         dur_part = stats_dur_str or "partial cycle"
         if actual_window_mah is not None:
             ui_warning = (
-                f"Battery summary counters reset at {reset_hhmm} ({dur_part}, ~{round(stats_accounted)} mAh vs "
+                f"Battery summary counters reset at {reset_label} ({dur_part}, ~{round(stats_accounted)} mAh vs "
                 f"~{round(actual_window_mah)} mAh actual drop). Top Consumers chart reflects post-charge activity; "
                 f"Standby Forensics below shows the full window."
             )
         else:
             ui_warning = (
-                f"Battery summary counters reset at {reset_hhmm} ({dur_part}). "
+                f"Battery summary counters reset at {reset_label} ({dur_part}). "
                 f"Top Consumers chart reflects post-charge activity; Standby Forensics below shows the full window."
             )
         llm_parts = [

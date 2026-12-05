@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.11 - 2026-12-05
+
+### Improvements
+- **Date in Stats Reset Banner:** Added the reset date alongside the time (for example, `Dec 4, 13:40`) in the Post-Charge Stats Reset warning banner so multi-day captures are immediately unambiguous.
+
+---
+
 ## Version 2.0.10 - 2026-12-04
 
 ### Improvements
