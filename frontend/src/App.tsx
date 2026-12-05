@@ -355,6 +355,7 @@ function AppContent({
                         setCustomEnd(e);
                       }}
                       onOpenInCanvas={handleOpenInCanvas}
+                      artifactRefreshNonce={artifactRefreshNonce}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         setArtifactRefreshNonce((n) => n + 1);
@@ -381,6 +382,7 @@ function AppContent({
                       onInspectBrain={handleInspectBrain}
                       onCompleted={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
+                        setArtifactRefreshNonce((n) => n + 1);
                         loadData();
                       }}
                       onClose={() => handleSelectChatLayout('hidden')}
@@ -408,6 +410,7 @@ function AppContent({
                         setCustomEnd(e);
                       }}
                       onOpenInCanvas={handleOpenInCanvas}
+                      artifactRefreshNonce={artifactRefreshNonce}
                       onRefreshReport={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         setArtifactRefreshNonce((n) => n + 1);
@@ -434,6 +437,7 @@ function AppContent({
                       onInspectBrain={handleInspectBrain}
                       onCompleted={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
+                        setArtifactRefreshNonce((n) => n + 1);
                         loadData();
                       }}
                       onClose={() => handleSelectChatLayout('hidden')}
@@ -455,6 +459,7 @@ function AppContent({
                     setCustomEnd(e);
                   }}
                   onOpenInCanvas={handleOpenInCanvas}
+                  artifactRefreshNonce={artifactRefreshNonce}
                   onRefreshReport={() => {
                     if (selectedReportId) loadReportDetail(selectedReportId, true);
                     setArtifactRefreshNonce((n) => n + 1);

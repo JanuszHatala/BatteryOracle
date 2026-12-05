@@ -529,6 +529,10 @@ def _format_forensics_for_llm(
             for lh in locks_held[:6]
         )
         out.append(f"• Active Wi-Fi Multicast Lock Holders (dumpsys wifi): {holders_str}")
+        if (rollup_summary.get("wifi_multicast_pct") or 0.0) >= 25.0:
+            out.append(
+                "  (Note: If a multicast lock holder is already restricted in AppOps, RUN_IN_BACKGROUND ignore does not release an already-held WifiManager.MulticastLock; recommend force-stopping the app via Settings or 'adb shell am force-stop <package>' to release the lock, disabling in-app LAN discovery/autostart, or removing the app if unused.)"
+            )
     wlan_rx = mc_for.get("wlan_wake_reasons") or {}
     if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
         out.append(

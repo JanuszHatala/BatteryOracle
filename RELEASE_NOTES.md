@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.13 - 2026-12-05
+
+### New & Improved
+- **Separated One-Shot & Agent Summary Views:** The Diagnostic Summary panel now defaults strictly to One-Shot reports, lets you switch to preview Interactive Agent reports on demand, and includes an inline version selector so you can browse any report version without opening Canvas.
+- **Scope-Aware Agent Run Actions:** Switching to a scope without an Interactive Agent report now displays an unmistakable one-click Run Agent banner for that scope, and replaces the ambiguous Revise button with clear Run or Re-run Report labels.
+- **Leaked Multicast-Lock Force-Stop Guidance:** Added targeted remediation guidance when an already-restricted app holds a persistent Wi-Fi Multicast Lock.
+
+---
+
 ## Version 2.0.12 - 2026-12-05
 
 ### New & Improved

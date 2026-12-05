@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.13] - 2026-12-05
+- **Separated Summary Views & Inline Version Picker (`App.tsx`, `ReportWorkspace.tsx`, `DiagnosisCard.tsx`):** Passed `artifactRefreshNonce` and `artifacts` into `ReportWorkspace` / `DiagnosisCard`, added a `One-Shot | Agent` segmented switcher (defaulting strictly to `One-Shot` on load and scope/report switches), and added an inline `<Select>` version picker for browsing all versions in the active mode and scope.
+- **Scope-Aware Agent Actions (`InteractiveInvestigationPanel.tsx`):** Added an inline `Run Agent (<Scope>)` banner when no `interactive` artifact exists for the active scope, and replaced the `Revise` button label with context-aware `Run (<Scope>)` / `Re-run Report`.
+- **Leaked Multicast-Lock Remediation (`telemetry_service.py`, `tests/test_telemetry_service.py`):** Added `am force-stop` / LAN-discovery guidance in `_format_forensics_for_llm` when `wifi_multicast_pct >= 25` and active `locks_held` are present.
+
 ## [2.0.12] - 2026-12-05
 - **Wi-Fi Multicast Lock & WLAN RX Forensics (`parser.py`, `telemetry_service.py`, `backfill_reports.py`, `ReportWorkspace.tsx`):** Extended `extract_batterystats_extras(..., uid_map=...)` to parse `Dump of WifiMulticastLockManager` (`locks_held`, `recent_acquisitions`) and `Wlan Wake Reasons` (`total_rx_data_wake`, `rx_broadcast`, `rx_multicast`, `rx_unicast`, `broadcast_multicast_pct`) in `DUMP OF SERVICE wifi`, surfacing them in `window_forensics`, LLM prompts, and Standby Forensics tooltips.
 - **Universal Protected & Unknown Package ADB Guards (`agent_brain.py`, `parser.py`, `telemetry_service.py`, `agent_service.py`):** Added `agent_brain.get_protected_packages` and extended `sanitize_ai_output` to block `RUN_IN_BACKGROUND`/`RUN_ANY_IN_BACKGROUND`/`WAKE_LOCK`/`suspend`/`disable-user` on pinned `monitoring_rule` packages and skip commands targeting packages absent from the report's `uid_map`/`config_snapshot`.

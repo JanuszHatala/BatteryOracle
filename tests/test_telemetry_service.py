@@ -250,3 +250,37 @@ def test_run_single_diagnosis_injects_brain_card(monkeypatch):
     assert "Pinned Monitoring Rules Compliance" in single_prompt
     assert "NEVER recommend `cmd package suspend`" in single_prompt
 
+
+def test_format_forensics_includes_multicast_force_stop_guidance():
+    st = {
+        "wifi_multicast_forensics": {
+            "locks_held": [
+                {"package": "com.example.iot", "friendly": "Example IoT", "tag": "localWifi"}
+            ],
+            "wlan_wake_reasons": {
+                "total_rx_data_wake": 1000,
+                "rx_unicast": 50,
+                "rx_multicast": 150,
+                "rx_broadcast": 800,
+                "broadcast_multicast_pct": 95.0,
+            },
+        }
+    }
+    rollup = {
+        "cpu_awake_minutes": 100.0,
+        "cpu_awake_pct": 40.0,
+        "screen_off_cpu_awake_pct": 38.0,
+        "screen_on_minutes": 5.0,
+        "wifi_wakeups_total": 500,
+        "wifi_wakeups_per_hr": 100.0,
+        "suspend_aborts_total": 50,
+        "cell_high_tx_count": 10,
+        "wifi_multicast_pct": 100.0,
+        "wifi_multicast_minutes": 250.0,
+    }
+    txt = telemetry_service._format_forensics_for_llm(st, rollup, {})
+    assert "Example IoT (com.example.iot, tag=localWifi)" in txt
+    assert "95.0% broadcast/multicast" in txt
+    assert "adb shell am force-stop <package>" in txt
+
+

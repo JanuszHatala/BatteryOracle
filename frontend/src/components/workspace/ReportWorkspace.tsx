@@ -4,7 +4,7 @@ import { KpiGrid } from './KpiGrid';
 import { DischargeChart } from './DischargeChart';
 import { TopConsumersChart } from './TopConsumersChart';
 import { DiagnosisCard } from './DiagnosisCard';
-import { ReportDetail, TelemetryResponse } from '../../types/api';
+import { ReportDetail, TelemetryResponse, ReportArtifact } from '../../types/api';
 import { api } from '../../api/client';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
@@ -45,6 +45,7 @@ interface ReportWorkspaceProps {
   onScopeChange?: (scope: AnalysisScope) => void;
   onCustomWindowChange?: (start?: string, end?: string) => void;
   onOpenInCanvas?: (artifactId?: number | null) => void;
+  artifactRefreshNonce?: number;
 }
 
 export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
@@ -55,7 +56,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   activeScope,
   onScopeChange,
   onCustomWindowChange,
-  onOpenInCanvas
+  onOpenInCanvas,
+  artifactRefreshNonce = 0
 }) => {
   const { showError } = useDialog();
   const { formatDateTime, deviceTimezone } = useTimezone();
@@ -69,12 +71,26 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   const [isLoadingTelemetry, setIsLoadingTelemetry] = useState(false);
   const [isDiagnosing, setIsDiagnosing] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
 
   // Reset custom window state when switching reports
   useEffect(() => {
     setCustomStart(undefined);
     setCustomEnd(undefined);
   }, [report.id]);
+
+  // Fetch versioned artifacts for this report (both One-Shot & Interactive)
+  useEffect(() => {
+    let active = true;
+    api.listReportArtifacts(report.id)
+      .then((res) => {
+        if (active) setArtifacts(res.artifacts || []);
+      })
+      .catch(() => {
+        if (active) setArtifacts([]);
+      });
+    return () => { active = false; };
+  }, [report.id, artifactRefreshNonce]);
 
   useEffect(() => {
     onCustomWindowChange?.(customStart, customEnd);
@@ -433,6 +449,8 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
 
       {/* AI Diagnostic Summary Card */}
       <DiagnosisCard
+        reportId={report.id}
+        artifacts={artifacts}
         diagnosisMarkdown={
           report.analyses?.[scope]?.text ||
           (scope === 'all' ? report.initial_analysis : undefined)

@@ -53,6 +53,13 @@ import {
 
 type ActivePanel = null | 'models' | 'artifacts' | 'tools' | 'brain' | 'context';
 
+const SHORT_SCOPE_LABELS: Record<string, string> = {
+  all: 'Full',
+  night: 'Night',
+  screen_off: 'Screen Off',
+  custom: 'Custom',
+};
+
 const SESSION_PROVIDERS = [
   'Google Gemini',
   'OpenRouter',
@@ -990,9 +997,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   };
 
-  const handleSendFollowup = async (requestNewReport = false) => {
+  const handleSendFollowup = async (requestNewReport = false, explicitMessage?: string) => {
     if (!sessionId) return;
-    const text = followupInput.trim();
+    const text = (explicitMessage ?? followupInput).trim();
     if (!text && !requestNewReport) return;
 
     const cmd = text.toLowerCase();
@@ -1007,8 +1014,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       return;
     }
 
-    const finalMsg = text || 'Please generate an updated, revised diagnostic report version incorporating our discussion.';
-    setFollowupInput('');
+    const defaultReportPrompt = hasAgentForScope
+      ? `Generate an updated, revised diagnostic report version for the ${SCOPE_LABELS[scope] || scope} scope incorporating our discussion.`
+      : `Generate a complete, standalone diagnostic report specifically for the ${SCOPE_LABELS[scope] || scope} scope based on this scope's telemetry and history.`;
+    const finalMsg = text || defaultReportPrompt;
+    if (!explicitMessage) setFollowupInput('');
     setSteps([]);
     setMessages((prev) => [
       ...prev,
@@ -1219,7 +1229,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }, [activePanel, loadBrainSummary, memoryUpdates.length]);
 
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
-  const latestScopeArtifact = scopeArtifacts[0];
+  const agentScopeArtifacts = scopeArtifacts.filter((a) => a.mode === 'interactive');
+  const hasAgentForScope = agentScopeArtifacts.length > 0;
+  const latestScopeArtifact = agentScopeArtifacts[0] || scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
   const renderStepIcon = (kind: InvestigationStep['kind']) => {
@@ -2505,6 +2517,21 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
+            {sessionId && status !== 'running' && !hasAgentForScope && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
+                <span className="truncate">
+                  No Interactive Agent report for <strong>{SCOPE_LABELS[scope] || scope}</strong> yet.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSendFollowup(true)}
+                  className="shrink-0 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Run Agent ({SHORT_SCOPE_LABELS[scope] || scope})</span>
+                </button>
+              </div>
+            )}
             {latestScopeArtifact && (
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>
@@ -2553,11 +2580,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     type="button"
                     onClick={() => handleSendFollowup(true)}
                     disabled={status === 'running'}
-                    title="Ask the agent to generate a new versioned report artifact"
+                    title={
+                      hasAgentForScope
+                        ? `Generate a new Interactive Agent report version for ${SCOPE_LABELS[scope] || scope}`
+                        : `Generate an Interactive Agent report for ${SCOPE_LABELS[scope] || scope}`
+                    }
                     className="h-7 px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center gap-1 transition disabled:opacity-40 cursor-pointer"
                   >
                     <Sparkles className="w-3 h-3 text-indigo-400" />
-                    <span>Revise</span>
+                    <span>{hasAgentForScope ? 'Re-run Report' : `Run (${SHORT_SCOPE_LABELS[scope] || scope})`}</span>
                   </button>
                   <button
                     type="button"
