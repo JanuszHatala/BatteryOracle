@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.12] - 2026-12-05
+- **Wi-Fi Multicast Lock & WLAN RX Forensics (`parser.py`, `telemetry_service.py`, `backfill_reports.py`, `ReportWorkspace.tsx`):** Extended `extract_batterystats_extras(..., uid_map=...)` to parse `Dump of WifiMulticastLockManager` (`locks_held`, `recent_acquisitions`) and `Wlan Wake Reasons` (`total_rx_data_wake`, `rx_broadcast`, `rx_multicast`, `rx_unicast`, `broadcast_multicast_pct`) in `DUMP OF SERVICE wifi`, surfacing them in `window_forensics`, LLM prompts, and Standby Forensics tooltips.
+- **Universal Protected & Unknown Package ADB Guards (`agent_brain.py`, `parser.py`, `telemetry_service.py`, `agent_service.py`):** Added `agent_brain.get_protected_packages` and extended `sanitize_ai_output` to block `RUN_IN_BACKGROUND`/`RUN_ANY_IN_BACKGROUND`/`WAKE_LOCK`/`suspend`/`disable-user` on pinned `monitoring_rule` packages and skip commands targeting packages absent from the report's `uid_map`/`config_snapshot`.
+- **Interactive Completeness Retry & De-Hardcoding (`agent_service.py`, `llm_manager.py`, `agent_brain.py`, `web_search.py`, `AgentBrainPanel.tsx`):** Added a 1-shot retry when `synthesize_report` emits a truncated single-section output, and removed all bugreport/device-specific examples and keyword workarounds across prompts, Brain deduplication, web search mappings, and UI placeholders.
+
 ## [2.0.11] - 2026-12-05
 - **Stats Reset Warning Date (`parser.py`, `tests/test_parser.py`):** Formatted `stats_start_dt` as `Mon D, HH:MM` (e.g. `Dec 4, 13:40`) in `evaluate_stats_coverage` `ui_warning` so the Post-Charge Stats Reset banner displays both date and time.
 

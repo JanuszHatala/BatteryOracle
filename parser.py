@@ -478,7 +478,7 @@ def clean_markdown_breaks(text: str) -> str:
             cleaned.append('\n'.join(proc_lines))
     return ''.join(cleaned)
 
-def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None):
+def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protected_packages=None):
     """Post-process AI-generated markdown text to ensure no bare UIDs remain and no raw HTML breaks disrupt tables.
     Converts any remaining 'App u0a167', '`u0a167`', or bare 'u0a167' to 'Google Play Services (u0a167)'.
     """
@@ -536,37 +536,54 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None):
         # 4. Replace bare u0a167 not preceded by '(' or already inside friendly name
         out = re.sub(rf'(?<!\()\b{re.escape(uid)}\b(?!\))', target, out)
 
-    # 5. Deterministic AppOps safety & redundancy guard (GMS block + already-restricted skip)
+    # 5. Deterministic ADB safety, protection & redundancy guard
     bg_ign = set()
     any_ign = set()
+    known_pkgs = {v for v in uid_map.values() if isinstance(v, str) and "." in v}
     if isinstance(config_snapshot, dict):
         appops = config_snapshot.get("appops") or {}
         bg_ign = set(appops.get("run_in_background_ignore") or [])
         any_ign = set(appops.get("run_any_in_background_ignore") or [])
+        doze_wl = set((config_snapshot.get("doze") or {}).get("whitelist_user_apps") or [])
+        sb_pkgs = set((config_snapshot.get("standby_buckets") or {}).keys())
+        known_pkgs |= bg_ign | any_ign | doze_wl | sb_pkgs
+    protected_set = {p.strip() for p in (protected_packages or []) if isinstance(p, str) and p.strip()}
 
-    appops_cmd_re = re.compile(
-        r'\badb\s+shell\s+cmd\s+appops\s+set\s+([a-zA-Z0-9\._]+)\s+(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND)\s+ignore\b',
+    adb_pkg_re = re.compile(
+        r'\bcmd\s+appops\s+set\s+([a-zA-Z0-9\._]+)\s+(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|WAKE_LOCK)\s+ignore\b'
+        r'|\bcmd\s+package\s+suspend\s+([a-zA-Z0-9\._]+)\b'
+        r'|\bpm\s+disable-user(?:\s+--user\s+\d+)?\s+([a-zA-Z0-9\._]+)\b',
         re.IGNORECASE,
     )
     guarded_lines = []
     for ln in out.splitlines():
-        m_cmd = appops_cmd_re.search(ln)
+        m_cmd = adb_pkg_re.search(ln)
         if m_cmd and not ln.lstrip().startswith("#"):
-            pkg_name, op_name = m_cmd.group(1), m_cmd.group(2).upper()
+            pkg_name = m_cmd.group(1) or m_cmd.group(3) or m_cmd.group(4)
+            op_name = (m_cmd.group(2) or "").upper()
             stripped = ln.strip()
-            if pkg_name == "com.google.android.gms":
-                indent = ln[: len(ln) - len(ln.lstrip())]
+            indent = ln[: len(ln) - len(ln.lstrip())]
+            if pkg_name == "com.google.android.gms" and op_name in ("RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND"):
                 guarded_lines.append(
                     f"{indent}# BLOCKED (unsafe on Google Play Services - breaks FCM push & causes WorkManager retry thrashing): {stripped}"
                 )
                 continue
-            if config_snapshot and (
+            if pkg_name in protected_set:
+                guarded_lines.append(
+                    f"{indent}# BLOCKED (protected by active pinned monitoring rule): {stripped}"
+                )
+                continue
+            if config_snapshot and op_name in ("RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND") and (
                 (op_name == "RUN_IN_BACKGROUND" and pkg_name in (bg_ign | any_ign))
                 or (op_name == "RUN_ANY_IN_BACKGROUND" and pkg_name in any_ign)
             ):
-                indent = ln[: len(ln) - len(ln.lstrip())]
                 guarded_lines.append(
                     f"{indent}# SKIPPED (already restricted in this bugreport config): {stripped}"
+                )
+                continue
+            if len(known_pkgs) >= 5 and "." in pkg_name and pkg_name != "com.google.android.gms" and pkg_name not in known_pkgs:
+                guarded_lines.append(
+                    f"{indent}# SKIPPED (package not found in this bugreport telemetry/config): {stripped}"
                 )
                 continue
         guarded_lines.append(ln)
@@ -703,14 +720,22 @@ def _parse_duration_ms(dur_str: str) -> int:
     return total
 
 
-def extract_batterystats_extras(filepath: str) -> Dict[str, Any]:
-    """Single-pass streaming extractor for stats_cycle, kernel_wakelocks, wakeup_attribution, and daily_stats."""
+def extract_batterystats_extras(filepath: str, uid_map: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Single-pass streaming extractor for stats_cycle, kernel_wakelocks, wakeup_attribution, daily_stats, and wifi multicast forensics."""
     stats_cycle: Dict[str, Any] = {}
     kernel_wakelocks: List[Dict[str, Any]] = []
     wakeup_attr_counts: Dict[str, Dict[str, Any]] = {}
     daily_stats: List[Dict[str, Any]] = []
+    locks_held: List[Dict[str, Any]] = []
+    seen_locks_held = set()
+    mc_acq_by_pkg: Dict[str, Dict[str, Any]] = {}
+    wlan_wake_reasons: Dict[str, Any] = {}
 
+    seen_bs = False
     in_bs = False
+    seen_wifi = False
+    in_wifi = False
+    in_mcast_mgr = False
     in_stats_header = False
     in_kernel_wl = False
     in_wakeup_events = False
@@ -719,16 +744,91 @@ def extract_batterystats_extras(filepath: str) -> Dict[str, Any]:
     kwl_re = re.compile(r'^\s*Kernel Wake lock\s+(.+?):\s+([^(]+?)\s+\((\d+)\s+times\)\s+realtime')
     attr_re = re.compile(r'^\s*Attribution:\s*([A-Za-z0-9_.-]+)\s*\[([^\]]*)\]')
     daily_re = re.compile(r'^\s*Daily from\s+(\S+)\s+to\s+(\S+):')
+    mc_held_re = re.compile(r'Multicaster\{([^\s\}]+)\s+uid=(\d+)\}')
+    mc_acq_re = re.compile(r'uid=(\d+),\s*lockTag=([^,]+),\s*packageName=([^,]+).*?durationMs=(\d+)')
+    wlan_wake_re = re.compile(r'totalRxDataWake\s+(\d+)\s+rxUnicast\s+(\d+)\s+rxMulticast\s+(\d+)\s+rxBroadcast\s+(\d+)')
 
     with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
         for line in f:
-            if not in_bs:
+            if line.startswith("DUMP OF SERVICE ") and "batterystats" not in line:
+                in_bs = False
+                in_stats_header = False
+                in_kernel_wl = False
+                in_wakeup_events = False
+                if current_daily is not None:
+                    daily_stats.append(current_daily)
+                    current_daily = None
+                if "wifi:" in line:
+                    in_wifi = True
+                    seen_wifi = True
+                    in_mcast_mgr = False
+                    continue
+                else:
+                    in_wifi = False
+                    in_mcast_mgr = False
+                    if seen_bs and seen_wifi:
+                        break
+                    continue
+
+            if not in_bs and not in_wifi:
                 if "DUMP OF SERVICE batterystats" in line or "Statistics since last charge:" in line or "CPU wakeup stats:" in line:
                     in_bs = True
+                    seen_bs = True
+                elif "Dump of WifiMulticastLockManager" in line or line.startswith("Wlan Wake Reasons:"):
+                    in_wifi = True
+                    seen_wifi = True
                 else:
                     continue
-            elif line.startswith("DUMP OF SERVICE ") and "batterystats" not in line:
-                break
+
+            if in_wifi:
+                if "Dump of WifiMulticastLockManager" in line:
+                    in_mcast_mgr = True
+                    continue
+                if "Wlan Wake Reasons:" in line:
+                    in_mcast_mgr = False
+                    m_wlan = wlan_wake_re.search(line)
+                    if m_wlan:
+                        total_rx = int(m_wlan.group(1))
+                        rx_uni = int(m_wlan.group(2))
+                        rx_mcast = int(m_wlan.group(3))
+                        rx_bcast = int(m_wlan.group(4))
+                        wlan_wake_reasons = {
+                            "total_rx_data_wake": total_rx,
+                            "rx_unicast": rx_uni,
+                            "rx_multicast": rx_mcast,
+                            "rx_broadcast": rx_bcast,
+                            "broadcast_multicast_pct": round(((rx_mcast + rx_bcast) / max(1, total_rx)) * 100.0, 1) if total_rx > 0 else 0.0,
+                        }
+                    continue
+                if in_mcast_mgr:
+                    m_mc = mc_held_re.search(line)
+                    if m_mc:
+                        tag = m_mc.group(1).strip()
+                        raw_uid = int(m_mc.group(2))
+                        u_key = f"u0a{raw_uid - 10000}" if raw_uid >= 10000 else str(raw_uid)
+                        if (u_key, tag) not in seen_locks_held:
+                            seen_locks_held.add((u_key, tag))
+                            pkg = (uid_map or {}).get(u_key) or u_key
+                            locks_held.append({
+                                "tag": tag,
+                                "uid": u_key,
+                                "raw_uid": raw_uid,
+                                "package": pkg,
+                                "friendly": get_friendly_label(pkg),
+                            })
+                        continue
+                    m_acq = mc_acq_re.search(line)
+                    if m_acq:
+                        tag = m_acq.group(2).strip()
+                        pkg = m_acq.group(3).strip()
+                        dur_ms = int(m_acq.group(4))
+                        ent = mc_acq_by_pkg.setdefault(pkg, {"package": pkg, "friendly": get_friendly_label(pkg), "count": 0, "total_ms": 0, "tags": []})
+                        ent["count"] += 1
+                        ent["total_ms"] += dur_ms
+                        if tag not in ent["tags"] and len(ent["tags"]) < 4:
+                            ent["tags"].append(tag)
+                        continue
+                continue
 
             stripped = line.strip()
 
@@ -845,11 +945,21 @@ def extract_batterystats_extras(filepath: str) -> Dict[str, Any]:
             "top_uids": dict(info["uid_counts"].most_common(10)),
         }
 
+    recent_acq = sorted(mc_acq_by_pkg.values(), key=lambda x: (x["total_ms"], x["count"]), reverse=True)[:8]
+    wifi_multicast_forensics: Dict[str, Any] = {}
+    if locks_held or recent_acq or wlan_wake_reasons:
+        wifi_multicast_forensics = {
+            "locks_held": locks_held[:12],
+            "recent_acquisitions": recent_acq,
+            "wlan_wake_reasons": wlan_wake_reasons,
+        }
+
     return {
         "stats_cycle": stats_cycle,
         "kernel_wakelocks": kernel_wakelocks[:15],
         "wakeup_attribution": wakeup_attribution,
         "daily_stats": daily_stats[-2:],
+        "wifi_multicast_forensics": wifi_multicast_forensics,
     }
 
 
@@ -1241,6 +1351,14 @@ def parse_structured_telemetry(
         result["kernel_wakelocks"] = extras.get("kernel_wakelocks") or []
         result["wakeup_attribution"] = extras.get("wakeup_attribution") or {}
         result["daily_stats"] = extras.get("daily_stats") or []
+        mc_for = extras.get("wifi_multicast_forensics") or {}
+        if mc_for and uid_map:
+            for lh in mc_for.get("locks_held") or []:
+                u_k = lh.get("uid")
+                if u_k and u_k in uid_map:
+                    lh["package"] = uid_map[u_k]
+                    lh["friendly"] = get_friendly_label(uid_map[u_k])
+        result["wifi_multicast_forensics"] = mc_for
     if timeline_rollups and isinstance(timeline_rollups, dict):
         result["timeline_rollups"] = timeline_rollups
     return result

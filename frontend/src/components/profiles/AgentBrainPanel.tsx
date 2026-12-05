@@ -39,7 +39,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
   const [editText, setEditText] = useState<string>('');
 
   const [showAdd, setShowAdd] = useState(false);
-  const [newDevice, setNewDevice] = useState(initialDeviceKey || 'Google Blazer');
+  const [newDevice, setNewDevice] = useState(initialDeviceKey || '');
   const [newCategory, setNewCategory] = useState('user_preference');
   const [newEntity, setNewEntity] = useState('');
   const [newSummary, setNewSummary] = useState('');
@@ -222,7 +222,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
 
         {showAdd && (
           <form onSubmit={handleCreate} className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <Input value={newDevice} onChange={(e) => setNewDevice(e.target.value)} placeholder="Device Key (e.g. Google Blazer)" />
+            <Input value={newDevice} onChange={(e) => setNewDevice(e.target.value)} placeholder="Device Key (e.g. Manufacturer Model)" />
             <Select
               size="sm"
               searchable={false}
@@ -231,7 +231,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
               options={Object.entries(CATEGORY_LABELS).map(([k, lbl]) => ({ value: k, label: lbl }))}
               aria-label="New memory category"
             />
-            <Input value={newEntity} onChange={(e) => setNewEntity(e.target.value)} placeholder="Entity Key (e.g. pkg:online.hatala.whereami)" />
+            <Input value={newEntity} onChange={(e) => setNewEntity(e.target.value)} placeholder="Entity Key (e.g. pkg:com.example.app)" />
             <Input value={newSummary} onChange={(e) => setNewSummary(e.target.value)} placeholder="Concise summary..." />
             <div className="sm:col-span-2 flex items-center justify-between">
               <label className="flex items-center gap-2 text-xs text-slate-300">

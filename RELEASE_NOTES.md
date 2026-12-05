@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.12 - 2026-12-05
+
+### New & Improved
+- **Wi-Fi Multicast Lock & WLAN Wake Attribution:** Automatically identifies the exact apps holding active Wi-Fi Multicast Locks and breaks down WLAN RX wakes into broadcast, multicast, and unicast traffic.
+- **Universal ADB Safety & Package Protection:** Automatically blocks background or wakelock restrictions on apps protected by pinned monitoring rules, and skips commands referencing packages not found in the bug report.
+- **Interactive Report Completeness Retry:** Automatically retries once if an interactive report synthesis stops early after a single section, ensuring all diagnostic sections are generated.
+- **Universal Prompts & Codebase Cleanup:** Removed remaining report-specific and device-specific examples across prompts, memory deduplication, search helpers, and UI placeholders in favor of universal rules.
+
+---
+
 ## Version 2.0.11 - 2026-12-05
 
 ### Improvements

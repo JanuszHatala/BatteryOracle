@@ -69,7 +69,7 @@ def process_bugreport_upload(
         # Extract Batterystats & Point-in-Time Config
         power_lines, wake_lines, device_info_str = parser.extract_batterystats(target_txt)
         wakeup_reason_lines = parser.extract_wakeup_reasons(target_txt)
-        extras = parser.extract_batterystats_extras(target_txt)
+        extras = parser.extract_batterystats_extras(target_txt, uid_map=uid_map)
         year_match = re.search(r"(\d{4})", file_timestamp or "")
         base_year = year_match.group(1) if year_match else "2026"
         timeline_rollups = parser.extract_timeline_rollups(target_txt, base_year=base_year, uid_map=uid_map)
@@ -406,6 +406,7 @@ def _build_window_forensics_dict(
     if not rollup_summary and not stats_coverage.get("stats_reset_detected") and wifi_total == 0:
         return None
 
+    mc_for = (structured_telemetry or {}).get("wifi_multicast_forensics") or {}
     return {
         "cpu_awake_pct": rollup_summary.get("cpu_awake_pct"),
         "cpu_awake_minutes": rollup_summary.get("cpu_awake_minutes"),
@@ -428,6 +429,8 @@ def _build_window_forensics_dict(
         "wifi_unattributed_pct": wifi_unattr_pct,
         "wifi_unattributed_count": wifi_unattr if wifi_total > 0 else None,
         "wifi_total_attributed_events": wifi_total if wifi_total > 0 else None,
+        "wifi_multicast_locks_held": (mc_for.get("locks_held") or [])[:8],
+        "wlan_rx_wake_reasons": mc_for.get("wlan_wake_reasons") or None,
         "stats_reset_detected": bool(stats_coverage.get("stats_reset_detected")),
         "in_window_bursts": (rollup_summary.get("in_window_bursts") or [])[:3],
     }
@@ -474,7 +477,7 @@ def _format_forensics_for_llm(
             if (cell_off_pct or 0.0) >= 25.0 and (wifi_conn_pct or 0.0) >= 50.0:
                 state_line += " - NOTE: Cellular radio was OFF while Wi-Fi REMAINED ON & CONNECTED (Android kept Wi-Fi active during Airplane Mode); do NOT claim Wi-Fi was off!"
             elif (cell_off_pct or 0.0) >= 25.0:
-                state_line += " - NOTE: Cellular radio was powered OFF for a large share of this window (likely Airplane Mode or SIM off); do NOT attribute drain drop solely to Developer Options or blame cellular standby during OFF periods."
+                state_line += " - NOTE: Cellular radio was powered OFF for a large share of this window; do NOT attribute drain shifts solely to background app/setting tweaks or blame cellular standby during OFF periods."
             if (mcast_pct or 0.0) >= 25.0:
                 state_line += " - NOTE: Wi-Fi Multicast Lock was held persistently; LAN broadcast/multicast packets can wake the Wi-Fi chip directly."
             out.append(state_line)
@@ -517,6 +520,23 @@ def _format_forensics_for_llm(
     kwls = (structured_telemetry or {}).get("kernel_wakelocks") or []
     if kwls:
         out.append("• Top Kernel Wake Locks (cycle): " + "; ".join(f"{k['name']}={k['duration_str']}({k['count']}x)" for k in kwls[:6]))
+
+    mc_for = (structured_telemetry or {}).get("wifi_multicast_forensics") or {}
+    locks_held = mc_for.get("locks_held") or []
+    if locks_held:
+        holders_str = ", ".join(
+            f"{lh.get('friendly', lh.get('package'))} ({lh.get('package')}, tag={lh.get('tag')})"
+            for lh in locks_held[:6]
+        )
+        out.append(f"• Active Wi-Fi Multicast Lock Holders (dumpsys wifi): {holders_str}")
+    wlan_rx = mc_for.get("wlan_wake_reasons") or {}
+    if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
+        out.append(
+            f"• WLAN RX Wake Breakdown (dumpsys wifi): {wlan_rx['total_rx_data_wake']:,} total "
+            f"({wlan_rx.get('broadcast_multicast_pct', 0.0)}% broadcast/multicast: "
+            f"{wlan_rx.get('rx_broadcast', 0):,} broadcast, {wlan_rx.get('rx_multicast', 0):,} multicast, "
+            f"{wlan_rx.get('rx_unicast', 0):,} unicast)"
+        )
 
     return "\n".join(out)
 
@@ -851,10 +871,12 @@ def run_single_diagnosis(
     if router_summary:
         filtered_telemetry = f"{router_summary}\n\n{filtered_telemetry}"
 
+    protected_pkgs: List[str] = []
     try:
         import agent_brain
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         brain_card = agent_brain.get_core_device_card(dev_key)
+        protected_pkgs = agent_brain.get_protected_packages(dev_key)
         if brain_card and brain_card.get("card_markdown"):
             filtered_telemetry = f"{brain_card['card_markdown']}\n\n{filtered_telemetry}"
     except Exception:
@@ -874,7 +896,12 @@ def run_single_diagnosis(
         report_id=report["id"],
         action_type=f"diagnosis_{scope}"
     )
-    analysis = parser.sanitize_ai_output(raw_analysis, report.get("summary_text", ""), config_snapshot=report.get("config_snapshot"))
+    analysis = parser.sanitize_ai_output(
+        raw_analysis,
+        report.get("summary_text", ""),
+        config_snapshot=report.get("config_snapshot"),
+        protected_packages=protected_pkgs,
+    )
     trace = f"Analyzed {scope} telemetry for {report.get('custom_name', 'Report')} ({kpis['start_time']} - {kpis['end_time']})."
     return analysis, trace
 

@@ -917,6 +917,38 @@ def test_conversation_context_anchors_to_latest_interactive_artifact():
     assert "One-shot body v2" not in ctx
 
 
+def test_synthesize_report_completeness_retry(monkeypatch):
+    rid = _seed_report()
+    truncated_body = "### 1. Executive Summary & Drain Profile\n" + ("Detailed summary text. " * 20)
+    full_body = (
+        "### 1. Executive Summary & Drain Profile\nFull summary.\n\n"
+        "### 2. Root-Cause Analysis & Telemetry Evidence\nRoot cause.\n\n"
+        "### 3. Historical Comparison & Pinned Monitoring Rules\nComparison.\n\n"
+        "### 4. Prioritized Action Plan & Trade-Offs\nActions."
+    )
+    responses = [
+        json.dumps({
+            "action": "synthesize_report",
+            "report_title": "Truncated Title",
+            "report_markdown": truncated_body,
+            "memory_updates": [],
+        }),
+        json.dumps({
+            "action": "synthesize_report",
+            "report_title": "Complete Title",
+            "report_markdown": full_body,
+            "memory_updates": [],
+        }),
+    ]
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: responses.pop(0))
+    events = list(agent_service.start_investigation_stream(rid, scope="night"))
+    art_events = [e for e in events if '"type": "artifact"' in e]
+    assert len(art_events) == 1
+    arts = db.list_report_artifacts(rid, scope="night")
+    assert "Prioritized Action Plan" in arts[0]["content_md"]
+
+
+
 
 
 

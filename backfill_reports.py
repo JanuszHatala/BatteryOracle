@@ -50,7 +50,7 @@ def _reparse_report_file(filepath: str, filename: str, timestamp_str: str) -> Di
         uid_map = parser.extract_uid_mapping(target_txt)
         power_lines, wake_lines, device_info_str = parser.extract_batterystats(target_txt)
         wakeup_reason_lines = parser.extract_wakeup_reasons(target_txt)
-        extras = parser.extract_batterystats_extras(target_txt)
+        extras = parser.extract_batterystats_extras(target_txt, uid_map=uid_map)
         year_match = re.search(r"(\d{4})", timestamp_str or "")
         base_year = year_match.group(1) if year_match else "2026"
         timeline_rollups = parser.extract_timeline_rollups(target_txt, base_year=base_year, uid_map=uid_map)

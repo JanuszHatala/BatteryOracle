@@ -144,6 +144,20 @@ export interface TelemetryResponse {
     wifi_unattributed_pct?: number | null;
     wifi_unattributed_count?: number | null;
     wifi_total_attributed_events?: number | null;
+    wifi_multicast_locks_held?: Array<{
+      tag: string;
+      uid: string;
+      raw_uid?: number;
+      package: string;
+      friendly: string;
+    }>;
+    wlan_rx_wake_reasons?: {
+      total_rx_data_wake: number;
+      rx_unicast: number;
+      rx_multicast: number;
+      rx_broadcast: number;
+      broadcast_multicast_pct: number;
+    } | null;
     stats_reset_detected?: boolean;
     in_window_bursts?: Array<{
       uid: string;

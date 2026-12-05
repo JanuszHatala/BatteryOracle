@@ -342,6 +342,12 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
               ...(telemetry.window_forensics.wifi_multicast_pct != null && telemetry.window_forensics.wifi_multicast_pct >= 25
                 ? [`Wi-Fi Multicast Lock Held: ${telemetry.window_forensics.wifi_multicast_pct}% (${telemetry.window_forensics.wifi_multicast_minutes ?? 0}m)`]
                 : []),
+              ...(telemetry.window_forensics.wifi_multicast_locks_held?.length
+                ? [`Multicast Lock Holders: ${telemetry.window_forensics.wifi_multicast_locks_held.map((l) => `${l.friendly} (${l.tag})`).join(', ')}`]
+                : []),
+              ...(telemetry.window_forensics.wlan_rx_wake_reasons?.total_rx_data_wake
+                ? [`WLAN RX Wakes: ${telemetry.window_forensics.wlan_rx_wake_reasons.broadcast_multicast_pct}% broadcast/multicast (${telemetry.window_forensics.wlan_rx_wake_reasons.total_rx_data_wake.toLocaleString()} total)`]
+                : []),
             ].join('\n') || undefined}
           >
             <div className="flex items-center gap-2 min-w-0">

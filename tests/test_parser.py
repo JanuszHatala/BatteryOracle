@@ -429,6 +429,8 @@ def test_sanitize_ai_output_appops_safety_and_redundancy():
         "```bash\n"
         "adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore\n"
         "adb shell cmd appops set com.facebook.katana RUN_IN_BACKGROUND ignore\n"
+        "adb shell cmd appops set com.watched.tracker WAKE_LOCK ignore\n"
+        "adb shell cmd appops set com.fake.hallucinated RUN_IN_BACKGROUND ignore\n"
         "adb shell cmd appops set pl.allegro RUN_IN_BACKGROUND ignore\n"
         "adb shell cmd package unsuspended pl.allegro\n"
         "```"
@@ -437,13 +439,54 @@ def test_sanitize_ai_output_appops_safety_and_redundancy():
         "appops": {
             "run_in_background_ignore": ["com.facebook.katana"],
             "run_any_in_background_ignore": ["com.facebook.katana"],
-        }
+        },
+        "standby_buckets": {
+            "pl.allegro": {"code": 40, "label": "RARE"},
+            "com.watched.tracker": {"code": 5, "label": "EXEMPTED"},
+            "com.whatsapp": {"code": 10, "label": "ACTIVE"},
+            "com.spotify.music": {"code": 20, "label": "WORKING_SET"},
+            "com.Slack": {"code": 20, "label": "WORKING_SET"},
+        },
     }
-    cleaned = parser.sanitize_ai_output(raw, {}, config_snapshot=cfg)
+    cleaned = parser.sanitize_ai_output(
+        raw,
+        {},
+        config_snapshot=cfg,
+        protected_packages=["com.watched.tracker"],
+    )
     assert "# BLOCKED (unsafe on Google Play Services" in cleaned
     assert "# SKIPPED (already restricted in this bugreport config):" in cleaned
+    assert "# BLOCKED (protected by active pinned monitoring rule):" in cleaned
+    assert "# SKIPPED (package not found in this bugreport telemetry/config):" in cleaned
     assert "\nadb shell cmd appops set pl.allegro RUN_IN_BACKGROUND ignore\n" in cleaned
     assert "adb shell cmd package unsuspend pl.allegro" in cleaned
     assert "unsuspended" not in cleaned
+
+
+def test_extract_batterystats_extras_wifi_multicast_and_wlan_rx(tmp_path):
+    dump_txt = """DUMP OF SERVICE batterystats:
+Statistics since last charge:
+  Time on battery: 1h 0m 0s 0ms (100.0%) realtime
+DUMP OF SERVICE wifi:
+Dump of WifiMulticastLockManager
+mMulticastEnabled 10
+mMulticastDisabled 2
+Multicast Locks held:
+Multicaster{localWifi uid=10408}
+2026-12-04T22:32:50.860 - uid=10408, lockTag=multicast-matter, packageName=com.tuya.smartlife, attributionTag=null, tagHash=123, durationMs=41910
+Wlan Wake Reasons: totalCmdEventWake 0 totalDriverFwLocalWake 0 totalRxDataWake 1000 rxUnicast 100 rxMulticast 200 rxBroadcast 700 icmp 0
+DUMP OF SERVICE activity:
+"""
+    p = tmp_path / "wifi_mcast.txt"
+    p.write_text(dump_txt, encoding="utf-8")
+
+    extras = parser.extract_batterystats_extras(str(p), uid_map={"u0a408": "com.tuya.smartlife"})
+    mc = extras["wifi_multicast_forensics"]
+    assert len(mc["locks_held"]) == 1
+    assert mc["locks_held"][0]["package"] == "com.tuya.smartlife"
+    assert mc["locks_held"][0]["tag"] == "localWifi"
+    assert mc["wlan_wake_reasons"]["total_rx_data_wake"] == 1000
+    assert mc["wlan_wake_reasons"]["broadcast_multicast_pct"] == 90.0
+
 
 

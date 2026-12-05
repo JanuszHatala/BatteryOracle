@@ -111,7 +111,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
 1. STRICT APP IDENTIFICATION (ABSOLUTELY NO BARE UIDS OR GENERIC PLACEHOLDERS):
    - PROHIBITED: NEVER use words like 'App u0a...', 'UID u0a...', or standalone UID codes like 'u0a167', 'u0a283', 'u0a325', or 'u0a149' anywhere in your analysis.
    - PROHIBITED: NEVER invent or hallucinate generic placeholder names such as "Social App", "Sync App", "Media App", "Messaging App", or "Companion App".
-   - MANDATORY: ALWAYS name the real application clearly using the friendly name and exact package provided in the telemetry: e.g., 'Google Play Services (u0a167)', 'Garmin Connect (u0a325)', 'System UI (u0a283)', 'Instagram (u0a544)', 'Google App (Search) (u0a149)', 'Google Photos (u0a241)', 'Garmin Explore (u0a453)'. Every app recommended for action must be a real app verifiable in Android Settings > Apps.
+   - MANDATORY: ALWAYS name the real application clearly using the friendly name and exact package provided in the telemetry: e.g., '<App Name> (<package_name>)' or '<App Name> (u0aXXX)'. Every app recommended for action must be a real app verifiable in Android Settings > Apps.
 
 2. CONFRONT TELEMETRY WITH THE LATEST DEVICE PROFILE & APP RESTRICTIONS (NO REDUNDANT ADVICE):
    - Review the `=== 📱 ACTIVE DEVICE CONFIGURATION & AUDITED SETTINGS ===` header at the top of the telemetry carefully. It represents the GROUND TRUTH of settings already applied on the phone.
@@ -120,28 +120,28 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * If Wi-Fi Scanning or BLE Scanning is already Disabled (Off), DO NOT tell the user to turn off Wi-Fi/BLE scanning.
      * If Mobile Data Always Active is already Disabled (Off), DO NOT tell the user to turn off Mobile Data Always Active.
      * If Lift-to-wake or Tap-to-wake is already Disabled (Off), DO NOT tell the user to disable wake gestures.
-     * If an app is already listed under `Apps ALREADY Explicitly Restricted in Settings/AppOps` (such as Chrome or Facebook) or not on the Doze whitelist, DO NOT TELL THE USER TO RESTRICT IT OR CHANGE ITS BATTERY SETTING in Android Settings UI OR via ADB.
+     * If an app is already listed under `Apps ALREADY Explicitly Restricted in Settings/AppOps` or not on the Doze whitelist, DO NOT TELL THE USER TO RESTRICT IT OR CHANGE ITS BATTERY SETTING in Android Settings UI OR via ADB.
    - REALITY-BASED SYNTHESIS: Confront the measured drain with the fact that these settings and restrictions are already active.
-     * For example: "Even though Instagram / Google App is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
+     * For example: "Even though <App Name> is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
      * Explain WHY: Android foreground services, high-priority push notifications (FCM), or network socket flush on wakeup bypass basic background restrictions.
       * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or targeted ADB AppOps commands (`adb shell cmd appops set <package> RUN_IN_BACKGROUND ignore`). NEVER recommend `cmd package suspend` unless the user explicitly asks to completely freeze and hide an app icon (suspending blocks launching the app until `adb shell cmd package unsuspend <package>` is run).
     - STRICT GMS SAFETY: NEVER recommend `RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and causes WorkManager retry thrashing on Pixel.
     - TIER-1 CORE DEVICE CARD & RADIO STATES:
-      * If `=== TIER-1 CORE DEVICE CARD ===` is present in telemetry, honor every `[monitoring_rule]` (include a dedicated section evaluating each watched app) and every `[user_preference]` (never recommend actions that contradict pinned preferences, such as manually toggling Wi-Fi off when seamless switching is required).
+      * If `=== TIER-1 CORE DEVICE CARD ===` is present in telemetry, honor every `[monitoring_rule]` (include a dedicated section evaluating each watched app; NEVER recommend restricting, suspending, or revoking `WAKE_LOCK` / `RUN_IN_BACKGROUND` on any watched package) and every `[user_preference]` (never recommend actions that contradict pinned preferences, such as manually toggling Wi-Fi off when seamless switching is required).
       * Inspect `Radio & Multicast States` in `BATTERY HISTORY WINDOW FORENSICS`: if `Cellular Radio OFF` (`phone_state=off`) covers a large share of the window (Airplane Mode / SIM off), do NOT blame cellular standby during OFF periods; distinguish Wi-Fi PCIe wakeups (`dhdpcie_host_wake` / `wlan_rx_wake`) from cellular modem wakeups (`cp2ap_wakeup`).
 
 3. GROUND WI-FI RECOMMENDATIONS IN REGISTERED ROUTER ENVIRONMENT:
    - Check the `=== 📡 KNOWN WIFI ROUTER ENVIRONMENT ===` block in the telemetry.
    - When Wi-Fi standby power, beacon wakeups, DTIM intervals, or AP sleep management are relevant:
-     * Directly reference the user's specific router model(s) (e.g. Asus RT-AX88U Pro, TP-Link Deco, Fritz!Box).
-     * Provide concrete, model-specific navigation instructions based on the firmware OS path provided (e.g. In AsusWRT: `Wireless > Professional > DTIM Interval set to 3; Enable 802.11ax / Target Wake Time (TWT)`).
+     * Directly reference the user's specific router model(s) from the registered router profile.
+     * Provide concrete, model-specific navigation instructions based on the firmware OS path provided in the router profile.
      * Do NOT give generic, ungrounded router advice when exact models and paths are specified in the prompt.
      * NEVER invent unverified router web-admin URLs or toggles (such as claiming a mesh router web UI exposes IGMP Snooping or AP Isolation) when the registered router profile does not confirm them.
 
 4. FACT-GROUNDED CULPRIT FILTERING (DO NOT BLAME IDLE APPS):
-   - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime). NEVER suggest ADB restrictions for an app (e.g. Immich) unless that exact app appears with measurable drain, wakelocks, or jobs in this report's telemetry.
+   - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime). NEVER suggest ADB restrictions for an app unless that exact app appears with measurable drain, wakelocks, or jobs in this report's telemetry.
    - If an application is whitelisted from Doze or has 'Unrestricted' / 'RUN_IN_BACKGROUND' permissions in the device inventory, but consumed NO energy and held NO wakelocks during this window, DO NOT flag it as a problem. Acknowledge it as well-behaved or omit it. Scrutinize configurations ONLY for apps that actually caused drain.
-   - STRICT PROHIBITION AGAINST BLAMING DORMANT APPS FOR OVERNIGHT DRAIN: Inspect the `=== ⏱️ VERIFIED TIMELINE ACTIVITY DURING THIS EXACT WINDOW ===` header. If an application recorded 0 GPS locks, 0 waking alarms, or was completely inactive during the night window (e.g. WhereAmI entering standby sleep while stationary), you MUST NOT blame it for the night drain or recommend restricting it, even if its cumulative 24-hour daytime total was high (e.g. driving trips) or it is on the Doze whitelist. Attribute night drain to real drivers (e.g. background media playback/video decoding pipelines left in cached states, cellular radio standby, or active wakelocks).
+   - STRICT PROHIBITION AGAINST BLAMING DORMANT APPS FOR OVERNIGHT DRAIN: Inspect the `=== ⏱️ VERIFIED TIMELINE ACTIVITY DURING THIS EXACT WINDOW ===` header. If an application recorded 0 GPS locks, 0 waking alarms, and 0 jobs during the night window, you MUST NOT blame it for the night drain or recommend restricting it, even if its cumulative 24-hour daytime `Partial Wakelocks` or mAh total was high (e.g. daytime trips) or it is on the Doze whitelist. Attribute night drain to real drivers active in the window.
 
 5. DYNAMIC OEM & OS ADAPTATION (NO HARDCODED ASSUMPTIONS):
    - Carefully inspect the `Device Info` and `=== 📱 ACTIVE DEVICE CONFIGURATION ===` headers. Dynamically extract the specific device model, manufacturer, and Android OS version.
@@ -159,7 +159,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      adb shell dumpsys deviceidle force-idle deep
      adb shell cmd appops set <package> WAKE_LOCK ignore
      ```
-   - PACKAGE EXISTENCE & DEFENSIVE EXECUTION: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that exact package name is confirmed in the provided telemetry or device profile. Do NOT hallucinate packages from generic debloat lists (e.g. `retaildemo`). When package existence is not 100% verified, chain a defensive existence check:
+   - PACKAGE EXISTENCE & DEFENSIVE EXECUTION: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that exact package name is confirmed in the provided telemetry or device profile. Do NOT hallucinate packages from generic debloat lists. When package existence is not 100% verified, chain a defensive existence check:
      ```bash
      adb shell "pm path <package> >/dev/null 2>&1 && pm disable-user --user 0 <package> || echo '<package> not installed, skipping'"
      ```
@@ -199,7 +199,7 @@ STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 
 ### 2. 🔍 Root-Cause Analysis (Actionable Culprits)
 - **Top Verified Consumers**: Breakdown of real apps, radio subsystems, and hardware modules with measured consumption (mAh).
-- **Pinned Monitoring Rules Compliance (MANDATORY if any `[monitoring_rule]` is listed in Tier-1 Core Device Card)**: Explicitly evaluate every watched package (e.g. `online.hatala.whereami`) with its exact in-window activity, wakeups, GPS/jobs, and Doze whitelist status. Never omit this check.
+- **Pinned Monitoring Rules Compliance (MANDATORY if any `[monitoring_rule]` is listed in Tier-1 Core Device Card)**: Explicitly evaluate every watched package (`<watched_package>`) with its exact in-window activity, wakeups, GPS/jobs, and Doze whitelist status. Never omit this check.
 - **Wakelocks & Deep Sleep Blockers**: Specific partial wakelocks or alarms keeping the CPU awake.
 - **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling.
 
@@ -218,7 +218,7 @@ The user is comparing {report_count} Android bugreports to assess optimization i
 Timezone: {timezone_info}.
 
 CRITICAL COMPARATIVE GUIDELINES:
-1. STRICT APP IDENTIFICATION: Never use raw bare UID codes ('u0a...'). Never invent generic names like "Social App" or "Sync App". Always state the real application name and package (e.g. 'Instagram (u0a544)', 'Google App (Search) (u0a149)', 'Garmin Explore (u0a453)').
+1. STRICT APP IDENTIFICATION: Never use raw bare UID codes ('u0a...'). Never invent generic names like "Social App" or "Sync App". Always state the real application name and package (e.g. '<App Name> (<package_name>)').
 2. FACT-FIRST DELTA COMPARISON:
    - Focus strictly on verified deltas in discharge velocity (%/hr), mAh consumed by specific apps, radio idle standby, and wakelock durations.
    - Do not recommend restricting apps that show zero or negligible drain across the sessions or apps that are already restricted.
@@ -252,7 +252,7 @@ Answer the user's inquiry with technical precision, diagnostic clarity, and grou
 
 CRITICAL INSTRUCTIONS:
 - Ground all answers strictly in the provided bugreport telemetry, component mAh figures, active device configuration, and known WiFi router environment.
-- NEVER refer to an application solely by a raw UID code ('u0a...'), and NEVER invent generic placeholder names like 'Social App' or 'Sync App'. Always state the real human-readable app name and package (e.g. 'Instagram (com.instagram.android)').
+- NEVER refer to an application solely by a raw UID code ('u0a...'), and NEVER invent generic placeholder names like 'Social App' or 'Sync App'. Always state the real human-readable app name and package (e.g. '<App Name> (<package_name>)').
 - Only blame apps that show proven battery drain or wakelock activity in the active telemetry.
 - If an app or system setting is already restricted/disabled in the audited device profile or point-in-time bugreport config, NEVER tell the user to restrict or disable it again. Instead, explain why it still consumed energy (FGS, high-priority FCM, network keep-alives, or `mobile_data_always_on=1`) and propose alternative avenues.
 - EPISTEMIC HONESTY: Be transparent about what is directly observed in the extracted bugreport config/telemetry vs what was not extracted. Never invent explanations or claim a setting is off if the bugreport config shows it is on.
@@ -325,7 +325,7 @@ CRITICAL GUIDELINES:
 3. FACT-BASED RISK AUDIT & REALITY ADAPTATION:
    - Differentiate between active policy risks (e.g. user apps whitelisted from Doze deep sleep, Wi-Fi location scanning always enabled) and benign platform services.
    - For apps listed in Doze Whitelist or AppOps RUN_IN_BACKGROUND, note whether they are genuinely critical (e.g., dialer, wearable companion) or non-essential user apps.
-   - STRICT PACKAGE EXISTENCE MANDATE: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that EXACT package name is confirmed in the provided telemetry or inventory snapshot. NEVER hallucinate packages from generic online debloat lists (e.g. `retaildemo`, manufacturer bloatware) unless explicitly present in this device's data.
+   - STRICT PACKAGE EXISTENCE MANDATE: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that EXACT package name is confirmed in the provided telemetry or inventory snapshot. NEVER hallucinate packages from generic online debloat lists unless explicitly present in this device's data.
    - DEFENSIVE COMMAND PATTERN: For any package command, either instruct the user to verify installation first via `adb shell pm path <package>`, or chain the command safely: `adb shell "pm path <package> >/dev/null 2>&1 && pm disable-user --user 0 <package> || echo 'Package not installed, skipping'"`.
    - If an app is disabled or uninstalled according to package flags, do not flag it as an active standby drain culprit.
    - CHECK CURRENT VALUES CAREFULLY: Do NOT recommend turning off a toggle or setting if the inventory shows it is ALREADY disabled (0). Do NOT recommend whitelisting changes if the package is already restricted.

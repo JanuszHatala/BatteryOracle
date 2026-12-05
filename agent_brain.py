@@ -27,7 +27,7 @@ STALE_ANALYTICAL_REPORT_GAP = 5
 
 
 def normalize_device_key(device_info: str) -> str:
-    """Extract a stable device identifier (e.g. 'Google Blazer') from device_info."""
+    """Extract a stable device identifier (e.g. 'Manufacturer Model') from device_info."""
     if not device_info:
         return "Android Device"
     head = str(device_info).split("|")[0].strip()
@@ -132,6 +132,23 @@ def get_core_device_card(device_key: str) -> Dict[str, Any]:
     return rebuild_core_device_card(device_key)
 
 
+def get_protected_packages(device_key: str) -> List[str]:
+    """Return package names protected by active pinned monitoring_rule entries for this device."""
+    if not device_key:
+        return []
+    rows = db.list_agent_memory(device_key=device_key, category="monitoring_rule", status="active")
+    pkgs: List[str] = []
+    for r in rows:
+        if not r.get("pinned"):
+            continue
+        ent = str(r.get("entity_key") or "").strip()
+        if ent.startswith("pkg:") and len(ent) > 4:
+            pkg = ent[4:].strip()
+            if pkg and pkg not in pkgs:
+                pkgs.append(pkg)
+    return pkgs
+
+
 def upsert_memory(
     device_key: str,
     category: str,
@@ -170,11 +187,7 @@ def upsert_memory(
             union = new_words | ex_words
             jaccard = (len(new_words & ex_words) / len(union)) if union else 0.0
             same_rep = bool(report_id and ex.get("last_seen_report_id") == report_id)
-            ex_low = (ex.get("summary") or "").lower()
-            shared_exp = same_rep and any(
-                kw in new_low and kw in ex_low for kw in ("airplane", "experiment", "test")
-            )
-            if jaccard >= 0.55 or (same_rep and jaccard >= 0.30) or shared_exp:
+            if jaccard >= 0.50 or (same_rep and jaccard >= 0.28):
                 clean_entity = ex["entity_key"]
                 break
 

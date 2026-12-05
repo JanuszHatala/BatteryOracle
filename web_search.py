@@ -27,12 +27,6 @@ def clean_package_name_for_query(package_or_app):
         "com.google.android.apps.scone": "Google Scone Ambient Services",
         "com.google.android.apps.turbo": "Google Device Health Services Turbo",
         "com.google.android.apps.tachyon": "Google Meet Duo",
-        "com.toyota.oneapp.eu": "MyToyota app",
-        "com.garmin.android.apps.connectmobile": "Garmin Connect",
-        "de.komoot.android": "Komoot app",
-        "com.tplink.ipc": "TP-Link Tapo Deco",
-        "com.synology.projectalice": "Synology Photos",
-        "app.alextran.immich": "Immich Photo Backup",
     }
     if name in known_mappings:
         return known_mappings[name]

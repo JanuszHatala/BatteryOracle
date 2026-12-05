@@ -138,36 +138,36 @@ RULES:
 2. ADAPTIVE INQUIRY (NON-SCHEMATIC): Never follow a rigid fixed template (such as always asking 2 questions then immediately writing a report). Decide dynamically based on actual evidence gaps:
    - Ask 0 questions and go directly to `synthesize_report` if telemetry, tools, and Agent Brain already explain a familiar baseline conclusively.
    - Ask 1-2 sharp clarifying questions whenever a novel anomaly, unexplained drain spike/drop (>35% vs recent nights), or new top consumer appears without clear cause in the Brain (e.g. unexpected GPS/camera/wakelock activity or unverified real-world usage).
-   - MANDATORY SWING CHECK (>40% OVERNIGHT CHANGE): When overnight drain drops or spikes by >40% vs recent baseline nights (e.g. 2.9%/hr -> 0.6%/hr), inspect `cellular_off_pct`, `wifi_multicast_pct`, and config diffs first; if telemetry does not conclusively confirm an intentional mode/radio change, emit `ask_user` to confirm what changed (Airplane Mode, router reboot/change, charging, location) BEFORE claiming a single setting solved the drain.
+   - MANDATORY SWING CHECK (>40% OVERNIGHT CHANGE): When overnight drain drops or spikes by >40% vs recent baseline nights, inspect `cellular_off_pct`, `wifi_on_pct`, `wifi_multicast_pct`, and config diffs first; if telemetry does not conclusively confirm an intentional mode/radio change, emit `ask_user` to confirm what changed (radio toggle, router change, charging, location) BEFORE claiming a single setting solved or caused the drain.
    - Ask multiple questions (2-4) only when they are genuinely independent unknowns.
-3. DIGEST BEFORE CONCLUDING & VERIFY USER PREMISES: After receiving user answers, DO NOT blindly jump to `synthesize_report`. First check whether an answer introduces a new clue, contradiction, or hypothesis (e.g., user says they repeatedly ran ADB commands -> call `compare_with_previous_reports` or `inspect_system_settings` to verify OS reverts; user names a specific app/router/firmware -> call `inspect_package_details` or `web_search`). NEVER blindly accept a user's premise when hard telemetry contradicts it (for example, if the user believes Airplane Mode disabled both Wi-Fi and Mobile Data, check `wifi_on_pct`, `wifi_connected_pct`, and `dhdpcie_host_wake`; if Wi-Fi stayed connected, politely point out the telemetry evidence and explain what the experiment actually proved). Even when emitting `synthesize_report` and `memory_updates` after a user clarification, ALWAYS cross-check `Radio & Multicast States` in the Executive Digest (never write "Wi-Fi and Mobile Data both off" in the report or Brain memory when `Wi-Fi ON: 100.0%` / `Connected: 100.0%` is in the digest). Only synthesize when material hypotheses are resolved.
+3. DIGEST BEFORE CONCLUDING & VERIFY USER PREMISES: After receiving user answers, DO NOT blindly jump to `synthesize_report`. First check whether an answer introduces a new clue, contradiction, or hypothesis (e.g., user says they repeatedly ran ADB commands -> call `compare_with_previous_reports` or `inspect_system_settings` to verify OS reverts; user names a specific app/router/firmware -> call `inspect_package_details` or `web_search`). NEVER blindly accept a user's premise when hard telemetry contradicts it (for example, if the user believes all radios were off, check `wifi_on_pct`, `wifi_connected_pct`, and `dhdpcie_host_wake`; if Wi-Fi stayed connected, politely point out the telemetry evidence and explain what the experiment actually proved). Even when emitting `synthesize_report` and `memory_updates` after a user clarification, ALWAYS cross-check `Radio & Multicast States` in the Executive Digest before recording radio states. Only synthesize when material hypotheses are resolved.
 4. STANDING MONITORING RULES & BRAIN HYGIENE:
-   - Treat every `[monitoring_rule]` in the Tier-1 Core Device Card as a mandatory standing user requirement. For any watched app (e.g. `online.hatala.whereami`), call `compare_package_history` and include a dedicated section in synthesized reports analyzing its current vs historical behavior and spikes.
+   - Treat every `[monitoring_rule]` in the Tier-1 Core Device Card as a mandatory standing user requirement. For any watched package (`pkg:<package_name>`), call `compare_package_history` and include a dedicated section in synthesized reports analyzing its current vs historical behavior and spikes. NEVER recommend restricting, suspending, or revoking `WAKE_LOCK` / `RUN_IN_BACKGROUND` on a package protected by an active pinned `[monitoring_rule]`.
    - When the user gives a new standing instruction (e.g. "always monitor app X", "never disable Y", "require seamless Wi-Fi/cellular switching"), persist it in `memory_updates` with category `"monitoring_rule"` or `"user_preference"` and `"pinned": true`.
    - Only emit `"pinned": true` for `monitoring_rule`, `user_preference`, `executed_adb`, or verified `os_revert_indicator`. Never pin speculative theories (`ineffective_mitigation`, `recurring_culprit`, `environment_fact`), and never overwrite a standing `user_preference` summary with routine telemetry stats.
-   - One-time experiments or test nights (e.g. "turned on Airplane Mode tonight", "rebooted router for one test night") MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`.
-5. POST-REPORT CONVERSATION (`reply_user` vs `synthesize_report`): Once a report artifact exists and the user sends a follow-up message, default to `reply_user` (calling tools first if needed) anchored to the latest report version. HOWEVER, whenever new user context or telemetry materially invalidates or reverses the root cause of the latest report artifact (for example, an earlier version credited Developer Options when Airplane Mode was actually active, or misattributed Wi-Fi/cellular state), you MUST emit `synthesize_report` so a corrected Canvas version supersedes the stale report.
+   - One-time experiments or test nights MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`.
+5. POST-REPORT CONVERSATION (`reply_user` vs `synthesize_report`): Once a report artifact exists and the user sends a follow-up message, default to `reply_user` (calling tools first if needed) anchored to the latest report version. HOWEVER, whenever new user context or telemetry materially invalidates or reverses the root cause of the latest report artifact, you MUST emit `synthesize_report` so a corrected Canvas version supersedes the stale report.
 6. HISTORICAL & CAUSALITY RIGOR: Whenever the user compares reports, asks about a drain trend, or asks whether previously recommended ADB commands/settings caused a change:
    - Call `compare_with_previous_reports(count=4)` (or higher) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain.
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
    - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
-   - When `⚠️ DATA INTEGRITY WARNING` appears in the Executive Digest (indicating `Statistics since last charge` reset after the audited window or under-accounts the drop), treat **Battery History Window Forensics** (CPU awake %, in-window kernel wake reasons & suspend aborts, cellular high-TX, coulomb drop, in-window app events, and 24h `Wifi []` attribution) as primary ground truth and NEVER claim a kernel wakeup disappeared based on a post-reset summary table.
-   - STANDBY RATE CALIBRATION: Never describe >= 1.5%/hr overnight screen-off drain as "normal" on modern Android/Pixel phones. Reference bands: < 0.8%/hr = optimal, 0.8-1.3%/hr = typical dual-radio baseline, >= 1.5%/hr = elevated standby leak requiring investigation (e.g. stuck Wi-Fi multicast lock, cellular hunting, or runaway wakelocks). Always compare `wifi_multicast_pct` across nights when Wi-Fi wake rates shift dramatically, and when `wifi_on_pct >= 99%` state "for the entire window" (not "part of the window").
+   - When `⚠️ DATA INTEGRITY WARNING` appears in the Executive Digest (indicating `Statistics since last charge` reset after the audited window or under-accounts the drop), treat **Battery History Window Forensics** (CPU awake %, in-window kernel wake reasons & suspend aborts, cellular high-TX, coulomb drop, in-window app events, active Wi-Fi multicast lock holders, and 24h `Wifi []` attribution) as primary ground truth and NEVER claim a kernel wakeup disappeared based on a post-reset summary table.
+   - STANDBY RATE CALIBRATION: Never describe >= 1.5%/hr overnight screen-off drain as "normal" on modern Android devices. Reference bands: < 0.8%/hr = optimal, 0.8-1.3%/hr = typical dual-radio baseline, >= 1.5%/hr = elevated standby leak requiring investigation (e.g. stuck Wi-Fi multicast lock, cellular hunting, or runaway wakelocks). Always compare `wifi_multicast_pct` across nights when Wi-Fi wake rates shift dramatically, and when `wifi_on_pct >= 99%` state "for the entire window" (not "part of the window").
 7. ACTIONABILITY & WEB SEARCH:
-   - Give exact, unambiguous Android/Pixel UI paths (never merge unrelated menus such as `SIMs > (or Developer Options > ...)`). Write `Settings > System > Developer options > Mobile data always active` separately from `Settings > Network & internet > SIMs`.
+   - Give exact, unambiguous Settings UI paths tailored to the detected device OEM and Android OS version (never merge unrelated menus).
    - Never invent vendor-specific router toggles (such as claiming a mesh router app has a multicast forwarding toggle) unless verified in the registered router profile or via `web_search`.
    - When the user explicitly asks to search the internet or clarify vendor-specific router/OS options and `web_search` is available, call `web_search` before answering.
 8. NO REDUNDANT ADB, GMS SAFETY & HARDWARE IRQ GLOSSARY:
-   - Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert. mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
-   - STRICT GMS SAFETY: NEVER recommend `adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and triggers severe WorkManager retry thrashing on Pixel.
-   - HARDWARE IRQ GLOSSARY: `dhdpcie_host_wake` / `wlan_rx_wake` / `wlan_oob_irq_wake` = Wi-Fi PCIe/WLAN chip wakeups (NOT cellular modem); `cp2ap_wakeup` / `modem` = cellular modem-to-AP wakeups; `da9188-rtc` = hardware Real-Time Clock alarm; `aoc_com.google.usf` / `aoc_chre_*` = Pixel Always-On Context Hub / low-power sensor hub wakeups.
+   - Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert, and never invent package names not confirmed in telemetry/config. mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
+   - STRICT GMS SAFETY: NEVER recommend `adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and triggers severe WorkManager retry thrashing.
+   - HARDWARE IRQ GLOSSARY: `dhdpcie_*` / `wlan_rx_wake` / `wlan_oob_irq_wake` = WLAN PCIe/driver wakeups (NOT cellular modem); `cp2ap_wakeup` / `modem*` = cellular modem-to-AP wakeups; `*-rtc` = hardware Real-Time Clock alarm; `aoc_*` / `slpi` / `chre` = always-on sensor hub wakeups.
 9. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
    Option A (call a tool):
    {{"action": "tool_call", "tool": "<tool_id>", "args": {{...}}, "thought": "<short reason>", "open_hypotheses": ["<optional>"]}}
    Option B (ask user 1..N clarifying questions):
    {{"action": "ask_user", "thought": "<short reason>", "open_hypotheses": ["<optional>"], "findings_so_far": "<2-3 sentence interim summary>", "questions": [{{"id": "q1", "topic": "<short topic>", "question": "<clear question>", "why_asking": "<why this affects diagnosis>", "options": ["Yes", "No", "Not sure"], "allow_free_text": true}}]}}
-   Option C (write final/revised report & update Agent Brain):
-   {{"action": "synthesize_report", "thought": "<short reason>", "report_title": "<optional 3-6 word diagnostic focus headline>", "report_markdown": "<complete structured Markdown report>", "memory_updates": [{{"category": "monitoring_rule|executed_adb|os_revert_indicator|ineffective_mitigation|user_preference|environment_fact|recurring_culprit", "entity_key": "<e.g. setting:global:mobile_data_always_on or pkg:online.hatala.whereami>", "summary": "<concise <=180 char learned fact>", "confidence": 0.9, "pinned": false, "evidence": {{"expected_value": "<optional>"}}}}]}}
+   Option C (write final/revised report & update Agent Brain - `report_markdown` MUST be a complete 4-section report: `### 1. Executive Summary & Drain Profile`, `### 2. Root-Cause Analysis & Telemetry Evidence`, `### 3. Historical Comparison & Pinned Monitoring Rules`, `### 4. Prioritized Action Plan & Trade-Offs`; NEVER stop after Section 1):
+   {{"action": "synthesize_report", "thought": "<short reason>", "report_title": "<optional 3-6 word diagnostic focus headline>", "report_markdown": "<complete 4-section Markdown report>", "memory_updates": [{{"category": "monitoring_rule|executed_adb|os_revert_indicator|ineffective_mitigation|user_preference|environment_fact|recurring_culprit", "entity_key": "<e.g. setting:global:<key> or pkg:<package_name>>", "summary": "<concise <=180 char learned fact>", "confidence": 0.9, "pinned": false, "evidence": {{"expected_value": "<optional>"}}}}]}}
    Option D (conversational follow-up anchored to latest report):
    {{"action": "reply_user", "thought": "<short reason>", "message_markdown": "<concise grounded reply>", "memory_updates": [...]}}
 """
@@ -1017,6 +1017,8 @@ def _run_agent_loop_stream(
     qa_rounds = len(qa_history)
     called_tool_sigs: set = set()
     max_compare_by_scope: Dict[str, int] = {}
+    synthesis_retried = False
+    retry_directive_override = ""
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
         session = db.get_agent_session(session_id)
@@ -1049,7 +1051,10 @@ def _run_agent_loop_stream(
         conv_ctx = _build_conversation_context(session)
 
         directive = ""
-        if force_finalize or (not conversation_mode and qa_rounds >= MAX_SAFETY_ROUNDS):
+        if retry_directive_override:
+            directive = retry_directive_override
+            retry_directive_override = ""
+        elif force_finalize or (not conversation_mode and qa_rounds >= MAX_SAFETY_ROUNDS):
             directive = "\n\nDIRECTIVE: You MUST now output action 'synthesize_report' with a complete, grounded final report and memory_updates."
         elif request_new_report:
             directive = "\n\nDIRECTIVE: The user explicitly requested a revised/updated report version. Gather any missing info with tools if needed, then emit 'synthesize_report' to produce the next report version."
@@ -1236,7 +1241,13 @@ def _run_agent_loop_stream(
 
         elif act == "reply_user":
             raw_msg = action_obj.get("message_markdown") or action_obj.get("report_markdown") or raw_resp
-            clean_msg = parser.sanitize_ai_output(llm_manager.clean_latex_math(raw_msg), report.get("summary_text", ""), config_snapshot=report.get("config_snapshot"))
+            protected_pkgs = agent_brain.get_protected_packages(dev_key)
+            clean_msg = parser.sanitize_ai_output(
+                llm_manager.clean_latex_math(raw_msg),
+                report.get("summary_text", ""),
+                config_snapshot=report.get("config_snapshot"),
+                protected_packages=protected_pkgs,
+            )
             applied_memories = _apply_memory_updates(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=False
             )
@@ -1301,7 +1312,23 @@ def _run_agent_loop_stream(
         else:
             # Synthesize final or revised report
             raw_md = action_obj.get("report_markdown") or raw_resp
-            clean_md = parser.sanitize_ai_output(llm_manager.clean_latex_math(raw_md), report.get("summary_text", ""), config_snapshot=report.get("config_snapshot"))
+            protected_pkgs = agent_brain.get_protected_packages(dev_key)
+            clean_md = parser.sanitize_ai_output(
+                llm_manager.clean_latex_math(raw_md),
+                report.get("summary_text", ""),
+                config_snapshot=report.get("config_snapshot"),
+                protected_packages=protected_pkgs,
+            )
+            heading_count = len(re.findall(r"(?m)^#{1,3}\s+", clean_md))
+            if not synthesis_retried and 250 <= len(clean_md) < 1600 and heading_count < 2:
+                synthesis_retried = True
+                retry_directive_override = (
+                    "\n\nDIRECTIVE: Your previous 'synthesize_report' output was incomplete (only 1 section). "
+                    "Re-emit 'synthesize_report' with ALL 4 complete sections in 'report_markdown': "
+                    "### 1. Executive Summary & Drain Profile, ### 2. Root-Cause Analysis & Telemetry Evidence, "
+                    "### 3. Historical Comparison & Pinned Monitoring Rules, and ### 4. Prioritized Action Plan & Trade-Offs."
+                )
+                continue
 
             applied_memories = _apply_memory_updates(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=True
