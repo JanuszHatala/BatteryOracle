@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.19 - 2026-12-05
+
+### Improvements
+- **Single-Line Composer Hints:** Shortened the Enter-shortcut and Markdown/slash-command hints cleanly on narrow Advisor panels so they stay on a single line.
+
+---
+
 ## Version 2.0.18 - 2026-12-05
 
 ### Improvements & Fixes

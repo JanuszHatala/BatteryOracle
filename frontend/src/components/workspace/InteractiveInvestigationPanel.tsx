@@ -3324,20 +3324,31 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[11px] text-slate-400">
+            <div className="flex items-center justify-between gap-2 flex-nowrap px-1 text-[11px] text-slate-400 min-w-0">
               <button
                 type="button"
                 onClick={handleToggleEnterMode}
-                className="hover:text-slate-200 transition-colors flex items-center gap-1 cursor-pointer"
+                title={
+                  effectiveEnterMode === 'send'
+                    ? 'Enter: Send • Shift+Enter: New Line'
+                    : 'Enter: New Line • Ctrl+Enter: Send'
+                }
+                className="hover:text-slate-200 transition-colors flex items-center gap-1 cursor-pointer min-w-0 truncate"
               >
-                <CornerDownLeft className="w-3 h-3 text-slate-500" />
-                <span>
+                <CornerDownLeft className="w-3 h-3 text-slate-500 shrink-0" />
+                <span className="hidden @[440px]:inline truncate">
                   {effectiveEnterMode === 'send'
                     ? 'Enter: Send • Shift+Enter: New Line'
                     : 'Enter: New Line • Ctrl+Enter: Send'}
                 </span>
+                <span className="@[440px]:hidden truncate">
+                  {effectiveEnterMode === 'send' ? 'Enter: Send' : 'Ctrl+Enter: Send'}
+                </span>
               </button>
-              <span className="text-slate-500">Markdown & /compact supported</span>
+              <span className="text-slate-500 whitespace-nowrap shrink-0">
+                <span className="hidden @[440px]:inline">Markdown & /compact supported</span>
+                <span className="hidden @[280px]:inline @[440px]:hidden">MD · /compact</span>
+              </span>
             </div>
           </div>
         );

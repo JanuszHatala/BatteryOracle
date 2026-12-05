@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.19] - 2026-12-05
+- **Single-Line Composer Footer Hints (`InteractiveInvestigationPanel.tsx`):** Enforced `flex-nowrap` and responsive `@[280px]` / `@[440px]` compact labels on the Enter-mode toggle and `/compact` hint so the footer stays on one line at narrow panel widths.
+
 ## [2.0.18] - 2026-12-05
 - **Artifact Card & Single-Row Bottom Toolbar (`InteractiveInvestigationPanel.tsx`):** Moved the model pill into Row 1 of inline Canvas report cards with full-width Row 2 title, and enforced a single-row `flex-nowrap` bottom composer toolbar using progressive `@container` disclosure (`@[310px]`..`@[840px]`) into the `More` menu so `Re-run` and `Send` stay aligned at all widths.
 
