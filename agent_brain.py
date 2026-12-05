@@ -27,11 +27,36 @@ STALE_ANALYTICAL_REPORT_GAP = 5
 
 
 def normalize_device_key(device_info: str) -> str:
-    """Extract a stable device identifier (e.g. 'Manufacturer Model') from device_info."""
+    """Extract a stable, URL-safe device identifier (e.g. 'Manufacturer Model') from device_info."""
     if not device_info:
         return "Android Device"
-    head = str(device_info).split("|")[0].strip()
+    head = str(device_info).split("|")[0].strip().replace("/", "-")
     return head or "Android Device"
+
+
+def parse_device_metadata(device_info: str) -> Dict[str, Any]:
+    """Extract structured device metadata from a formatted device_info string."""
+    device_key = normalize_device_key(device_info)
+    os_build = ""
+    capacity_mah: Optional[int] = None
+    if device_info:
+        parts = [p.strip() for p in str(device_info).split("|") if p.strip()]
+        for part in parts[1:]:
+            lower = part.lower()
+            if lower.startswith("build:"):
+                os_build = part[6:].strip()
+            elif lower.startswith("capacity:"):
+                m = re.search(r"(\d+)", part[9:])
+                if m:
+                    try:
+                        capacity_mah = int(m.group(1))
+                    except Exception:
+                        capacity_mah = None
+    return {
+        "device_key": device_key,
+        "os_build": os_build,
+        "capacity_mah": capacity_mah,
+    }
 
 
 def _parse_report_ts(ts_str: str) -> Optional[datetime]:

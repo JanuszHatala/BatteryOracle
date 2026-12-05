@@ -11,6 +11,8 @@ class ReportSummary(BaseModel):
     description: Optional[str] = ""
     timestamp_str: Optional[str] = ""
     device_info: Optional[str] = ""
+    device_key: str = ""
+    has_archive: bool = False
     rate_per_hr: Optional[float] = None
     status: Optional[str] = None
     created_at: Optional[str] = None
@@ -35,6 +37,8 @@ class ReportDetail(BaseModel):
     description: Optional[str] = ""
     timestamp_str: Optional[str] = ""
     device_info: Optional[str] = ""
+    device_key: str = ""
+    has_archive: bool = False
     summary_text: str
     initial_analysis: str
     reasoning_trace: Optional[str] = ""
@@ -205,6 +209,7 @@ class SettingsResponse(BaseModel):
     agent_autonomy_mode: str = "balanced"
     agent_tool_policies: Dict[str, str] = Field(default_factory=dict)
     agent_context_soft_budget: int = 16000
+    raw_archive_retention_per_device: int = 10
     sidebar_collapsed: bool = False
     sidebar_width: int = 320
     providers: List[ProviderPresetInfo] = Field(default_factory=list)
@@ -236,6 +241,7 @@ class SettingsUpdateRequest(BaseModel):
     agent_autonomy_mode: Optional[str] = None
     agent_tool_policies: Optional[Dict[str, str]] = None
     agent_context_soft_budget: Optional[int] = None
+    raw_archive_retention_per_device: Optional[int] = None
 
 
 class ModelItemDetail(BaseModel):
@@ -298,6 +304,7 @@ class DeviceProfileSummary(BaseModel):
     profile_name: str
     device_model: Optional[str] = "Unknown Device"
     os_build: Optional[str] = "Unknown OS"
+    device_key: Optional[str] = ""
     is_active_context: bool = False
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
@@ -308,6 +315,7 @@ class DeviceProfileDetail(BaseModel):
     profile_name: str
     device_model: Optional[str] = "Unknown Device"
     os_build: Optional[str] = "Unknown OS"
+    device_key: Optional[str] = ""
     is_active_context: bool = False
     raw_content: str
     parsed_data: Dict[str, Any]
@@ -319,7 +327,8 @@ class DeviceProfileDetail(BaseModel):
 
 
 class DeviceProfileUpdate(BaseModel):
-    profile_name: str
+    profile_name: Optional[str] = None
+    device_key: Optional[str] = None
 
 
 class ProfileCompareRequest(BaseModel):
@@ -447,6 +456,7 @@ class AgentApproveToolRequest(BaseModel):
 class AgentFollowupMessageRequest(BaseModel):
     message: str
     request_new_report: bool = False
+    report_id: Optional[int] = None
     scope: Optional[str] = None
     custom_start: Optional[str] = None
     custom_end: Optional[str] = None
@@ -478,3 +488,92 @@ class BrainMemoryUpdateRequest(BaseModel):
 class BrainCompactRequest(BaseModel):
     device_key: str
     force: bool = False
+
+
+# --- Multi-Device, Continuous Advisor, Experiments & ADB Schemas ---
+
+class DeviceItem(BaseModel):
+    device_key: str
+    display_name: str
+    manufacturer: Optional[str] = ""
+    model: Optional[str] = ""
+    os_build: Optional[str] = ""
+    capacity_mah: Optional[int] = None
+    adb_serial: Optional[str] = ""
+    adb_endpoint: Optional[str] = ""
+    notes: Optional[str] = ""
+    report_count: int = 0
+    latest_report_id: Optional[int] = None
+    latest_report_at: Optional[str] = None
+    active_experiment_count: int = 0
+    brain_memory_count: int = 0
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class DeviceUpdateRequest(BaseModel):
+    display_name: Optional[str] = None
+    adb_serial: Optional[str] = None
+    adb_endpoint: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class DeviceAgentMessageRequest(BaseModel):
+    report_id: int
+    scope: str = "night"
+    custom_start: Optional[str] = None
+    custom_end: Optional[str] = None
+    message: Optional[str] = None
+    action_preset: Optional[str] = None
+    request_new_report: bool = False
+    tool_policy_overrides: Optional[Dict[str, str]] = None
+    agent_provider: Optional[str] = None
+    agent_model: Optional[str] = None
+    compactor_provider: Optional[str] = None
+    compactor_model: Optional[str] = None
+
+
+class AgentFocusUpdateRequest(BaseModel):
+    report_id: int
+    scope: str = "night"
+    custom_start: Optional[str] = None
+    custom_end: Optional[str] = None
+
+
+class ExperimentCreateRequest(BaseModel):
+    title: str
+    hypothesis: str
+    action_taken: Optional[str] = ""
+    target_metrics: Optional[Dict[str, Any]] = Field(default_factory=dict)
+    baseline_report_id: Optional[int] = None
+    status: str = "proposed"
+
+
+class ExperimentUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    hypothesis: Optional[str] = None
+    action_taken: Optional[str] = None
+    target_metrics: Optional[Dict[str, Any]] = None
+    status: Optional[str] = None
+    verdict_report_id: Optional[int] = None
+    verdict_summary: Optional[str] = None
+
+
+class AdbPairRequest(BaseModel):
+    host_port: str
+    pairing_code: str
+
+
+class AdbConnectRequest(BaseModel):
+    host_port: str
+    device_key: Optional[str] = None
+
+
+class AdbDisconnectRequest(BaseModel):
+    host_port: Optional[str] = None
+
+
+class AdbCaptureProfileRequest(BaseModel):
+    device_key: Optional[str] = None
+    serial: Optional[str] = None
+    profile_name: Optional[str] = None

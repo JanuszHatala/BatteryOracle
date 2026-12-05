@@ -4,6 +4,17 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.15 - 2026-12-05
+
+### New Features
+- **Multi-Device Isolation & Global Device Selector:** Automatically detects and registers each Android device from uploaded bug reports, adds a global Device Selector in the top header, and isolates reports, Agent Brain memory, experiments, and Advisor threads per device while keeping Wi-Fi Router profiles shared across all devices.
+- **Continuous Device Forensic Advisor:** Transforms the right-hand Agent panel into a continuous device-level investigator that persists across consecutive bug reports, displays a live Focus indicator for the active report and time window, inserts focus-switch dividers, automatically compacts stale report context on report switches, and lets you cross-verify One-Shot reports or start a fresh thread at any time.
+- **Raw Bugreport Archive Forensics:** Retains recent raw bug report archives per device (configurable in Settings, defaulting to the latest 10 per device) so the Advisor can autonomously list, inspect, and search any raw Android system service dump on demand.
+- **Cross-Day Experiment Tracker:** Adds an Experiments drawer and Advisor integration to propose battery optimization hypotheses, mark them active, and score them (`passed`, `partial`, or `failed`) when new bug reports arrive.
+- **Live & Wireless ADB Integration (Container-Ready):** Includes ADB tooling inside the container with persistent pairing keys, Wireless Debugging pair/connect/disconnect controls, 1-click live device profile capture, read-only live inspection, and strictly approval-gated tuning actions.
+
+---
+
 ## Version 2.0.14 - 2026-12-05
 
 ### Improvements

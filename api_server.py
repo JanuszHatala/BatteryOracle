@@ -19,9 +19,11 @@ import backfill_reports
 import agent_brain
 import agent_tools
 import agent_service
+import bugreport_archive
+import adb_service
 
 
-APP_VERSION = "2.0.14"
+APP_VERSION = "2.0.15"
 
 
 @asynccontextmanager
@@ -106,6 +108,8 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
                 artifact_id=data.get("artifact_id"),
                 version=data.get("version"),
             )
+    dev_key = rep.get("device_key") or agent_brain.normalize_device_key(rep.get("device_info", ""))
+    has_arch = bool(bugreport_archive.resolve_report_archive_path(rep))
     return schemas.ReportDetail(
         id=rep["id"],
         file_hash=rep["file_hash"],
@@ -114,6 +118,8 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
         description=rep.get("description", ""),
         timestamp_str=rep.get("timestamp_str", ""),
         device_info=rep.get("device_info", ""),
+        device_key=dev_key,
+        has_archive=has_arch,
         summary_text=summary_text,
         initial_analysis=parser.sanitize_ai_output(rep.get("initial_analysis", ""), summary_text),
         reasoning_trace=rep.get("reasoning_trace", ""),
@@ -128,9 +134,8 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
 # --- Reports Management ---
 
 @app.get("/api/v1/reports", response_model=List[schemas.ReportSummary])
-
-def list_reports():
-    summaries = db.get_all_reports_summary()
+def list_reports(device_key: Optional[str] = None):
+    summaries = db.get_all_reports_summary(device_key=device_key)
     results = []
     for s in summaries:
         results.append(schemas.ReportSummary(
@@ -140,6 +145,8 @@ def list_reports():
             description=s.get("description", ""),
             timestamp_str=s.get("timestamp_str", ""),
             device_info=s.get("device_info", ""),
+            device_key=s.get("device_key") or agent_brain.normalize_device_key(s.get("device_info", "")),
+            has_archive=bool(s.get("has_archive") or bugreport_archive.resolve_report_archive_path(s)),
             rate_per_hr=s.get("rate_per_hr"),
             status=s.get("status"),
             created_at=s.get("created_at")
@@ -170,9 +177,19 @@ async def upload_report(
 
     existing = db.get_report_by_hash(processed["file_hash"])
     if existing:
+        if not existing.get("archive_path"):
+            try:
+                dk_ex = existing.get("device_key") or agent_brain.normalize_device_key(existing.get("device_info", ""))
+                arch_path = bugreport_archive.save_archive(existing["file_hash"], existing["filename"], content, dk_ex)
+                db.update_report_archive_path(existing["id"], arch_path)
+                bugreport_archive.prune_device_archives(dk_ex)
+                existing = db.get_report_by_id(existing["id"]) or existing
+            except Exception:
+                pass
         return _format_report_detail(existing)
 
     resolved_name = custom_name.strip() if custom_name and custom_name.strip() else processed["custom_name"]
+    dev_key = agent_brain.normalize_device_key(processed["device_info"])
     report_id = db.save_report(
         file_hash=processed["file_hash"],
         filename=processed["filename"],
@@ -188,7 +205,14 @@ async def upload_report(
         config_snapshot=processed.get("config_snapshot"),
         structured_telemetry=processed.get("structured_telemetry"),
         timeline_events=processed.get("timeline_events"),
+        device_key=dev_key,
     )
+    try:
+        arch_path = bugreport_archive.save_archive(processed["file_hash"], processed["filename"], content, dev_key)
+        db.update_report_archive_path(report_id, arch_path)
+        bugreport_archive.prune_device_archives(dev_key)
+    except Exception:
+        pass
 
     created = db.get_report_by_id(report_id)
     if not created:
@@ -233,9 +257,19 @@ async def upload_report_stream(
                 progress_callback("saving", 95, "Saving report to database...")
                 existing = db.get_report_by_hash(processed["file_hash"])
                 if existing:
+                    if not existing.get("archive_path"):
+                        try:
+                            dk_ex = existing.get("device_key") or agent_brain.normalize_device_key(existing.get("device_info", ""))
+                            arch_path = bugreport_archive.save_archive(existing["file_hash"], existing["filename"], content, dk_ex)
+                            db.update_report_archive_path(existing["id"], arch_path)
+                            bugreport_archive.prune_device_archives(dk_ex)
+                            existing = db.get_report_by_id(existing["id"]) or existing
+                        except Exception:
+                            pass
                     rep_detail = _format_report_detail(existing)
                 else:
                     resolved_name = custom_name.strip() if custom_name and custom_name.strip() else processed["custom_name"]
+                    dev_key = agent_brain.normalize_device_key(processed["device_info"])
                     report_id = db.save_report(
                         file_hash=processed["file_hash"],
                         filename=processed["filename"],
@@ -251,7 +285,14 @@ async def upload_report_stream(
                         config_snapshot=processed.get("config_snapshot"),
                         structured_telemetry=processed.get("structured_telemetry"),
                         timeline_events=processed.get("timeline_events"),
+                        device_key=dev_key,
                     )
+                    try:
+                        arch_path = bugreport_archive.save_archive(processed["file_hash"], processed["filename"], content, dev_key)
+                        db.update_report_archive_path(report_id, arch_path)
+                        bugreport_archive.prune_device_archives(dev_key)
+                    except Exception:
+                        pass
                     created = db.get_report_by_id(report_id)
                     if not created:
                         raise ValueError("Failed to retrieve persisted report.")
@@ -337,7 +378,9 @@ def delete_report(report_id: int):
     rep = db.get_report_by_id(report_id)
     if not rep:
         raise HTTPException(status_code=404, detail="Report not found.")
+    arch_path = rep.get("archive_path")
     db.delete_report(report_id)
+    bugreport_archive.delete_archive_if_unreferenced(arch_path)
     return {"deleted": True, "id": report_id}
 
 
@@ -932,6 +975,7 @@ def get_settings():
         agent_autonomy_mode=agent_tools.get_autonomy_mode(),
         agent_tool_policies=agent_tools.get_saved_tool_policies(),
         agent_context_soft_budget=int(db.get_setting("agent_context_soft_budget", "16000")),
+        raw_archive_retention_per_device=bugreport_archive.get_retention_limit(),
         sidebar_collapsed=db.get_setting("sidebar_collapsed", "false").lower() == "true",
         sidebar_width=int(db.get_setting("sidebar_width", "320")),
         providers=providers_list
@@ -1013,6 +1057,10 @@ def update_settings(req: schemas.SettingsUpdateRequest):
         db.set_setting("agent_tool_policies", json.dumps(cur))
     if req.agent_context_soft_budget is not None:
         db.set_setting("agent_context_soft_budget", str(max(4000, min(200000, req.agent_context_soft_budget))))
+    if req.raw_archive_retention_per_device is not None:
+        val = int(req.raw_archive_retention_per_device)
+        clamped = 0 if val <= 0 else max(1, min(100, val))
+        db.set_setting("raw_archive_retention_per_device", str(clamped))
 
     return get_settings()
 
@@ -1159,6 +1207,7 @@ def _format_device_profile_detail(p: dict) -> schemas.DeviceProfileDetail:
         profile_name=p["profile_name"],
         device_model=p.get("device_model") or p.get("parsed_data", {}).get("device_model", "Unknown Device"),
         os_build=p.get("os_build") or p.get("parsed_data", {}).get("os_build", "Unknown OS"),
+        device_key=p.get("device_key") or "",
         is_active_context=(p["id"] == active_id),
         raw_content=p["raw_content"],
         parsed_data=p.get("parsed_data", {}),
@@ -1171,8 +1220,8 @@ def _format_device_profile_detail(p: dict) -> schemas.DeviceProfileDetail:
 
 
 @app.get("/api/v1/device-profiles", response_model=List[schemas.DeviceProfileSummary])
-def list_device_profiles():
-    profiles = db.get_all_device_profiles()
+def list_device_profiles(device_key: Optional[str] = None):
+    profiles = db.get_all_device_profiles(device_key=device_key)
     active_id = db.get_active_device_profile_id()
     return [
         schemas.DeviceProfileSummary(
@@ -1180,6 +1229,7 @@ def list_device_profiles():
             profile_name=p["profile_name"],
             device_model=p.get("device_model") or p.get("parsed_data", {}).get("device_model", "Unknown Device"),
             os_build=p.get("os_build") or p.get("parsed_data", {}).get("os_build", "Unknown OS"),
+            device_key=p.get("device_key") or "",
             is_active_context=(p["id"] == active_id),
             created_at=_to_iso(p.get("created_at")),
             updated_at=_to_iso(p.get("updated_at"))
@@ -1299,7 +1349,10 @@ def rename_device_profile(profile_id: int, req: schemas.DeviceProfileUpdate):
     p = db.get_device_profile(profile_id)
     if not p:
         raise HTTPException(status_code=404, detail="Device profile not found.")
-    db.update_device_profile_name(profile_id, req.profile_name)
+    if req.profile_name is not None and req.profile_name.strip():
+        db.update_device_profile_name(profile_id, req.profile_name)
+    if req.device_key is not None:
+        db.update_device_profile_device_key(profile_id, req.device_key)
     updated = db.get_device_profile(profile_id)
     return _format_device_profile_detail(updated)
 
@@ -1642,6 +1695,17 @@ def post_agent_followup_message(session_id: int, req: schemas.AgentFollowupMessa
     sess = db.get_agent_session(session_id)
     if not sess:
         raise HTTPException(status_code=404, detail="Agent session not found.")
+    if req.report_id is not None:
+        try:
+            agent_service.switch_session_focus(
+                session_id=session_id,
+                report_id=req.report_id,
+                scope=req.scope or sess.get("scope", "night"),
+                custom_start=req.custom_start,
+                custom_end=req.custom_end,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     return StreamingResponse(
         agent_service.send_followup_message_stream(
             session_id=session_id,
@@ -2009,6 +2073,195 @@ def delete_agent_brain_memory(memory_id: int):
 @app.post("/api/v1/agent/brain/compact")
 def compact_agent_brain_endpoint(req: schemas.BrainCompactRequest):
     return agent_brain.compact_brain(device_key=req.device_key, force=req.force)
+
+
+# --- Multi-Device Registry, Continuous Device Advisor, Experiments & ADB ---
+
+@app.get("/api/v1/devices", response_model=List[schemas.DeviceItem])
+def list_devices_endpoint():
+    return db.list_devices()
+
+
+@app.put("/api/v1/devices/{device_key}", response_model=schemas.DeviceItem)
+def update_device_endpoint(device_key: str, req: schemas.DeviceUpdateRequest):
+    updated = db.update_device(
+        device_key,
+        display_name=req.display_name,
+        adb_serial=req.adb_serial,
+        adb_endpoint=req.adb_endpoint,
+        notes=req.notes,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Device not found.")
+    for item in db.list_devices():
+        if item["device_key"] == device_key:
+            return item
+    return updated
+
+
+@app.get("/api/v1/devices/{device_key}/agent/session")
+def get_device_advisor_session_endpoint(device_key: str):
+    active = db.get_active_device_agent_session(device_key)
+    all_sessions = db.list_device_agent_sessions(device_key, include_archived=True)
+    archived = [
+        {
+            "id": s["id"],
+            "report_id": s["report_id"],
+            "scope": s["scope"],
+            "status": s["status"],
+            "message_count": len(s.get("messages") or []),
+            "updated_at": s.get("updated_at"),
+            "created_at": s.get("created_at"),
+        }
+        for s in all_sessions
+        if s.get("is_archived")
+    ]
+    return {
+        "device_key": device_key,
+        "session": agent_service.normalize_legacy_session_turns(active) if active else None,
+        "archived_sessions": archived[:20],
+        "experiments": db.list_experiments(device_key),
+    }
+
+
+@app.post("/api/v1/devices/{device_key}/agent/message")
+def post_device_advisor_message_endpoint(device_key: str, req: schemas.DeviceAgentMessageRequest):
+    rep = db.get_report_by_id(req.report_id)
+    if not rep:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    return StreamingResponse(
+        agent_service.start_or_continue_device_advisor_stream(
+            device_key=device_key,
+            report_id=req.report_id,
+            scope=req.scope,
+            custom_start=req.custom_start,
+            custom_end=req.custom_end,
+            message=req.message,
+            action_preset=req.action_preset,
+            request_new_report=req.request_new_report,
+            tool_policy_overrides=req.tool_policy_overrides,
+            agent_provider=req.agent_provider,
+            agent_model=req.agent_model,
+            compactor_provider=req.compactor_provider,
+            compactor_model=req.compactor_model,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.put("/api/v1/agent/sessions/{session_id}/focus")
+def update_agent_session_focus_endpoint(session_id: int, req: schemas.AgentFocusUpdateRequest):
+    try:
+        return agent_service.switch_session_focus(
+            session_id=session_id,
+            report_id=req.report_id,
+            scope=req.scope,
+            custom_start=req.custom_start,
+            custom_end=req.custom_end,
+        )
+    except ValueError as e:
+        msg = str(e)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg)
+
+
+@app.post("/api/v1/devices/{device_key}/agent/new-thread")
+def archive_device_advisor_thread_endpoint(device_key: str):
+    count = db.archive_device_agent_sessions(device_key)
+    return {"device_key": device_key, "archived_count": count}
+
+
+@app.get("/api/v1/devices/{device_key}/experiments")
+def list_device_experiments_endpoint(device_key: str, status: Optional[str] = None):
+    return {"device_key": device_key, "experiments": db.list_experiments(device_key, status=status)}
+
+
+@app.post("/api/v1/devices/{device_key}/experiments")
+def create_device_experiment_endpoint(device_key: str, req: schemas.ExperimentCreateRequest):
+    return db.create_experiment(
+        device_key=device_key,
+        title=req.title,
+        hypothesis=req.hypothesis,
+        action_taken=req.action_taken or "",
+        target_metrics=req.target_metrics,
+        baseline_report_id=req.baseline_report_id,
+        status=req.status,
+    )
+
+
+@app.put("/api/v1/experiments/{experiment_id}")
+def update_experiment_endpoint(experiment_id: int, req: schemas.ExperimentUpdateRequest):
+    existing = db.get_experiment(experiment_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Experiment not found.")
+    return db.update_experiment(
+        experiment_id,
+        title=req.title,
+        hypothesis=req.hypothesis,
+        action_taken=req.action_taken,
+        target_metrics=req.target_metrics,
+        status=req.status,
+        verdict_report_id=req.verdict_report_id,
+        verdict_summary=req.verdict_summary,
+    )
+
+
+@app.delete("/api/v1/experiments/{experiment_id}")
+def delete_experiment_endpoint(experiment_id: int):
+    if not db.delete_experiment(experiment_id):
+        raise HTTPException(status_code=404, detail="Experiment not found.")
+    return {"deleted": True, "id": experiment_id}
+
+
+@app.get("/api/v1/adb/status")
+def get_adb_status_endpoint():
+    return adb_service.get_adb_status()
+
+
+@app.post("/api/v1/adb/pair")
+def pair_adb_device_endpoint(req: schemas.AdbPairRequest):
+    try:
+        return adb_service.pair_device(req.host_port, req.pairing_code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/connect")
+def connect_adb_device_endpoint(req: schemas.AdbConnectRequest):
+    try:
+        return adb_service.connect_device(req.host_port, device_key=req.device_key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/disconnect")
+def disconnect_adb_device_endpoint(req: Optional[schemas.AdbDisconnectRequest] = None):
+    try:
+        return adb_service.disconnect_device(req.host_port if req else None)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/capture-profile", response_model=schemas.DeviceProfileDetail)
+def capture_live_adb_profile_endpoint(req: Optional[schemas.AdbCaptureProfileRequest] = None):
+    try:
+        prof = adb_service.capture_live_device_profile(
+            device_key=req.device_key if req else None,
+            serial=req.serial if req else None,
+            profile_name=req.profile_name if req else None,
+        )
+        return _format_device_profile_detail(prof)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # --- Static Files & SPA Catch-All Route ---

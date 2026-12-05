@@ -5,6 +5,8 @@ export interface ReportSummary {
   description: string;
   timestamp_str: string;
   device_info: string;
+  device_key?: string;
+  has_archive?: boolean;
   rate_per_hr: number | null;
   status: string | null;
   created_at?: string;
@@ -36,8 +38,8 @@ export interface ReportArtifact {
 }
 
 export interface AgentMessage {
-  role: 'user' | 'assistant';
-  type: 'message' | 'reply' | 'artifact' | 'summary';
+  role: 'user' | 'assistant' | 'system';
+  type: 'message' | 'reply' | 'artifact' | 'summary' | 'focus_switch';
   content?: string;
   artifact_id?: number;
   version?: number;
@@ -50,6 +52,9 @@ export interface AgentMessage {
   created_at?: string;
   edited?: boolean;
   compacted?: boolean;
+  report_id?: number;
+  report_name?: string;
+  scope?: string;
 }
 
 export interface ReportDetail {
@@ -60,6 +65,8 @@ export interface ReportDetail {
   description: string;
   timestamp_str: string;
   device_info: string;
+  device_key?: string;
+  has_archive?: boolean;
   summary_text: string;
   initial_analysis: string;
   reasoning_trace: string;
@@ -255,6 +262,7 @@ export interface Settings {
   agent_autonomy_mode?: 'supervised' | 'balanced' | 'full_auto';
   agent_tool_policies?: Record<string, 'auto' | 'ask' | 'disabled'>;
   agent_context_soft_budget?: number;
+  raw_archive_retention_per_device?: number;
   sidebar_collapsed?: boolean;
   sidebar_width?: number;
   providers?: ProviderPresetInfo[];
@@ -494,6 +502,7 @@ export interface AgentStreamEvent {
     | 'questions'
     | 'context_compacted'
     | 'brain_update'
+    | 'experiment_update'
     | 'assistant_message'
     | 'completed'
     | 'error';
@@ -516,6 +525,7 @@ export interface AgentStreamEvent {
   artifact?: ReportArtifact;
   memory?: { id?: number; category: string; entity_key: string; summary: string; occurrence_count?: number };
   memory_updates?: Array<Record<string, any>>;
+  experiments?: AgentExperiment[];
   context_stats?: ContextStats;
   session?: AgentSession;
   detail?: any;
@@ -559,4 +569,71 @@ export interface BackfillResponse {
   skipped: number;
   failed: number;
   profiles_updated: number;
+}
+
+export interface DeviceItem {
+  device_key: string;
+  display_name: string;
+  manufacturer?: string;
+  model?: string;
+  os_build?: string;
+  capacity_mah?: number | null;
+  adb_serial?: string;
+  adb_endpoint?: string;
+  notes?: string;
+  report_count: number;
+  latest_report_id?: number | null;
+  latest_report_at?: string | null;
+  active_experiment_count: number;
+  brain_memory_count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AgentExperiment {
+  id: number;
+  device_key: string;
+  title: string;
+  hypothesis: string;
+  action_taken?: string;
+  target_metrics: Record<string, any>;
+  baseline_report_id?: number | null;
+  status: 'proposed' | 'active' | 'passed' | 'partial' | 'failed' | 'abandoned';
+  verdict_report_id?: number | null;
+  verdict_summary?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DeviceAgentSessionResponse {
+  device_key: string;
+  session: AgentSession | null;
+  archived_sessions: Array<{
+    id: number;
+    report_id: number;
+    scope: string;
+    status: string;
+    message_count: number;
+    updated_at?: string;
+    created_at?: string;
+  }>;
+  experiments: AgentExperiment[];
+}
+
+export interface AdbDeviceInfo {
+  serial: string;
+  state: string;
+  model?: string;
+  device?: string;
+  product?: string;
+  transport_id?: string;
+  is_wireless: boolean;
+}
+
+export interface AdbStatus {
+  available: boolean;
+  adb_path?: string | null;
+  version?: string | null;
+  devices: AdbDeviceInfo[];
+  error?: string | null;
 }

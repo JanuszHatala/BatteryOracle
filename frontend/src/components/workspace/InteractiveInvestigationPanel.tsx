@@ -13,7 +13,9 @@ import {
   Settings,
   ModelItemDetail,
   AgentMemoryItem,
-  DeviceBrainCard
+  DeviceBrainCard,
+  AgentExperiment,
+  AdbStatus
 } from '../../types/api';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
@@ -48,10 +50,16 @@ import {
   Pencil,
   Pin,
   X,
-  MoreHorizontal
+  MoreHorizontal,
+  FlaskConical,
+  Usb,
+  Plus,
+  Archive,
+  Play,
+  Terminal
 } from 'lucide-react';
 
-type ActivePanel = null | 'models' | 'artifacts' | 'tools' | 'brain' | 'context';
+type ActivePanel = null | 'models' | 'artifacts' | 'tools' | 'brain' | 'context' | 'experiments' | 'adb';
 
 const SHORT_SCOPE_LABELS: Record<string, string> = {
   all: 'Full',
@@ -117,6 +125,36 @@ const TOOL_FRIENDLY_META: Record<string, { label: string; running: string; done:
     running: 'Reviewing saved AI reports',
     done: 'Reviewed saved AI reports'
   },
+  list_bugreport_services: {
+    label: 'Raw bugreport services',
+    running: 'Listing raw bugreport services',
+    done: 'Listed raw bugreport services'
+  },
+  inspect_bugreport_service: {
+    label: 'Raw dumpsys section',
+    running: 'Inspecting raw dumpsys section',
+    done: 'Inspected raw dumpsys section'
+  },
+  search_bugreport: {
+    label: 'Raw bugreport search',
+    running: 'Searching raw bugreport archive',
+    done: 'Searched raw bugreport archive'
+  },
+  manage_experiment: {
+    label: 'Experiment tracker',
+    running: 'Updating experiment tracker',
+    done: 'Updated experiment tracker'
+  },
+  adb_inspect: {
+    label: 'Live ADB inspect',
+    running: 'Running read-only ADB check',
+    done: 'Completed read-only ADB check'
+  },
+  adb_execute: {
+    label: 'Live ADB action',
+    running: 'Executing approved ADB command',
+    done: 'Executed approved ADB command'
+  },
   web_search: {
     label: 'Web knowledge',
     running: 'Searching web knowledge',
@@ -170,6 +208,10 @@ function formatToolArgsFriendly(_toolName?: string, args?: Record<string, any>):
     return `Filter: "${args.filter_text}"${args.limit ? ` (up to ${args.limit} events)` : ''}${repSuffix}`;
   }
   if (args.count !== undefined) return `Last ${args.count} reports`;
+  if (args.service_name) return `Service: ${args.service_name}${args.filter_regex ? ` (${args.filter_regex})` : ''}${repSuffix}`;
+  if (args.pattern) return `Pattern: "${args.pattern}"${repSuffix}`;
+  if (args.command) return `Command: ${args.command}`;
+  if (args.operation) return `${args.operation}${args.title ? `: ${args.title}` : ''}${args.experiment_id ? ` #${args.experiment_id}` : ''}`;
   if (args.query) return `Query: "${args.query}"`;
   if (args.report_id || args.scope || args.version) {
     const parts = [];
@@ -210,6 +252,10 @@ function summarizeErrorFriendly(errDetail?: AiErrorDetail | null, rawMsg?: strin
 
 interface InteractiveInvestigationPanelProps {
   reportId: number;
+  reportName?: string;
+  hasArchive?: boolean;
+  deviceKey?: string;
+  deviceDisplayName?: string;
   deviceInfo?: string;
   scope: string;
   customStart?: string;
@@ -241,6 +287,10 @@ interface InvestigationStep {
 
 export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPanelProps> = ({
   reportId,
+  reportName,
+  hasArchive = false,
+  deviceKey: propDeviceKey,
+  deviceDisplayName,
   deviceInfo,
   scope,
   customStart,
@@ -275,6 +325,18 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [memoryUpdates, setMemoryUpdates] = useState<Array<Record<string, any>>>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [qaHistory, setQaHistory] = useState<Array<{ round: number; answers: AgentAnswerItem[]; steps?: Array<Record<string, any>>; uiSteps?: InvestigationStep[]; compacted?: boolean }>>([]);
+  const [experiments, setExperiments] = useState<AgentExperiment[]>([]);
+  const [newExpTitle, setNewExpTitle] = useState('');
+  const [newExpHypothesis, setNewExpHypothesis] = useState('');
+  const [newExpAction, setNewExpAction] = useState('');
+  const [creatingExp, setCreatingExp] = useState(false);
+
+  const [adbStatus, setAdbStatus] = useState<AdbStatus | null>(null);
+  const [adbPairEndpoint, setAdbPairEndpoint] = useState('');
+  const [adbPairCode, setAdbPairCode] = useState('');
+  const [adbConnectEndpoint, setAdbConnectEndpoint] = useState('');
+  const [adbBusy, setAdbBusy] = useState(false);
+  const [adbMessage, setAdbMessage] = useState<string | null>(null);
 
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
@@ -703,6 +765,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         },
         'done'
       );
+    } else if (ev.type === 'experiment_update' && ev.experiments) {
+      setExperiments(ev.experiments);
     } else if (ev.type === 'tool_approval_required') {
       markAllStepsDone();
       setPendingApproval({ tool: ev.tool || '', args: ev.args || {}, thought: ev.thought });
@@ -884,9 +948,199 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   }, [artifactRefreshNonce, refreshArtifacts]);
 
+  const deviceKey = (propDeviceKey || '').trim() || (deviceInfo || '').split('|')[0].trim().replace(/\//g, '-') || 'Android Device';
+
+  const loadAdbStatus = useCallback(async () => {
+    try {
+      const st = await api.getAdbStatus();
+      setAdbStatus(st);
+    } catch {
+      // ignore non-fatal ADB probe error
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAdbStatus();
+  }, [loadAdbStatus, activePanel]);
+
+  const handleAdvisorAction = async (opts: {
+    message?: string;
+    actionPreset?: 'investigate' | 'review_one_shot' | 'evaluate_experiments' | 'write_report';
+    requestNewReport?: boolean;
+  }) => {
+    const trimmed = (opts.message ?? '').trim();
+    const presetLabels: Record<string, string> = {
+      investigate: `Investigate current focus (R#${reportId} · ${SCOPE_LABELS[scope] || scope})`,
+      review_one_shot: `Verify One-Shot report(s) for R#${reportId} · ${SCOPE_LABELS[scope] || scope}`,
+      evaluate_experiments: `Evaluate open experiments against R#${reportId}`,
+      write_report: `Write Canvas report for R#${reportId} · ${SCOPE_LABELS[scope] || scope}`
+    };
+    const displayMsg = trimmed || (opts.actionPreset ? presetLabels[opts.actionPreset] : '');
+    setSteps([]);
+    setLastError(null);
+    if (displayMsg) {
+      setMessages((prev) => [
+        ...prev,
+        { role: 'user', type: 'message', content: displayMsg, created_at: new Date().toISOString() }
+      ]);
+    }
+    setStatus('running');
+    scrollToLiveTurn();
+    try {
+      await api.sendDeviceAdvisorMessageStream(
+        deviceKey,
+        {
+          report_id: reportId,
+          scope,
+          custom_start: customStart,
+          custom_end: customEnd,
+          message: trimmed || undefined,
+          action_preset: opts.actionPreset,
+          request_new_report: Boolean(opts.requestNewReport || opts.actionPreset === 'write_report'),
+          tool_policy_overrides: toolOverrides,
+          agent_provider: agentProviderOv || undefined,
+          agent_model: agentModelOv || undefined,
+          compactor_provider: compactorProviderOv || undefined,
+          compactor_model: compactorModelOv || undefined
+        },
+        handleStreamEvent
+      );
+      if (opts.actionPreset === 'write_report' || opts.requestNewReport) {
+        refreshArtifacts();
+      }
+    } catch (err) {
+      setStatus('error');
+      showError(err, 'Device Advisor');
+    }
+  };
+
+  const handleNewAdvisorThread = async () => {
+    const ok = await confirm({
+      title: 'Start Fresh Advisor Thread?',
+      message: `Archive the current continuous conversation for ${deviceDisplayName || deviceKey} and start a fresh thread? All Agent Brain memories and Experiments are preserved.`,
+      confirmLabel: 'Start Fresh Thread',
+      variant: 'primary'
+    });
+    if (!ok) return;
+    try {
+      await api.archiveDeviceAgentThread(deviceKey);
+      setSessionId(null);
+      setStatus('idle');
+      setSteps([]);
+      setQuestions([]);
+      setPendingApproval(null);
+      setMemoryUpdates([]);
+      setMessages([]);
+      setQaHistory([]);
+      setContextStats(null);
+      setLastError(null);
+    } catch (err) {
+      showError(err, 'Archiving Advisor Thread');
+    }
+  };
+
+  const handleCreateExperiment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newExpTitle.trim() || !newExpHypothesis.trim()) return;
+    setCreatingExp(true);
+    try {
+      const created = await api.createExperiment(deviceKey, {
+        title: newExpTitle.trim(),
+        hypothesis: newExpHypothesis.trim(),
+        action_taken: newExpAction.trim(),
+        baseline_report_id: reportId,
+        status: 'active'
+      });
+      setExperiments((prev) => [created, ...prev]);
+      setNewExpTitle('');
+      setNewExpHypothesis('');
+      setNewExpAction('');
+    } catch (err) {
+      showError(err, 'Creating Experiment');
+    } finally {
+      setCreatingExp(false);
+    }
+  };
+
+  const handleUpdateExperimentStatus = async (expId: number, nextStatus: string) => {
+    try {
+      const updated = await api.updateExperiment(expId, { status: nextStatus });
+      setExperiments((prev) => prev.map((ex) => (ex.id === expId ? updated : ex)));
+    } catch (err) {
+      showError(err, 'Updating Experiment');
+    }
+  };
+
+  const handleDeleteExperiment = async (expId: number) => {
+    try {
+      await api.deleteExperiment(expId);
+      setExperiments((prev) => prev.filter((ex) => ex.id !== expId));
+    } catch (err) {
+      showError(err, 'Deleting Experiment');
+    }
+  };
+
+  const handleAdbPair = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adbPairEndpoint.trim() || !adbPairCode.trim()) return;
+    setAdbBusy(true);
+    setAdbMessage(null);
+    try {
+      const res = await api.pairAdbDevice(adbPairEndpoint.trim(), adbPairCode.trim());
+      setAdbMessage(res.output);
+      if (res.success) setAdbPairCode('');
+    } catch (err: any) {
+      setAdbMessage(err?.message || 'Pairing failed');
+    } finally {
+      setAdbBusy(false);
+    }
+  };
+
+  const handleAdbConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adbConnectEndpoint.trim()) return;
+    setAdbBusy(true);
+    setAdbMessage(null);
+    try {
+      const res = await api.connectAdbDevice(adbConnectEndpoint.trim(), deviceKey);
+      setAdbMessage(res.output);
+      if (res.status) setAdbStatus(res.status);
+    } catch (err: any) {
+      setAdbMessage(err?.message || 'Connection failed');
+    } finally {
+      setAdbBusy(false);
+    }
+  };
+
+  const handleAdbDisconnect = async (endpoint?: string) => {
+    setAdbBusy(true);
+    try {
+      const res = await api.disconnectAdbDevice(endpoint);
+      setAdbMessage(res.output);
+      if (res.status) setAdbStatus(res.status);
+    } catch (err: any) {
+      setAdbMessage(err?.message || 'Disconnect failed');
+    } finally {
+      setAdbBusy(false);
+    }
+  };
+
+  const handleCaptureLiveProfile = async () => {
+    setAdbBusy(true);
+    setAdbMessage(null);
+    try {
+      const prof = await api.captureLiveAdbProfile({ device_key: deviceKey });
+      setAdbMessage(`Captured live profile "${prof.profile_name}" (ID #${prof.id}).`);
+    } catch (err: any) {
+      setAdbMessage(err?.message || 'Capture failed');
+    } finally {
+      setAdbBusy(false);
+    }
+  };
+
+  // Load continuous Advisor session per deviceKey (preserving conversation across bugreports)
   useEffect(() => {
     let cancelled = false;
-    // Reset local state cleanly when switching bugreports
     setSessionId(null);
     setStatus('idle');
     setSteps([]);
@@ -899,12 +1153,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setLastError(null);
     setCanvasArtifact(null);
 
-    const initPanel = async () => {
-      const [loadedArtifacts, sessions] = await Promise.all([
+    const initDeviceAdvisor = async () => {
+      const [loadedArtifacts, devResp] = await Promise.all([
         refreshArtifacts(),
-        api.getReportAgentSessions(reportId).catch(() => [] as AgentSession[])
+        api.getDeviceAgentSession(deviceKey).catch(() => null)
       ]);
       if (cancelled) return;
+      if (devResp?.experiments) {
+        setExperiments(devResp.experiments);
+      } else {
+        setExperiments([]);
+      }
 
       if (initialArtifactId) {
         const target = loadedArtifacts.find((a) => a.id === initialArtifactId);
@@ -921,22 +1180,57 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         onClearInitialArtifact?.();
       }
 
-      const unifiedSess = (sessions || [])[0];
-      if (unifiedSess) {
-        restoreFromSession(unifiedSess, loadedArtifacts);
+      if (devResp?.session) {
+        restoreFromSession(devResp.session, loadedArtifacts);
+        // Sync focus if user is currently viewing a different report/scope on this device
+        if (devResp.session.report_id !== reportId || devResp.session.scope !== scope) {
+          api.updateAgentSessionFocus(devResp.session.id, {
+            report_id: reportId,
+            scope,
+            custom_start: customStart,
+            custom_end: customEnd
+          }).then((res) => {
+            if (!cancelled && res?.session?.messages) {
+              setMessages(res.session.messages);
+              if (res.session.context_stats && Object.keys(res.session.context_stats).length > 0) {
+                setContextStats(res.session.context_stats);
+              }
+            }
+          }).catch(() => {});
+        }
       } else if (autoStartAgent && !initialArtifactId) {
-        handleStart();
+        handleAdvisorAction({ actionPreset: 'investigate' });
       } else {
         setStatus('idle');
       }
     };
 
-    initPanel();
+    initDeviceAdvisor();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportId]);
+  }, [deviceKey]);
+
+  // Sync live focus when switching bugreport or scope within the same device
+  useEffect(() => {
+    refreshArtifacts();
+    if (!sessionId || status === 'running') return;
+    api.updateAgentSessionFocus(sessionId, {
+      report_id: reportId,
+      scope,
+      custom_start: customStart,
+      custom_end: customEnd
+    }).then((res) => {
+      if (res?.session?.messages) {
+        setMessages(res.session.messages);
+      }
+      if (res?.session?.context_stats && Object.keys(res.session.context_stats).length > 0) {
+        setContextStats(res.session.context_stats);
+      }
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportId, scope]);
 
   useEffect(() => {
     if (!initialArtifactId) return;
@@ -998,7 +1292,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   };
 
   const handleSendFollowup = async (requestNewReport = false, explicitMessage?: string) => {
-    if (!sessionId) return;
     const text = (explicitMessage ?? followupInput).trim();
     if (!text && !requestNewReport) return;
 
@@ -1019,6 +1312,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       : `Generate a complete, standalone diagnostic report specifically for the ${SCOPE_LABELS[scope] || scope} scope based on this scope's telemetry and history.`;
     const finalMsg = text || defaultReportPrompt;
     if (!explicitMessage) setFollowupInput('');
+
+    if (!sessionId) {
+      await handleAdvisorAction({ message: finalMsg, requestNewReport });
+      return;
+    }
+
     setSteps([]);
     setMessages((prev) => [
       ...prev,
@@ -1029,7 +1328,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       await api.sendAgentFollowupStream(
         sessionId,
-        { message: finalMsg, request_new_report: requestNewReport, scope, custom_start: customStart, custom_end: customEnd },
+        { message: finalMsg, request_new_report: requestNewReport, report_id: reportId, scope, custom_start: customStart, custom_end: customEnd },
         handleStreamEvent
       );
     } catch (err) {
@@ -1207,8 +1506,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   };
 
-  const deviceKey = (deviceInfo || '').split('|')[0].trim() || 'Android Device';
-
   const loadBrainSummary = useCallback(async () => {
     setLoadingBrain(true);
     try {
@@ -1340,9 +1637,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex items-center gap-2 min-w-0">
           <Bot className="w-4 h-4 text-indigo-400 shrink-0" />
-          <span className="font-semibold text-sm text-slate-100 truncate">Interactive Agent</span>
-          <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium shrink-0">
-            {SCOPE_LABELS[scope] || scope}
+          <span className="font-semibold text-sm text-slate-100 truncate">Device Advisor</span>
+          <span
+            title={`Focused on ${reportName || `Report #${reportId}`} (${SCOPE_LABELS[scope] || scope})${hasArchive ? ' · Raw dumpsys archive available' : ' · DB telemetry only'}`}
+            className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium shrink-0 inline-flex items-center gap-1.5"
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${hasArchive ? 'bg-emerald-400' : 'bg-slate-400'}`} />
+            <span>R#{reportId} · {SHORT_SCOPE_LABELS[scope] || scope}</span>
           </span>
         </div>
 
@@ -1489,6 +1790,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       {messages.length > 0 && (
         <div className="space-y-2.5">
           {messages.map((msg, idx) => {
+            if (msg.type === 'focus_switch') {
+              return (
+                <div key={`focus-${idx}`} className="flex items-center gap-2 py-1 text-[10px] text-slate-500">
+                  <div className="flex-1 h-px bg-slate-800" />
+                  <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium">
+                    Focus: R#{msg.report_id} · {SCOPE_LABELS[msg.scope || ''] || msg.scope}
+                  </span>
+                  <div className="flex-1 h-px bg-slate-800" />
+                </div>
+              );
+            }
             if (msg.type === 'artifact') {
               const artSteps = msg.steps ? mapRawTraceToSteps(msg.steps, `msg-${idx}`) : [];
               return (
@@ -1701,29 +2013,44 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Idle / Manual Start Empty State */}
+      {/* Idle / Empty State with Contextual Advisor Starters */}
       {status === 'idle' && !sessionId && messages.length === 0 && (
-        <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-900/40 p-6 text-center space-y-3 my-4">
+        <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-900/40 p-5 text-center space-y-3 my-3">
           <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 mx-auto">
             <Bot className="w-5 h-5" />
           </div>
           <div className="space-y-1">
             <div className="text-sm font-semibold text-slate-100">
-              Ready to Investigate ({SCOPE_LABELS[scope] || scope})
+              Continuous Forensic Advisor · {deviceDisplayName || deviceKey}
             </div>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Start an interactive agent investigation for this bugreport. The agent can inspect AppOps, historical nights, Agent Brain memory, and ask targeted questions before writing a versioned report.
+              Lives continuously across bugreports for this device. Focused on <strong>R#{reportId} ({SCOPE_LABELS[scope] || scope})</strong>
+              {hasArchive ? ' with raw dumpsys archive access.' : '.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <Button variant="primary" size="sm" onClick={handleStart}>
+            <Button variant="primary" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}>
               <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-              Start Investigation ({SCOPE_LABELS[scope] || scope})
+              Investigate Focus
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'review_one_shot' })}>
+              <FileText className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+              Verify One-Shot
+            </Button>
+            {experiments.some((e) => e.status === 'active' || e.status === 'proposed') && (
+              <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'evaluate_experiments' })}>
+                <FlaskConical className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
+                Evaluate Experiments
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'write_report' })}>
+              <FolderOpen className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
+              Write Canvas Brief
             </Button>
             {artifacts.length > 0 && (
-              <Button variant="outline" size="sm" onClick={() => setActivePanel('artifacts')}>
-                <FolderOpen className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
-                View Saved Reports ({artifacts.length})
+              <Button variant="ghost" size="sm" onClick={() => setActivePanel('artifacts')}>
+                <FolderOpen className="w-3.5 h-3.5 mr-1.5 text-slate-400" />
+                Artifacts ({artifacts.length})
               </Button>
             )}
           </div>
@@ -1801,33 +2128,42 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         {status === 'awaiting_approval' && pendingApproval && (() => {
           const tMeta = getToolMeta(pendingApproval.tool);
           const friendlyArgs = formatToolArgsFriendly(pendingApproval.tool, pendingApproval.args);
+          const isAdbExecute = pendingApproval.tool === 'adb_execute';
           return (
             <div className="p-3.5 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-amber-300 font-medium text-sm">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>Permission Required: {tMeta.label}</span>
+                  <span>{isAdbExecute ? 'ADB Action Approval Required' : `Permission Required: ${tMeta.label}`}</span>
                 </div>
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950/70 text-amber-200/80 border border-amber-500/20">
                   {pendingApproval.tool}
                 </span>
               </div>
               {pendingApproval.thought && <p className="text-xs text-slate-300">{pendingApproval.thought}</p>}
-              {friendlyArgs && (
+              {isAdbExecute && pendingApproval.args?.command ? (
+                <pre className="text-xs font-mono bg-slate-950 px-3 py-2 rounded border border-amber-500/40 text-emerald-300 overflow-x-auto">
+                  adb shell {String(pendingApproval.args.command)}
+                </pre>
+              ) : friendlyArgs ? (
                 <div className="text-xs bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800 text-slate-200">
                   {friendlyArgs}
                 </div>
-              )}
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 <Button variant="primary" size="sm" onClick={() => handleApproveTool('allow_once')}>
-                  Allow for this request
+                  {isAdbExecute ? 'Approve & Execute Once' : 'Allow for this request'}
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => handleApproveTool('allow_session')}>
-                  Allow for this session
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => handleApproveTool('always_allow')}>
-                  Always allow
-                </Button>
+                {!isAdbExecute && (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => handleApproveTool('allow_session')}>
+                      Allow for this session
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => handleApproveTool('always_allow')}>
+                      Always allow
+                    </Button>
+                  </>
+                )}
                 <Button variant="ghost" size="sm" onClick={() => handleApproveTool('deny')}>
                   Deny / Skip
                 </Button>
@@ -2349,14 +2685,220 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               </div>
             );
           })()}
+
+          {activePanel === 'experiments' && (
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                  <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Cross-Day Experiments · {deviceDisplayName || deviceKey}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {experiments.some((e) => e.status === 'active' || e.status === 'proposed') && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={status === 'running'}
+                      onClick={() => { setActivePanel(null); handleAdvisorAction({ actionPreset: 'evaluate_experiments' }); }}
+                    >
+                      <Play className="w-3 h-3 mr-1 text-emerald-400" />
+                      Evaluate on R#{reportId}
+                    </Button>
+                  )}
+                  <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleCreateExperiment} className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
+                <input
+                  type="text"
+                  value={newExpTitle}
+                  onChange={(e) => setNewExpTitle(e.target.value)}
+                  placeholder="Experiment title..."
+                  className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={newExpHypothesis}
+                  onChange={(e) => setNewExpHypothesis(e.target.value)}
+                  placeholder="Hypothesis & target metric..."
+                  className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newExpAction}
+                    onChange={(e) => setNewExpAction(e.target.value)}
+                    placeholder="Action taken (optional)"
+                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                  />
+                  <Button type="submit" variant="primary" size="sm" disabled={creatingExp || !newExpTitle.trim() || !newExpHypothesis.trim()}>
+                    <Plus className="w-3 h-3" />
+                  </Button>
+                </div>
+              </form>
+
+              {experiments.length === 0 ? (
+                <div className="text-slate-400 py-2">No experiments tracked yet for this device.</div>
+              ) : (
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {experiments.map((exp) => {
+                    const badgeColor =
+                      exp.status === 'passed' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' :
+                      exp.status === 'failed' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' :
+                      exp.status === 'active' ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' :
+                      exp.status === 'partial' ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' :
+                      'bg-slate-800 text-slate-400 border-slate-700';
+                    return (
+                      <div key={exp.id} className="p-2 rounded-lg bg-slate-950/70 border border-slate-800 flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`text-[10px] px-1.5 py-0.2 rounded border font-semibold uppercase ${badgeColor}`}>
+                              {exp.status}
+                            </span>
+                            <span className="font-medium text-slate-200">{exp.title}</span>
+                            {exp.baseline_report_id && <span className="text-[10px] text-slate-500">Baseline R#{exp.baseline_report_id}</span>}
+                          </div>
+                          <div className="text-[11px] text-slate-400">{exp.hypothesis}</div>
+                          {exp.verdict_summary && (
+                            <div className="text-[11px] text-emerald-300/90">Verdict (R#{exp.verdict_report_id || '?'}): {exp.verdict_summary}</div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {exp.status === 'proposed' && (
+                            <button type="button" onClick={() => handleUpdateExperimentStatus(exp.id, 'active')} className="px-1.5 py-0.5 rounded bg-indigo-600/30 text-indigo-200 text-[10px] hover:bg-indigo-600/50">
+                              Activate
+                            </button>
+                          )}
+                          {(exp.status === 'active' || exp.status === 'proposed') && (
+                            <button type="button" onClick={() => handleUpdateExperimentStatus(exp.id, 'abandoned')} className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] hover:text-slate-200">
+                              Abandon
+                            </button>
+                          )}
+                          <button type="button" onClick={() => handleDeleteExperiment(exp.id)} className="p-1 text-slate-500 hover:text-rose-400" title="Delete experiment">
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activePanel === 'adb' && (
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Live & Wireless ADB Connection</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button variant="outline" size="sm" onClick={loadAdbStatus} disabled={adbBusy}>
+                    <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </Button>
+                  <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {!adbStatus?.available ? (
+                <div className="p-2.5 rounded bg-slate-950/70 border border-slate-800 text-slate-400">
+                  ADB binary is not available in this runtime ({adbStatus?.error || 'not installed'}).
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1.5">
+                    {(adbStatus.devices || []).length === 0 ? (
+                      <div className="text-slate-400">No ADB devices connected. Pair and connect via Wireless Debugging below.</div>
+                    ) : (
+                      adbStatus.devices.map((d) => (
+                        <div key={d.serial} className="flex items-center justify-between gap-2 p-2 rounded bg-slate-950/70 border border-slate-800">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-2 h-2 rounded-full ${d.state === 'device' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                            <span className="font-mono text-slate-200 truncate">{d.serial}</span>
+                            {d.model && <span className="text-slate-400 truncate">({d.model})</span>}
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300">{d.state}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {d.state === 'device' && (
+                              <Button variant="outline" size="sm" onClick={handleCaptureLiveProfile} disabled={adbBusy}>
+                                Capture Profile
+                              </Button>
+                            )}
+                            {d.is_wireless && (
+                              <Button variant="ghost" size="sm" onClick={() => handleAdbDisconnect(d.serial)} disabled={adbBusy}>
+                                Disconnect
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <form onSubmit={handleAdbPair} className="p-2 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
+                      <div className="text-[11px] font-medium text-slate-300">1. Wireless Pair (Android 11+)</div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={adbPairEndpoint}
+                          onChange={(e) => setAdbPairEndpoint(e.target.value)}
+                          placeholder="IP:PairPort"
+                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                        />
+                        <input
+                          type="text"
+                          value={adbPairCode}
+                          onChange={(e) => setAdbPairCode(e.target.value)}
+                          placeholder="6-digit code"
+                          className="w-24 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                        />
+                        <Button type="submit" variant="outline" size="sm" disabled={adbBusy || !adbPairEndpoint.trim() || !adbPairCode.trim()}>
+                          Pair
+                        </Button>
+                      </div>
+                    </form>
+
+                    <form onSubmit={handleAdbConnect} className="p-2 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
+                      <div className="text-[11px] font-medium text-slate-300">2. Wireless Connect</div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={adbConnectEndpoint}
+                          onChange={(e) => setAdbConnectEndpoint(e.target.value)}
+                          placeholder="IP:ConnectPort (e.g. :5555)"
+                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
+                        />
+                        <Button type="submit" variant="primary" size="sm" disabled={adbBusy || !adbConnectEndpoint.trim()}>
+                          Connect
+                        </Button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {adbMessage && (
+                    <div className="p-2 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">
+                      {adbMessage}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Bottom Toolbar / Continuous Post-Report Chat Composer */}
+      {/* Bottom Toolbar / Continuous Advisor Chat Composer */}
       {(() => {
         const showComposer =
-          (status === 'completed' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval')) &&
-          Boolean(sessionId);
+          status === 'completed' || status === 'idle' || (latestScopeArtifact && status !== 'awaiting_user' && status !== 'awaiting_approval');
 
         const leftToolsCluster = (
           <div className="flex items-center gap-1 min-w-0" ref={moreMenuRef}>
@@ -2387,6 +2929,40 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               <FolderOpen className="w-3 h-3 text-indigo-400 shrink-0" />
               <span className="hidden xs:inline">Artifacts</span>
               <span className="text-[10px] px-1 rounded bg-slate-800 text-slate-300">{artifacts.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => togglePanel('experiments')}
+              title={`Cross-Day Experiments (${deviceKey})`}
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                activePanel === 'experiments'
+                  ? 'bg-amber-500/20 border-amber-500/60 text-amber-200'
+                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-amber-500/50 hover:text-slate-100'
+              }`}
+            >
+              <FlaskConical className="w-3 h-3 text-amber-400 shrink-0" />
+              <span className="hidden lg:inline">Experiments</span>
+              {experiments.filter((e) => e.status === 'active' || e.status === 'proposed').length > 0 && (
+                <span className="text-[10px] px-1 rounded bg-amber-500/20 text-amber-300">
+                  {experiments.filter((e) => e.status === 'active' || e.status === 'proposed').length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => togglePanel('adb')}
+              title="Live & Wireless ADB Connection"
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                activePanel === 'adb'
+                  ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200'
+                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-emerald-500/50 hover:text-slate-100'
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${(adbStatus?.devices || []).some((d) => d.state === 'device') ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+              <Usb className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="hidden xl:inline">ADB</span>
             </button>
 
             <button
@@ -2488,12 +3064,21 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div className="my-1 border-t border-slate-800" />
                   <button
                     type="button"
-                    onClick={() => { setShowMoreMenu(false); handleStart(); }}
+                    onClick={() => { setShowMoreMenu(false); handleNewAdvisorThread(); }}
                     disabled={status === 'running'}
                     className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>New Investigation Run</span>
+                    <Archive className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Start Fresh Thread</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'review_one_shot' }); }}
+                    disabled={status === 'running'}
+                    className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Verify One-Shot Report</span>
                   </button>
                 </div>
               )}

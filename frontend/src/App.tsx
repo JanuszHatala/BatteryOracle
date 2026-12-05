@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from './api/client';
-import { ReportSummary, ReportDetail, Settings } from './types/api';
+import { ReportSummary, ReportDetail, Settings, DeviceItem } from './types/api';
 import { Header, ChatLayoutMode, WorkspaceViewMode } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { UploadModal } from './components/reports/UploadModal';
@@ -30,6 +30,10 @@ function AppContent({
   const { syncFromSettings } = useTheme();
   const { setDeviceTimezone } = useTimezone();
   const [reports, setReports] = useState<ReportSummary[]>([]);
+  const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [activeDeviceKey, setActiveDeviceKey] = useState<string>(() => {
+    return localStorage.getItem('battery_oracle_active_device_key') || '';
+  });
   const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
   const [currentReport, setCurrentReport] = useState<ReportDetail | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
@@ -61,7 +65,7 @@ function AppContent({
 
   const handleInspectBrain = (devKey?: string) => {
     setProfileInitialSubTab('brain');
-    setProfileInitialDeviceKey(devKey);
+    setProfileInitialDeviceKey(devKey || activeDeviceKey || undefined);
     setBrainNavNonce((n) => n + 1);
     setWorkspaceView('profile');
   };
@@ -81,13 +85,26 @@ function AppContent({
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const loadData = async () => {
+  const loadData = async (preferredDeviceKey?: string) => {
     try {
-      const [reps, s] = await Promise.all([
+      const [reps, s, devs] = await Promise.all([
         api.getReports(),
-        api.getSettings().catch(() => null)
+        api.getSettings().catch(() => null),
+        api.getDevices().catch(() => [] as DeviceItem[])
       ]);
       setReports(reps);
+      setDevices(devs);
+
+      let effDevice = preferredDeviceKey || activeDeviceKey;
+      if (!effDevice || !devs.some((d) => d.device_key === effDevice)) {
+        effDevice = devs[0]?.device_key || reps[0]?.device_key || '';
+      }
+      if (effDevice && effDevice !== activeDeviceKey) {
+        setActiveDeviceKey(effDevice);
+        localStorage.setItem('battery_oracle_active_device_key', effDevice);
+      }
+
+      const deviceReps = effDevice ? reps.filter((r) => (r.device_key || '') === effDevice) : reps;
       if (s) {
         setSettings(s);
         syncFromSettings(s.app_theme);
@@ -101,13 +118,28 @@ function AppContent({
           setSidebarCollapsed(s.sidebar_collapsed);
         }
       }
-      if (reps.length > 0 && selectedReportId === null) {
+      if (deviceReps.length > 0 && selectedReportId === null) {
+        setSelectedReportId(deviceReps[0].id);
+      } else if (reps.length > 0 && selectedReportId === null) {
         setSelectedReportId(reps[0].id);
       }
     } catch (err) {
       console.error('Failed to load initial data', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSelectDevice = (deviceKey: string) => {
+    setActiveDeviceKey(deviceKey);
+    localStorage.setItem('battery_oracle_active_device_key', deviceKey);
+    setSelectedReportIds([]);
+    const devReps = reports.filter((r) => (r.device_key || '') === deviceKey);
+    if (devReps.length > 0) {
+      setSelectedReportId(devReps[0].id);
+    } else {
+      setSelectedReportId(null);
+      setCurrentReport(null);
     }
   };
 
@@ -202,7 +234,12 @@ function AppContent({
   };
 
   const handleUploadSuccess = (report: ReportDetail, _autoDiagnosed = false) => {
-    loadData();
+    const dk = report.device_key || activeDeviceKey;
+    if (dk) {
+      setActiveDeviceKey(dk);
+      localStorage.setItem('battery_oracle_active_device_key', dk);
+    }
+    loadData(dk);
     setSelectedReportId(report.id);
     setCurrentReport(report);
     setWorkspaceView('single');
@@ -219,12 +256,19 @@ function AppContent({
   };
 
   const showSidebar = workspaceView === 'single' || workspaceView === 'compare';
+  const visibleReports = activeDeviceKey
+    ? reports.filter((r) => !r.device_key || r.device_key === activeDeviceKey)
+    : reports;
+  const activeDeviceObj = devices.find((d) => d.device_key === activeDeviceKey) || null;
 
   return (
     <div className="flex flex-col h-screen bg-slate-950 text-slate-100 overflow-hidden font-sans">
       {/* Top Header */}
       <Header
         settings={settings}
+        devices={devices}
+        activeDeviceKey={activeDeviceKey}
+        onSelectDevice={handleSelectDevice}
         onOpenUpload={() => setIsUploadOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         workspaceView={workspaceView}
@@ -253,7 +297,7 @@ function AppContent({
         {/* Sidebar (shown in Single Report and Merged & Compare views) */}
         {showSidebar && !sidebarCollapsed && (
           <Sidebar
-            reports={reports}
+            reports={visibleReports}
             selectedReportId={selectedReportId}
             onSelectReport={(id) => {
               setSelectedReportId(id);
@@ -279,7 +323,7 @@ function AppContent({
             onMouseLeave={handleSchedulePeekClose}
           >
             <Sidebar
-              reports={reports}
+              reports={visibleReports}
               selectedReportId={selectedReportId}
               onSelectReport={(id) => {
                 setSelectedReportId(id);
@@ -310,7 +354,7 @@ function AppContent({
             <div className="flex-1 overflow-y-auto p-6">
               <DeviceProfileView
                 initialSubTab={profileInitialSubTab}
-                initialDeviceKey={profileInitialDeviceKey}
+                initialDeviceKey={profileInitialDeviceKey || activeDeviceKey || undefined}
                 navNonce={brainNavNonce}
               />
             </div>
@@ -326,7 +370,7 @@ function AppContent({
             <div className="flex-1 overflow-y-auto p-6">
               <ComparativeView
                 selectedReportIds={selectedReportIds}
-                reports={reports}
+                reports={visibleReports}
               />
             </div>
           ) : loadingReport ? (
@@ -369,6 +413,10 @@ function AppContent({
                   <div className="p-3 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
                     <InteractiveInvestigationPanel
                       reportId={currentReport.id}
+                      reportName={currentReport.custom_name || currentReport.filename}
+                      hasArchive={Boolean(currentReport.has_archive)}
+                      deviceKey={currentReport.device_key || activeDeviceKey}
+                      deviceDisplayName={activeDeviceObj?.display_name}
                       deviceInfo={currentReport.device_info}
                       scope={reportScope}
                       customStart={customStart}
@@ -424,6 +472,10 @@ function AppContent({
                   <div className="p-3 flex flex-col h-full w-full overflow-hidden bg-slate-900/30">
                     <InteractiveInvestigationPanel
                       reportId={currentReport.id}
+                      reportName={currentReport.custom_name || currentReport.filename}
+                      hasArchive={Boolean(currentReport.has_archive)}
+                      deviceKey={currentReport.device_key || activeDeviceKey}
+                      deviceDisplayName={activeDeviceObj?.display_name}
                       deviceInfo={currentReport.device_info}
                       scope={reportScope}
                       customStart={customStart}
@@ -474,6 +526,10 @@ function AppContent({
                 >
                   <InteractiveInvestigationPanel
                     reportId={currentReport.id}
+                    reportName={currentReport.custom_name || currentReport.filename}
+                    hasArchive={Boolean(currentReport.has_archive)}
+                    deviceKey={currentReport.device_key || activeDeviceKey}
+                    deviceDisplayName={activeDeviceObj?.display_name}
                     deviceInfo={currentReport.device_info}
                     scope={reportScope}
                     customStart={customStart}

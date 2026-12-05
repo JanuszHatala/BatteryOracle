@@ -17,7 +17,8 @@ import {
   Sun,
   Moon
 } from 'lucide-react';
-import { Settings } from '../../types/api';
+import { Settings, DeviceItem } from '../../types/api';
+import { Select } from '../ui/Select';
 import { useTheme } from '../ui/ThemeContext';
 
 export type ChatLayoutMode = 'split' | 'stacked' | 'floating' | 'hidden';
@@ -25,6 +26,9 @@ export type WorkspaceViewMode = 'single' | 'compare' | 'profile' | 'master' | 'a
 
 interface HeaderProps {
   settings: Settings | null;
+  devices?: DeviceItem[];
+  activeDeviceKey?: string;
+  onSelectDevice?: (deviceKey: string) => void;
   onOpenUpload: () => void;
   onOpenSettings: () => void;
   workspaceView: WorkspaceViewMode;
@@ -44,6 +48,9 @@ const WORKSPACE_TABS: { id: WorkspaceViewMode; label: string; shortLabel: string
 
 export const Header: React.FC<HeaderProps> = ({
   settings,
+  devices = [],
+  activeDeviceKey = '',
+  onSelectDevice,
   onOpenUpload,
   onOpenSettings,
   workspaceView,
@@ -94,8 +101,22 @@ export const Header: React.FC<HeaderProps> = ({
         })}
       </div>
 
-      {/* Right: Engine Status Pill + Chat Layout + Upload + Settings */}
+      {/* Right: Device Selector + Engine Status Pill + Chat Layout + Upload + Settings */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {devices.length > 0 && onSelectDevice && (
+          <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-0.5 shrink-0" title="Active Android device (isolated reports, Advisor, Brain & experiments)">
+            <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <Select
+              value={activeDeviceKey || devices[0]?.device_key || ''}
+              onChange={(val) => onSelectDevice(val)}
+              options={devices.map((d) => ({
+                value: d.device_key,
+                label: `${d.display_name} (${d.report_count})`
+              }))}
+              className="border-0 bg-transparent text-xs font-medium text-slate-200 py-0.5 pl-1 pr-5 min-w-[110px] max-w-[180px]"
+            />
+          </div>
+        )}
         {settings && (
           <button
             onClick={onOpenSettings}

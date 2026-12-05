@@ -27,7 +27,11 @@ import {
   AgentMemoryItem,
   BackfillResponse,
   ReportArtifact,
-  AgentMessage
+  AgentMessage,
+  DeviceItem,
+  AgentExperiment,
+  DeviceAgentSessionResponse,
+  AdbStatus
 } from '../types/api';
 
 const BASE_URL = '/api/v1';
@@ -84,7 +88,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   // Reports
-  getReports: () => request<ReportSummary[]>('/reports'),
+  getReports: (deviceKey?: string) =>
+    request<ReportSummary[]>(deviceKey ? `/reports?device_key=${encodeURIComponent(deviceKey)}` : '/reports'),
 
   getReport: (id: number) => request<ReportDetail>(`/reports/${id}`),
 
@@ -639,7 +644,7 @@ export const api = {
 
   sendAgentFollowupStream: async (
     sessionId: number,
-    payload: { message: string; request_new_report?: boolean; scope?: string; custom_start?: string; custom_end?: string },
+    payload: { message: string; request_new_report?: boolean; report_id?: number; scope?: string; custom_start?: string; custom_end?: string },
     onEvent: (event: AgentStreamEvent) => void
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/message`, {
@@ -791,5 +796,155 @@ export const api = {
     } finally {
       reader.releaseLock();
     }
-  }
+  },
+
+  // --- Multi-Device Registry, Continuous Device Advisor, Experiments & ADB ---
+
+  getDevices: () => request<DeviceItem[]>('/devices'),
+
+  updateDevice: (
+    deviceKey: string,
+    payload: { display_name?: string; adb_serial?: string; adb_endpoint?: string; notes?: string }
+  ) =>
+    request<DeviceItem>(`/devices/${encodeURIComponent(deviceKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+
+  getDeviceAgentSession: (deviceKey: string) =>
+    request<DeviceAgentSessionResponse>(`/devices/${encodeURIComponent(deviceKey)}/agent/session`),
+
+  archiveDeviceAgentThread: (deviceKey: string) =>
+    request<{ device_key: string; archived_count: number }>(
+      `/devices/${encodeURIComponent(deviceKey)}/agent/new-thread`,
+      { method: 'POST' }
+    ),
+
+  updateAgentSessionFocus: (
+    sessionId: number,
+    payload: { report_id: number; scope: string; custom_start?: string; custom_end?: string }
+  ) =>
+    request<{ session: AgentSession; compacted: boolean }>(`/agent/sessions/${sessionId}/focus`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+
+  sendDeviceAdvisorMessageStream: async (
+    deviceKey: string,
+    payload: {
+      report_id: number;
+      scope: string;
+      custom_start?: string;
+      custom_end?: string;
+      message?: string;
+      action_preset?: string;
+      request_new_report?: boolean;
+      tool_policy_overrides?: Record<string, string>;
+      agent_provider?: string;
+      agent_model?: string;
+      compactor_provider?: string;
+      compactor_model?: string;
+    },
+    onEvent: (event: AgentStreamEvent) => void
+  ): Promise<void> => {
+    const res = await fetch(`${BASE_URL}/devices/${encodeURIComponent(deviceKey)}/agent/message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok || !res.body) {
+      throw new ApiClientError(`Device advisor message failed (${res.status})`, res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.split('\n').find((l) => l.startsWith('data: '));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6)) as AgentStreamEvent;
+          onEvent(ev);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  listExperiments: (deviceKey: string, status?: string) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return request<{ device_key: string; experiments: AgentExperiment[] }>(
+      `/devices/${encodeURIComponent(deviceKey)}/experiments${qs}`
+    );
+  },
+
+  createExperiment: (
+    deviceKey: string,
+    payload: {
+      title: string;
+      hypothesis: string;
+      action_taken?: string;
+      target_metrics?: Record<string, any>;
+      baseline_report_id?: number | null;
+      status?: string;
+    }
+  ) =>
+    request<AgentExperiment>(`/devices/${encodeURIComponent(deviceKey)}/experiments`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  updateExperiment: (
+    experimentId: number,
+    payload: {
+      title?: string;
+      hypothesis?: string;
+      action_taken?: string;
+      target_metrics?: Record<string, any>;
+      status?: string;
+      verdict_report_id?: number | null;
+      verdict_summary?: string;
+    }
+  ) =>
+    request<AgentExperiment>(`/experiments/${experimentId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+
+  deleteExperiment: (experimentId: number) =>
+    request<{ deleted: boolean; id: number }>(`/experiments/${experimentId}`, {
+      method: 'DELETE'
+    }),
+
+  getAdbStatus: () => request<AdbStatus>('/adb/status'),
+
+  pairAdbDevice: (host_port: string, pairing_code: string) =>
+    request<{ success: boolean; endpoint: string; output: string }>('/adb/pair', {
+      method: 'POST',
+      body: JSON.stringify({ host_port, pairing_code })
+    }),
+
+  connectAdbDevice: (host_port: string, device_key?: string) =>
+    request<{ success: boolean; endpoint: string; output: string; status: AdbStatus }>('/adb/connect', {
+      method: 'POST',
+      body: JSON.stringify({ host_port, device_key })
+    }),
+
+  disconnectAdbDevice: (host_port?: string) =>
+    request<{ success: boolean; output: string; status: AdbStatus }>('/adb/disconnect', {
+      method: 'POST',
+      body: JSON.stringify({ host_port })
+    }),
+
+  captureLiveAdbProfile: (payload?: { device_key?: string; serial?: string; profile_name?: string }) =>
+    request<DeviceProfileDetail>('/adb/capture-profile', {
+      method: 'POST',
+      body: JSON.stringify(payload || {})
+    })
 };

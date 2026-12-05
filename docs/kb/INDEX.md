@@ -1,6 +1,6 @@
 # BatteryOracle Knowledge Base
 
-- **Current Version:** `2.0.14` (Port `8088`)
+- **Current Version:** `2.0.15` (Port `8088`)
 - **Platform / Stack:** Python 3.10-3.14 (FastAPI, Uvicorn, Pydantic v2, SQLite3, Pandas, LiteLLM, `ddgs`) + React 19 (TypeScript, Vite 6, Tailwind CSS v4, Recharts, `react-resizable-panels`) + multi-stage Docker (`linux/amd64`, `linux/arm64`)
 - **Repository Rules:** [AGENTS.md](../../AGENTS.md), [git-workflow.md](../../.agents/rules/git-workflow.md), [knowledge-base.md](../../.agents/rules/knowledge-base.md)
 
@@ -22,8 +22,8 @@
 
 - **Backend API & SPA Host:** [`api_server.py`](../../api_server.py) serves REST/streaming endpoints under `/api/v1/*` and compiled React static assets from `static/` on port `8088`, validated by [`schemas.py`](../../schemas.py).
 - **Parsing & Telemetry Slicing:** [`parser.py`](../../parser.py) and [`telemetry_service.py`](../../telemetry_service.py) extract UID maps, `batterystats` power/wakelock data, discharge timelines, and scope-bounded KPIs.
-- **Persistence:** [`db.py`](../../db.py) manages 11 SQLite tables (`BATTERY_ORACLE_DB_PATH`, defaulting to `data/battery_oracle.db` or `battery_oracle.db`) with non-destructive startup column checks.
+- **Persistence:** [`db.py`](../../db.py) manages 14 SQLite tables (`BATTERY_ORACLE_DB_PATH`, defaulting to `data/battery_oracle.db` or `battery_oracle.db`) with non-destructive startup column checks and idempotent device backfills.
 - **AI & Web Intelligence:** [`llm_manager.py`](../../llm_manager.py) orchestrates 3-role multi-provider LiteLLM routing (`primary`, `agent`, `compactor`), prompt templates, live model probing, and token/cost accounting; [`web_search.py`](../../web_search.py) runs DuckDuckGo (`ddgs`) package & battery-knowledge lookups.
-- **Interactive Agent & Brain:** [`agent_service.py`](../../agent_service.py), [`agent_tools.py`](../../agent_tools.py), and [`agent_brain.py`](../../agent_brain.py) power SSE multi-round investigations, configurable tool autonomy, context compaction, and two-tier OS-revert memory.
+- **Continuous Device Advisor, Raw Forensics & Live ADB:** [`agent_service.py`](../../agent_service.py), [`agent_tools.py`](../../agent_tools.py), [`agent_brain.py`](../../agent_brain.py), [`bugreport_archive.py`](../../bugreport_archive.py), and [`adb_service.py`](../../adb_service.py) power device-isolated continuous investigations, streaming raw `dumpsys` inspection, cross-day experiments, two-tier OS-revert memory, and safety-gated Wireless/USB ADB.
 - **Frontend SPA:** [`frontend/src/App.tsx`](../../frontend/src/App.tsx) hosts 5 workspace views (`single`, `compare`, `profile`, `master`, `accounting`) and a 3-state AI chat layout (`split`, `stacked`, `floating`).
 - **Legacy Archive:** [`legacy/`](../../legacy/) preserves the retired Streamlit 1.0 app (`app.py`, `run_legacy.sh`) for reference only.

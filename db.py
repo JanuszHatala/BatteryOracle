@@ -79,6 +79,10 @@ def init_db():
         cursor.execute("ALTER TABLE reports ADD COLUMN structured_telemetry_json TEXT DEFAULT '{}'")
     if "timeline_events_json" not in r_cols:
         cursor.execute("ALTER TABLE reports ADD COLUMN timeline_events_json TEXT DEFAULT '[]'")
+    if "device_key" not in r_cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN device_key TEXT DEFAULT ''")
+    if "archive_path" not in r_cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN archive_path TEXT DEFAULT NULL")
     
     # 2. Chat Threads table
     cursor.execute("""
@@ -175,6 +179,8 @@ def init_db():
     p_cols = [col["name"] for col in cursor.fetchall()]
     if "ai_analysis_updated_at" not in p_cols:
         cursor.execute("ALTER TABLE device_profiles ADD COLUMN ai_analysis_updated_at TEXT DEFAULT NULL")
+    if "device_key" not in p_cols:
+        cursor.execute("ALTER TABLE device_profiles ADD COLUMN device_key TEXT DEFAULT ''")
 
     # 8. WiFi Routers table
     cursor.execute("""
@@ -237,6 +243,10 @@ def init_db():
         cursor.execute("ALTER TABLE agent_sessions ADD COLUMN compactor_model_used TEXT DEFAULT ''")
     if "last_error_json" not in as_cols:
         cursor.execute("ALTER TABLE agent_sessions ADD COLUMN last_error_json TEXT DEFAULT '{}'")
+    if "device_key" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN device_key TEXT DEFAULT ''")
+    if "is_archived" not in as_cols:
+        cursor.execute("ALTER TABLE agent_sessions ADD COLUMN is_archived INTEGER DEFAULT 0")
 
     # 10. Tier-2 Long-Term Agent Brain Memory table
     cursor.execute("""
@@ -293,14 +303,135 @@ def init_db():
         ON report_artifacts(report_id, scope, version DESC)
     """)
 
+    # 13. Registered Devices table (Multi-Device Isolation)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS devices (
+            device_key TEXT PRIMARY KEY,
+            display_name TEXT NOT NULL,
+            manufacturer TEXT DEFAULT '',
+            model TEXT DEFAULT '',
+            os_build TEXT DEFAULT '',
+            capacity_mah INTEGER DEFAULT NULL,
+            adb_serial TEXT DEFAULT '',
+            adb_endpoint TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 14. Stateful Cross-Day Agent Experiments table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS agent_experiments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_key TEXT NOT NULL,
+            title TEXT NOT NULL,
+            hypothesis TEXT NOT NULL,
+            action_taken TEXT DEFAULT '',
+            target_metrics_json TEXT DEFAULT '{}',
+            baseline_report_id INTEGER DEFAULT NULL,
+            status TEXT NOT NULL DEFAULT 'proposed',
+            verdict_report_id INTEGER DEFAULT NULL,
+            verdict_summary TEXT DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_agent_experiments_device_status
+        ON agent_experiments(device_key, status, updated_at DESC)
+    """)
+
+    # Idempotent backfill for device_key on reports, devices, agent_sessions, device_profiles
+    now_str = utc_now_str()
+    cursor.execute("SELECT id, device_info, device_key FROM reports")
+    for rep_row in cursor.fetchall():
+        d_info = rep_row["device_info"] or ""
+        dk = (rep_row["device_key"] or "").strip() or _derive_device_key(d_info)
+        if dk != (rep_row["device_key"] or "").strip():
+            cursor.execute("UPDATE reports SET device_key = ? WHERE id = ?", (dk, rep_row["id"]))
+        meta = _parse_device_info_meta(d_info)
+        cursor.execute("SELECT device_key, os_build, capacity_mah FROM devices WHERE device_key = ?", (dk,))
+        existing_dev = cursor.fetchone()
+        if not existing_dev:
+            cursor.execute("""
+                INSERT INTO devices (
+                    device_key, display_name, manufacturer, model, os_build, capacity_mah, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                dk, dk, meta["manufacturer"], meta["model"], meta["os_build"], meta["capacity_mah"], now_str, now_str
+            ))
+        else:
+            upd_build = meta["os_build"] or existing_dev["os_build"]
+            upd_cap = meta["capacity_mah"] if meta["capacity_mah"] is not None else existing_dev["capacity_mah"]
+            if upd_build != existing_dev["os_build"] or upd_cap != existing_dev["capacity_mah"]:
+                cursor.execute(
+                    "UPDATE devices SET os_build = ?, capacity_mah = ?, updated_at = ? WHERE device_key = ?",
+                    (upd_build, upd_cap, now_str, dk),
+                )
+
+    cursor.execute("""
+        UPDATE agent_sessions
+        SET device_key = COALESCE(
+            (SELECT r.device_key FROM reports r WHERE r.id = agent_sessions.report_id),
+            ''
+        )
+        WHERE device_key IS NULL OR device_key = ''
+    """)
+
+    cursor.execute("SELECT device_key FROM devices")
+    all_devs = [r["device_key"] for r in cursor.fetchall()]
+    if len(all_devs) == 1:
+        cursor.execute(
+            "UPDATE device_profiles SET device_key = ? WHERE device_key IS NULL OR device_key = ''",
+            (all_devs[0],),
+        )
+
     conn.commit()
     conn.close()
+
+
+def _derive_device_key(device_info: Optional[str]) -> str:
+    if not device_info:
+        return "Android Device"
+    head = str(device_info).split("|")[0].strip().replace("/", "-")
+    return head or "Android Device"
+
+
+def _parse_device_info_meta(device_info: Optional[str]) -> dict:
+    dk = _derive_device_key(device_info)
+    parts = dk.split(" ", 1)
+    manufacturer = parts[0] if len(parts) > 1 else ""
+    model = parts[1] if len(parts) > 1 else dk
+    os_build = ""
+    capacity_mah = None
+    if device_info:
+        for seg in [p.strip() for p in str(device_info).split("|") if p.strip()][1:]:
+            low = seg.lower()
+            if low.startswith("build:"):
+                os_build = seg[6:].strip()
+            elif low.startswith("capacity:"):
+                import re as _re
+                m = _re.search(r"(\d+)", seg[9:])
+                if m:
+                    try:
+                        capacity_mah = int(m.group(1))
+                    except Exception:
+                        capacity_mah = None
+    return {
+        "device_key": dk,
+        "manufacturer": manufacturer,
+        "model": model,
+        "os_build": os_build,
+        "capacity_mah": capacity_mah,
+    }
 
 # --- Report CRUD ---
 
 def save_report(file_hash, filename, custom_name, description, timestamp_str, device_info,
                 summary_text, chart_df, history_df, initial_analysis, reasoning_trace="", analysis_updated_at=None,
-                analyses_json=None, config_snapshot=None, structured_telemetry=None, timeline_events=None):
+                analyses_json=None, config_snapshot=None, structured_telemetry=None, timeline_events=None,
+                device_key=None, archive_path=None):
     conn = get_connection()
     cursor = conn.cursor()
     
@@ -310,6 +441,7 @@ def save_report(file_hash, filename, custom_name, description, timestamp_str, de
     cfg_json = json.dumps(config_snapshot or {}, default=str)
     st_json = json.dumps(structured_telemetry or {}, default=str)
     tl_json = json.dumps(timeline_events or [], default=str)
+    eff_device_key = (device_key or "").strip() or _derive_device_key(device_info)
 
     if not analyses_json:
         init_map = {
@@ -327,22 +459,42 @@ def save_report(file_hash, filename, custom_name, description, timestamp_str, de
         INSERT INTO reports (
             file_hash, filename, custom_name, description, timestamp_str, device_info,
             summary_text, chart_data_json, history_data_json, initial_analysis, reasoning_trace,
-            analysis_updated_at, analyses_json, config_snapshot_json, structured_telemetry_json, timeline_events_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            analysis_updated_at, analyses_json, config_snapshot_json, structured_telemetry_json, timeline_events_json,
+            device_key, archive_path
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         file_hash, filename, custom_name, description, timestamp_str, device_info,
         summary_text, chart_json, hist_json, initial_analysis, reasoning_trace,
-        now_str, analyses_json_str, cfg_json, st_json, tl_json
+        now_str, analyses_json_str, cfg_json, st_json, tl_json,
+        eff_device_key, archive_path
     ))
     
     report_id = cursor.lastrowid
     conn.commit()
     conn.close()
+
+    meta = _parse_device_info_meta(device_info)
+    upsert_device(
+        eff_device_key,
+        os_build=meta["os_build"] or None,
+        capacity_mah=meta["capacity_mah"],
+        manufacturer=meta["manufacturer"] or None,
+        model=meta["model"] or None,
+    )
     
     invalidate_report_cache()
     # Create default initial thread for this report
     create_thread(report_id, "General Diagnostics")
     return report_id
+
+
+def update_report_archive_path(report_id, archive_path):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE reports SET archive_path = ? WHERE id = ?", (archive_path, report_id))
+    conn.commit()
+    conn.close()
+    invalidate_report_cache(report_id)
 
 
 def update_report_parsed_data(report_id, summary_text, chart_df, history_df,
@@ -410,19 +562,37 @@ def get_report_by_id(report_id):
         return rep
     return None
 
-def get_all_reports_summary():
-    """Retrieve metadata summary for all reports without deserializing heavy JSON data."""
+def get_all_reports_summary(device_key=None):
+    """Retrieve metadata summary for all reports (optionally filtered by device_key)."""
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("""
-        SELECT id, file_hash, filename, custom_name, description, timestamp_str, 
-               device_info, created_at, analysis_updated_at, custom_night_start, custom_night_end 
-        FROM reports 
-        ORDER BY created_at DESC
-    """)
+    if device_key:
+        cursor.execute("""
+            SELECT id, file_hash, filename, custom_name, description, timestamp_str,
+                   device_info, device_key, archive_path, created_at, analysis_updated_at,
+                   custom_night_start, custom_night_end
+            FROM reports
+            WHERE device_key = ?
+            ORDER BY created_at DESC, id DESC
+        """, (device_key,))
+    else:
+        cursor.execute("""
+            SELECT id, file_hash, filename, custom_name, description, timestamp_str,
+                   device_info, device_key, archive_path, created_at, analysis_updated_at,
+                   custom_night_start, custom_night_end
+            FROM reports
+            ORDER BY created_at DESC, id DESC
+        """)
     rows = cursor.fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        if not d.get("device_key"):
+            d["device_key"] = _derive_device_key(d.get("device_info"))
+        d["has_archive"] = bool(d.get("archive_path"))
+        out.append(d)
+    return out
 
 def get_all_reports():
     conn = get_connection()
@@ -942,7 +1112,7 @@ def get_master_synthesis():
 
 # --- Device Profiles CRUD ---
 
-def save_device_profile(profile_name, raw_content, parsed_data, profile_id=None):
+def save_device_profile(profile_name, raw_content, parsed_data, profile_id=None, device_key=""):
     """Insert or update a device configuration inventory profile."""
     conn = get_connection()
     cursor = conn.cursor()
@@ -950,19 +1120,27 @@ def save_device_profile(profile_name, raw_content, parsed_data, profile_id=None)
     device_model = parsed_data.get("device_model", "Unknown Device")
     os_build = parsed_data.get("os_build", "Unknown OS")
     now_str = utc_now_str()
+    eff_dk = (device_key or "").strip()
 
     if profile_id:
-        cursor.execute("""
-            UPDATE device_profiles
-            SET profile_name = ?, device_model = ?, os_build = ?, raw_content = ?, parsed_json = ?, updated_at = ?
-            WHERE id = ?
-        """, (profile_name, device_model, os_build, raw_content, parsed_json, now_str, profile_id))
+        if eff_dk:
+            cursor.execute("""
+                UPDATE device_profiles
+                SET profile_name = ?, device_model = ?, os_build = ?, raw_content = ?, parsed_json = ?, device_key = ?, updated_at = ?
+                WHERE id = ?
+            """, (profile_name, device_model, os_build, raw_content, parsed_json, eff_dk, now_str, profile_id))
+        else:
+            cursor.execute("""
+                UPDATE device_profiles
+                SET profile_name = ?, device_model = ?, os_build = ?, raw_content = ?, parsed_json = ?, updated_at = ?
+                WHERE id = ?
+            """, (profile_name, device_model, os_build, raw_content, parsed_json, now_str, profile_id))
         saved_id = profile_id
     else:
         cursor.execute("""
-            INSERT INTO device_profiles (profile_name, device_model, os_build, raw_content, parsed_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (profile_name, device_model, os_build, raw_content, parsed_json, now_str, now_str))
+            INSERT INTO device_profiles (profile_name, device_model, os_build, raw_content, parsed_json, device_key, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (profile_name, device_model, os_build, raw_content, parsed_json, eff_dk, now_str, now_str))
         saved_id = cursor.lastrowid
         cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('active_device_profile_id', ?)", (str(saved_id),))
 
@@ -989,11 +1167,17 @@ def set_active_device_profile(profile_id: int):
     """Set specific device profile as default global context for bugreport analyses."""
     set_setting("active_device_profile_id", str(profile_id))
 
-def get_all_device_profiles():
+def get_all_device_profiles(device_key=None):
     """Retrieve all device inventory profiles ordered by update time descending."""
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM device_profiles ORDER BY updated_at DESC")
+    if device_key:
+        cursor.execute(
+            "SELECT * FROM device_profiles WHERE device_key = ? OR device_key IS NULL OR device_key = '' ORDER BY updated_at DESC",
+            (device_key,),
+        )
+    else:
+        cursor.execute("SELECT * FROM device_profiles ORDER BY updated_at DESC")
     rows = cursor.fetchall()
     conn.close()
     profiles = []
@@ -1005,6 +1189,17 @@ def get_all_device_profiles():
             p["parsed_data"] = {}
         profiles.append(p)
     return profiles
+
+
+def update_device_profile_device_key(profile_id, device_key):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE device_profiles SET device_key = ?, updated_at = ? WHERE id = ?",
+        ((device_key or "").strip(), utc_now_str(), profile_id),
+    )
+    conn.commit()
+    conn.close()
 
 def get_device_profile(profile_id):
     """Retrieve single device profile by ID."""
@@ -1280,23 +1475,31 @@ def create_agent_session(
     tool_policies=None,
     compactor_provider_used="",
     compactor_model_used="",
+    device_key="",
 ):
     conn = get_connection()
     cursor = conn.cursor()
     now_str = utc_now_str()
+    eff_dk = (device_key or "").strip()
+    if not eff_dk and report_id:
+        cursor.execute("SELECT device_key, device_info FROM reports WHERE id = ?", (report_id,))
+        r_row = cursor.fetchone()
+        if r_row:
+            eff_dk = (r_row["device_key"] or "").strip() or _derive_device_key(r_row["device_info"])
     cursor.execute("""
         INSERT INTO agent_sessions (
             report_id, scope, custom_start, custom_end, status,
             provider_used, model_used, tool_policies_json,
             compactor_provider_used, compactor_model_used,
+            device_key, is_archived,
             created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'investigating', ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'investigating', ?, ?, ?, ?, ?, ?, 0, ?, ?)
     """, (
         report_id, scope, custom_start, custom_end,
         provider_used or "", model_used or "",
         json.dumps(tool_policies or {}),
         compactor_provider_used or "", compactor_model_used or "",
-        now_str, now_str
+        eff_dk, now_str, now_str
     ))
     sid = cursor.lastrowid
     conn.commit()
@@ -1378,6 +1581,7 @@ def update_agent_session(session_id, **fields):
             "compactor_provider_used", "compactor_model_used",
             "working_digest", "findings_summary", "final_report_md",
             "scope", "custom_start", "custom_end",
+            "report_id", "device_key", "is_archived",
         ):
             sets.append(f"{k} = ?")
             vals.append(v)
@@ -1916,3 +2120,299 @@ def delete_report_artifact(artifact_id: int) -> bool:
     conn.commit()
     conn.close()
     return True
+
+
+# --- Devices CRUD (Multi-Device Isolation) ---
+
+def upsert_device(
+    device_key,
+    display_name=None,
+    manufacturer=None,
+    model=None,
+    os_build=None,
+    capacity_mah=None,
+    adb_serial=None,
+    adb_endpoint=None,
+    notes=None,
+):
+    """Register or update metadata for a physical/virtual Android device."""
+    dk = (device_key or "").strip().replace("/", "-") or "Android Device"
+    conn = get_connection()
+    cursor = conn.cursor()
+    now_str = utc_now_str()
+    cursor.execute("SELECT * FROM devices WHERE device_key = ?", (dk,))
+    existing = cursor.fetchone()
+    if existing:
+        ex = dict(existing)
+        sets = []
+        vals = []
+        if display_name is not None and display_name.strip():
+            sets.append("display_name = ?")
+            vals.append(display_name.strip())
+        if manufacturer is not None and manufacturer.strip():
+            sets.append("manufacturer = ?")
+            vals.append(manufacturer.strip())
+        if model is not None and model.strip():
+            sets.append("model = ?")
+            vals.append(model.strip())
+        if os_build is not None and os_build.strip():
+            sets.append("os_build = ?")
+            vals.append(os_build.strip())
+        if capacity_mah is not None:
+            sets.append("capacity_mah = ?")
+            vals.append(int(capacity_mah))
+        if adb_serial is not None:
+            sets.append("adb_serial = ?")
+            vals.append(adb_serial.strip())
+        if adb_endpoint is not None:
+            sets.append("adb_endpoint = ?")
+            vals.append(adb_endpoint.strip())
+        if notes is not None:
+            sets.append("notes = ?")
+            vals.append(notes)
+        if sets:
+            sets.append("updated_at = ?")
+            vals.append(now_str)
+            vals.append(dk)
+            cursor.execute(f"UPDATE devices SET {', '.join(sets)} WHERE device_key = ?", vals)
+            conn.commit()
+    else:
+        parts = dk.split(" ", 1)
+        mfr = (manufacturer or (parts[0] if len(parts) > 1 else "")).strip()
+        mdl = (model or (parts[1] if len(parts) > 1 else dk)).strip()
+        disp = (display_name or dk).strip()
+        cursor.execute("""
+            INSERT INTO devices (
+                device_key, display_name, manufacturer, model, os_build, capacity_mah,
+                adb_serial, adb_endpoint, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            dk, disp, mfr, mdl, (os_build or "").strip(),
+            int(capacity_mah) if capacity_mah is not None else None,
+            (adb_serial or "").strip(), (adb_endpoint or "").strip(), notes or "",
+            now_str, now_str,
+        ))
+        conn.commit()
+    conn.close()
+    return get_device(dk)
+
+
+def get_device(device_key):
+    dk = (device_key or "").strip()
+    if not dk:
+        return None
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM devices WHERE device_key = ?", (dk,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def list_devices():
+    """List all registered devices enriched with report, experiment, and Brain memory counts."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT
+            d.*,
+            (SELECT COUNT(*) FROM reports r WHERE r.device_key = d.device_key) AS report_count,
+            (SELECT MAX(r.id) FROM reports r WHERE r.device_key = d.device_key) AS latest_report_id,
+            (SELECT MAX(r.created_at) FROM reports r WHERE r.device_key = d.device_key) AS latest_report_at,
+            (SELECT COUNT(*) FROM agent_experiments e WHERE e.device_key = d.device_key AND e.status IN ('proposed', 'active')) AS active_experiment_count,
+            (SELECT COUNT(*) FROM agent_memory m WHERE m.device_key = d.device_key AND m.status = 'active') AS brain_memory_count
+        FROM devices d
+        ORDER BY COALESCE(latest_report_at, d.updated_at) DESC, d.device_key ASC
+    """)
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def update_device(device_key, **fields):
+    dk = (device_key or "").strip()
+    if not get_device(dk):
+        return None
+    conn = get_connection()
+    cursor = conn.cursor()
+    sets = []
+    vals = []
+    for col in ("display_name", "manufacturer", "model", "os_build", "adb_serial", "adb_endpoint", "notes"):
+        if col in fields and fields[col] is not None:
+            sets.append(f"{col} = ?")
+            vals.append(str(fields[col]).strip() if col != "notes" else str(fields[col]))
+    if "capacity_mah" in fields and fields["capacity_mah"] is not None:
+        sets.append("capacity_mah = ?")
+        vals.append(int(fields["capacity_mah"]))
+    if sets:
+        sets.append("updated_at = ?")
+        vals.append(utc_now_str())
+        vals.append(dk)
+        cursor.execute(f"UPDATE devices SET {', '.join(sets)} WHERE device_key = ?", vals)
+        conn.commit()
+    conn.close()
+    return get_device(dk)
+
+
+# --- Device-Scoped Continuous Agent Sessions ---
+
+def get_active_device_agent_session(device_key):
+    dk = (device_key or "").strip()
+    if not dk:
+        return None
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT * FROM agent_sessions
+        WHERE device_key = ? AND COALESCE(is_archived, 0) = 0
+        ORDER BY updated_at DESC, id DESC
+        LIMIT 1
+    """, (dk,))
+    row = cursor.fetchone()
+    conn.close()
+    return _deserialize_agent_session(dict(row)) if row else None
+
+
+def list_device_agent_sessions(device_key, include_archived=True):
+    dk = (device_key or "").strip()
+    conn = get_connection()
+    cursor = conn.cursor()
+    if include_archived:
+        cursor.execute(
+            "SELECT * FROM agent_sessions WHERE device_key = ? ORDER BY COALESCE(is_archived, 0) ASC, updated_at DESC, id DESC",
+            (dk,),
+        )
+    else:
+        cursor.execute(
+            "SELECT * FROM agent_sessions WHERE device_key = ? AND COALESCE(is_archived, 0) = 0 ORDER BY updated_at DESC, id DESC",
+            (dk,),
+        )
+    rows = cursor.fetchall()
+    conn.close()
+    return [_deserialize_agent_session(dict(r)) for r in rows]
+
+
+def archive_device_agent_sessions(device_key):
+    dk = (device_key or "").strip()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE agent_sessions SET is_archived = 1, updated_at = ? WHERE device_key = ? AND COALESCE(is_archived, 0) = 0",
+        (utc_now_str(), dk),
+    )
+    count = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return count
+
+
+# --- Stateful Cross-Day Experiments CRUD ---
+
+def _deserialize_experiment(row_dict):
+    try:
+        row_dict["target_metrics"] = json.loads(row_dict.get("target_metrics_json") or "{}")
+    except Exception:
+        row_dict["target_metrics"] = {}
+    return row_dict
+
+
+def create_experiment(
+    device_key,
+    title,
+    hypothesis,
+    action_taken="",
+    target_metrics=None,
+    baseline_report_id=None,
+    status="proposed",
+):
+    dk = (device_key or "").strip() or "Android Device"
+    eff_status = status if status in ("proposed", "active", "passed", "partial", "failed", "abandoned") else "proposed"
+    conn = get_connection()
+    cursor = conn.cursor()
+    now_str = utc_now_str()
+    cursor.execute("""
+        INSERT INTO agent_experiments (
+            device_key, title, hypothesis, action_taken, target_metrics_json,
+            baseline_report_id, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        dk,
+        title.strip(),
+        hypothesis.strip(),
+        (action_taken or "").strip(),
+        json.dumps(target_metrics or {}, default=str),
+        baseline_report_id,
+        eff_status,
+        now_str,
+        now_str,
+    ))
+    eid = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return get_experiment(eid)
+
+
+def get_experiment(experiment_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM agent_experiments WHERE id = ?", (experiment_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return _deserialize_experiment(dict(row)) if row else None
+
+
+def list_experiments(device_key, status=None):
+    dk = (device_key or "").strip()
+    conn = get_connection()
+    cursor = conn.cursor()
+    if status and status != "all":
+        cursor.execute(
+            "SELECT * FROM agent_experiments WHERE device_key = ? AND status = ? ORDER BY updated_at DESC, id DESC",
+            (dk, status),
+        )
+    else:
+        cursor.execute(
+            "SELECT * FROM agent_experiments WHERE device_key = ? ORDER BY CASE WHEN status IN ('active', 'proposed') THEN 0 ELSE 1 END, updated_at DESC, id DESC",
+            (dk,),
+        )
+    rows = cursor.fetchall()
+    conn.close()
+    return [_deserialize_experiment(dict(r)) for r in rows]
+
+
+def update_experiment(experiment_id, **fields):
+    conn = get_connection()
+    cursor = conn.cursor()
+    sets = []
+    vals = []
+    for col in ("title", "hypothesis", "action_taken", "verdict_summary", "status"):
+        if col in fields and fields[col] is not None:
+            if col == "status" and fields[col] not in ("proposed", "active", "passed", "partial", "failed", "abandoned"):
+                continue
+            sets.append(f"{col} = ?")
+            vals.append(str(fields[col]).strip())
+    for col in ("baseline_report_id", "verdict_report_id"):
+        if col in fields:
+            sets.append(f"{col} = ?")
+            vals.append(fields[col])
+    if "target_metrics" in fields and fields["target_metrics"] is not None:
+        sets.append("target_metrics_json = ?")
+        vals.append(json.dumps(fields["target_metrics"], default=str))
+    if sets:
+        sets.append("updated_at = ?")
+        vals.append(utc_now_str())
+        vals.append(experiment_id)
+        cursor.execute(f"UPDATE agent_experiments SET {', '.join(sets)} WHERE id = ?", vals)
+        conn.commit()
+    conn.close()
+    return get_experiment(experiment_id)
+
+
+def delete_experiment(experiment_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM agent_experiments WHERE id = ?", (experiment_id,))
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted

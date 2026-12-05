@@ -8,6 +8,8 @@ import parser
 import telemetry_service
 import agent_brain
 import web_search
+import bugreport_archive
+import adb_service
 
 
 MAX_TOOL_OUTPUT_CHARS = 1500
@@ -84,14 +86,99 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "inspect_saved_diagnoses": {
         "id": "inspect_saved_diagnoses",
         "name": "Inspect Saved AI Reports",
-        "description": "List or read previously generated One-Shot or Interactive AI diagnostic reports (and their versions) for this report or another report ID.",
+        "description": "List or read previously generated One-Shot or Interactive AI diagnostic reports (and their versions) for this report or another report ID on the same device.",
         "category": "history",
         "requires_network": False,
         "default_policy": "auto",
         "args_schema": {
             "report_id": "optional int (defaults to current report)",
             "scope": "optional string (all|night|screen_off|custom)",
+            "mode": "optional string (one_shot|interactive|all, default all)",
             "version": "optional int (defaults to latest)",
+            "list_recent": "optional bool (list latest reports across recent bugreports for this device)",
+        },
+    },
+    "list_bugreport_services": {
+        "id": "list_bugreport_services",
+        "name": "List Raw Bugreport Services",
+        "description": "List available DUMP OF SERVICE sections inside the raw bugreport archive (when archived on disk) to see what subsystems can be inspected.",
+        "category": "forensics",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {"report_id": "optional int (defaults to current report)", "filter_text": "optional string"},
+    },
+    "inspect_bugreport_service": {
+        "id": "inspect_bugreport_service",
+        "name": "Inspect Raw Bugreport Service",
+        "description": "Stream and filter any raw DUMP OF SERVICE section (e.g. wifi, alarm, jobscheduler, power, deviceidle, location, sensorservice, connectivity) from the archived bugreport.",
+        "category": "forensics",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {
+            "service_name": "string (e.g. wifi, alarm, jobscheduler, power)",
+            "report_id": "optional int (defaults to current report)",
+            "filter_regex": "optional regex string",
+            "max_lines": "optional int (default 80, max 150)",
+            "offset_lines": "optional int (default 0)",
+        },
+    },
+    "search_bugreport": {
+        "id": "search_bugreport",
+        "name": "Search Raw Bugreport",
+        "description": "Grep across the raw bugreport archive for a regex pattern or package/tag name, optionally narrowed to a service section.",
+        "category": "forensics",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {
+            "pattern": "string regex or literal",
+            "report_id": "optional int (defaults to current report)",
+            "service_hint": "optional string (e.g. wifi, alarm)",
+            "max_matches": "optional int (default 40, max 80)",
+        },
+    },
+    "manage_experiment": {
+        "id": "manage_experiment",
+        "name": "Manage Cross-Day Experiment",
+        "description": "Create, activate, evaluate (PASS/PARTIAL/FAIL), list, or abandon structured battery optimization experiments tracked across bugreports for this device.",
+        "category": "experiments",
+        "requires_network": False,
+        "default_policy": "auto",
+        "args_schema": {
+            "operation": "string (list|propose|activate|evaluate|abandon)",
+            "experiment_id": "optional int (required for activate/evaluate/abandon)",
+            "title": "optional string (required for propose)",
+            "hypothesis": "optional string (required for propose)",
+            "action_taken": "optional string",
+            "target_metrics": "optional object (e.g. {'night_rate_per_hr': '<1.1'})",
+            "status": "optional string for evaluate (passed|partial|failed)",
+            "verdict_summary": "optional string for evaluate",
+        },
+    },
+    "adb_inspect": {
+        "id": "adb_inspect",
+        "name": "Live ADB Read-Only Inspect",
+        "description": "Run a read-only ADB shell diagnostic command (dumpsys, settings get/list, cmd appops get, cmd wifi status, getprop) on the connected Android device.",
+        "category": "adb",
+        "requires_network": False,
+        "default_policy": "ask",
+        "args_schema": {
+            "command": "string (e.g. 'dumpsys wifi', 'cmd appops get <pkg>')",
+            "filter_regex": "optional regex string",
+            "max_lines": "optional int (default 80)",
+            "serial": "optional ADB serial",
+        },
+    },
+    "adb_execute": {
+        "id": "adb_execute",
+        "name": "Live ADB Tuning Action",
+        "description": "Execute a safe, reversible ADB shell tuning command (am force-stop, cmd appops set, am set-standby-bucket, cmd deviceidle whitelist, settings put). ALWAYS requires explicit user approval.",
+        "category": "adb",
+        "requires_network": False,
+        "default_policy": "ask",
+        "always_require_approval": True,
+        "args_schema": {
+            "command": "string (e.g. 'am force-stop com.example.app')",
+            "serial": "optional ADB serial",
         },
     },
     "web_search": {
@@ -136,7 +223,8 @@ def resolve_tool_policy(
     if tool_id not in TOOL_REGISTRY:
         return "disabled"
     policies = dict(saved_policies or get_saved_tool_policies())
-    if session_overrides:
+    always_ask = bool(TOOL_REGISTRY[tool_id].get("always_require_approval"))
+    if session_overrides and not always_ask:
         if session_overrides.get(tool_id) == "session_auto":
             return "auto"
         for k, v in session_overrides.items():
@@ -146,6 +234,9 @@ def resolve_tool_policy(
     base_pol = policies.get(tool_id, TOOL_REGISTRY[tool_id]["default_policy"])
     if base_pol == "disabled":
         return "disabled"
+
+    if always_ask:
+        return "ask"
 
     mode = autonomy_mode or get_autonomy_mode()
     if mode == "supervised":
@@ -182,6 +273,10 @@ def _resolve_target_report(report: Dict[str, Any], args: Dict[str, Any]):
     target = db.get_report_by_id(target_id)
     if not target:
         return None, f"Report #{target_id} not found in database."
+    cur_dk = agent_brain.normalize_device_key(report.get("device_info", ""))
+    tgt_dk = agent_brain.normalize_device_key(target.get("device_info", ""))
+    if cur_dk != tgt_dk:
+        return None, f"Device isolation: Report #{target_id} belongs to '{tgt_dk}', not '{cur_dk}'."
     return target, None
 
 
@@ -642,12 +737,27 @@ def execute_tool(
         return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "inspect_saved_diagnoses":
-        raw_rid = args.get("report_id")
-        try:
-            target_rid = int(raw_rid) if raw_rid is not None else int(report["id"])
-        except Exception:
-            return f"Invalid report_id: {raw_rid}"
+        dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+        if args.get("list_recent"):
+            summaries = db.get_all_reports_summary(device_key=dev_key)[:5]
+            lines = [f"[Recent Saved AI Reports for {dev_key}]"]
+            for s in summaries:
+                arts = db.list_report_artifacts(s["id"])
+                if not arts:
+                    lines.append(f"- R#{s['id']} ({s.get('custom_name')}): no saved AI reports")
+                else:
+                    brief = ", ".join(f"{a['scope']} v{a['version']} ({a['mode']})" for a in arts[:6])
+                    lines.append(f"- R#{s['id']} ({s.get('custom_name')}): {brief}")
+            return _cap_output("\n".join(lines), limit=2500)
+
+        target_rep, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        target_rid = int(target_rep["id"])
         req_scope = (args.get("scope") or "").strip().lower() or None
+        req_mode = (args.get("mode") or "all").strip().lower()
+        if req_mode not in ("all", "one_shot", "interactive"):
+            req_mode = "all"
         req_ver = args.get("version")
         if req_ver is not None:
             try:
@@ -655,17 +765,15 @@ def execute_tool(
             except Exception:
                 return f"Invalid version: {req_ver}"
 
-        if target_rid != report.get("id"):
-            target_rep = db.get_report_by_id(target_rid)
-            if not target_rep:
-                return f"Report #{target_rid} not found."
-
         artifacts = db.list_report_artifacts(target_rid, scope=req_scope)
+        if req_mode != "all":
+            artifacts = [a for a in artifacts if (a.get("mode") or "").lower() == req_mode]
         if not artifacts:
             scope_note = f" for scope '{req_scope}'" if req_scope else ""
-            return f"No saved AI diagnostic reports found for Report #{target_rid}{scope_note}."
+            mode_note = f" ({req_mode})" if req_mode != "all" else ""
+            return f"No saved AI diagnostic reports{mode_note} found for Report #{target_rid}{scope_note}."
 
-        lines = [f"[Saved AI Reports for Report #{target_rid} ({len(artifacts)} versions)]"]
+        lines = [f"[Saved AI Reports for Report #{target_rid} ({len(artifacts)} matching versions)]"]
         for a in artifacts[:10]:
             lines.append(
                 f"- {a['scope']} v{a['version']} ({a['mode']}, {a['created_at']}): {a['title']}"
@@ -684,6 +792,180 @@ def execute_tool(
             f"{selected.get('content_md', '')}"
         )
         return _cap_output("\n".join(lines), limit=3500)
+
+    elif tool_id == "list_bugreport_services":
+        target_rep, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        arch_path = bugreport_archive.resolve_report_archive_path(target_rep)
+        if not arch_path:
+            return f"Raw bugreport archive is not retained on disk for R#{target_rep['id']}. Use DB telemetry tools instead."
+        svcs = bugreport_archive.list_services(arch_path, filter_text=args.get("filter_text"))
+        if not svcs:
+            return f"No matching services found in R#{target_rep['id']}."
+        lines = [f"[Raw Bugreport Services in R#{target_rep['id']} ({len(svcs)} matched)]"]
+        for s in svcs[:60]:
+            lines.append(f"- {s['service']} (~{s.get('line_count', 0)} lines)")
+        if len(svcs) > 60:
+            lines.append(f"... (+{len(svcs) - 60} more; pass filter_text to narrow)")
+        return _cap_output("\n".join(lines), limit=2200)
+
+    elif tool_id == "inspect_bugreport_service":
+        target_rep, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        arch_path = bugreport_archive.resolve_report_archive_path(target_rep)
+        if not arch_path:
+            return f"Raw bugreport archive is not retained on disk for R#{target_rep['id']}. Use DB telemetry tools instead."
+        svc_name = str(args.get("service_name") or "").strip()
+        if not svc_name:
+            return "Error: service_name is required."
+        res = bugreport_archive.inspect_service(
+            arch_path,
+            service_name=svc_name,
+            filter_regex=args.get("filter_regex"),
+            max_lines=int(args.get("max_lines") or 80),
+            offset_lines=int(args.get("offset_lines") or 0),
+        )
+        if res.get("error"):
+            sugg = res.get("suggestions") or []
+            sugg_str = f" Suggestions: {', '.join(sugg)}" if sugg else ""
+            return f"{res['error']}{sugg_str}"
+        hdr = (
+            f"[Service '{res['service']}' in R#{target_rep['id']} | "
+            f"lines={res['returned_lines']}/{res['matched_lines']} matched (total {res['total_lines']}, offset={res['offset_lines']})]"
+        )
+        body = "\n".join(res.get("lines") or []) or "(0 matching lines)"
+        return _cap_output(f"{hdr}\n{body}", limit=4000)
+
+    elif tool_id == "search_bugreport":
+        target_rep, err = _resolve_target_report(report, args)
+        if err:
+            return err
+        arch_path = bugreport_archive.resolve_report_archive_path(target_rep)
+        if not arch_path:
+            return f"Raw bugreport archive is not retained on disk for R#{target_rep['id']}. Use DB telemetry tools instead."
+        pat = str(args.get("pattern") or "").strip()
+        if not pat:
+            return "Error: pattern is required."
+        res = bugreport_archive.search_bugreport(
+            arch_path,
+            pattern=pat,
+            service_hint=args.get("service_hint"),
+            max_matches=int(args.get("max_matches") or 40),
+        )
+        if res.get("error"):
+            return res["error"]
+        matches = res.get("matches") or []
+        if not matches:
+            return f"No matches for '{pat}' in R#{target_rep['id']}."
+        lines = [f"[Raw Bugreport Search '{pat}' in R#{target_rep['id']} ({len(matches)} matches)]"]
+        for m in matches:
+            lines.append(f"[{m['service']}:{m['line_no']}] {m['text']}")
+        return _cap_output("\n".join(lines), limit=3800)
+
+    elif tool_id == "manage_experiment":
+        dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+        op = str(args.get("operation") or "list").strip().lower()
+        if op == "list":
+            exps = db.list_experiments(dev_key)
+            if not exps:
+                return f"No experiments tracked yet for {dev_key}."
+            lines = [f"[Experiments for {dev_key} ({len(exps)})]"]
+            for e in exps[:15]:
+                verdict = f" | Verdict: {e['verdict_summary']}" if e.get("verdict_summary") else ""
+                lines.append(
+                    f"- E#{e['id']} [{e['status'].upper()}] {e['title']}: {e['hypothesis']}"
+                    f" (baseline=R#{e.get('baseline_report_id') or '?'}{verdict})"
+                )
+            return _cap_output("\n".join(lines), limit=2800)
+        if op == "propose":
+            title = str(args.get("title") or "").strip()
+            hyp = str(args.get("hypothesis") or "").strip()
+            if not title or not hyp:
+                return "Error: title and hypothesis are required to propose an experiment."
+            exp = db.create_experiment(
+                device_key=dev_key,
+                title=title,
+                hypothesis=hyp,
+                action_taken=str(args.get("action_taken") or ""),
+                target_metrics=args.get("target_metrics") if isinstance(args.get("target_metrics"), dict) else {},
+                baseline_report_id=report.get("id"),
+                status="proposed",
+            )
+            return f"Created proposed experiment E#{exp['id']}: {exp['title']} (baseline R#{report.get('id')})."
+        if op == "activate":
+            eid = args.get("experiment_id")
+            if not eid:
+                return "Error: experiment_id is required."
+            exp = db.get_experiment(int(eid))
+            if not exp or exp.get("device_key") != dev_key:
+                return f"Experiment E#{eid} not found for {dev_key}."
+            upd = db.update_experiment(int(eid), status="active", action_taken=args.get("action_taken"))
+            return f"Activated experiment E#{upd['id']}: {upd['title']}."
+        if op == "evaluate":
+            eid = args.get("experiment_id")
+            if not eid:
+                return "Error: experiment_id is required."
+            exp = db.get_experiment(int(eid))
+            if not exp or exp.get("device_key") != dev_key:
+                return f"Experiment E#{eid} not found for {dev_key}."
+            verdict_st = str(args.get("status") or "partial").strip().lower()
+            if verdict_st not in ("passed", "partial", "failed"):
+                verdict_st = "partial"
+            upd = db.update_experiment(
+                int(eid),
+                status=verdict_st,
+                verdict_report_id=report.get("id"),
+                verdict_summary=str(args.get("verdict_summary") or "").strip(),
+            )
+            return f"Evaluated E#{upd['id']} as {upd['status'].upper()} on R#{report.get('id')}: {upd.get('verdict_summary')}"
+        if op == "abandon":
+            eid = args.get("experiment_id")
+            if not eid:
+                return "Error: experiment_id is required."
+            exp = db.get_experiment(int(eid))
+            if not exp or exp.get("device_key") != dev_key:
+                return f"Experiment E#{eid} not found for {dev_key}."
+            upd = db.update_experiment(int(eid), status="abandoned", verdict_summary=str(args.get("verdict_summary") or "Abandoned by user/advisor."))
+            return f"Abandoned experiment E#{upd['id']}: {upd['title']}."
+        return f"Unsupported manage_experiment operation: {op}"
+
+    elif tool_id == "adb_inspect":
+        dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+        cmd = str(args.get("command") or "").strip()
+        try:
+            res = adb_service.run_inspect(
+                cmd,
+                device_key=dev_key,
+                serial=args.get("serial"),
+                filter_regex=args.get("filter_regex"),
+                max_lines=int(args.get("max_lines") or 80),
+            )
+        except ValueError as ve:
+            return f"ADB inspect rejected: {ve}"
+        if not res.get("success"):
+            return f"ADB inspect failed: {res.get('error') or res.get('stderr') or 'Unknown error'}"
+        hdr = f"[ADB Inspect ({res['serial']}): `{res['command']}` | {len(res['lines'])}/{res['total_matched_lines']} lines]"
+        body = "\n".join(res.get("lines") or []) or "(empty output)"
+        return _cap_output(f"{hdr}\n{body}", limit=3800)
+
+    elif tool_id == "adb_execute":
+        dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+        cmd = str(args.get("command") or "").strip()
+        prot = agent_brain.get_protected_packages(dev_key)
+        try:
+            res = adb_service.run_execute(
+                cmd,
+                device_key=dev_key,
+                serial=args.get("serial"),
+                protected_packages=prot,
+            )
+        except ValueError as ve:
+            return f"ADB execute rejected: {ve}"
+        if not res.get("success"):
+            return f"ADB execute failed: {res.get('error') or res.get('output') or 'Unknown error'}"
+        return _cap_output(f"[ADB Executed ({res['serial']}): `{res['command']}`]\n{res.get('output', '')}", limit=1500)
 
     elif tool_id == "web_search":
         query = str(args.get("query") or "").strip()

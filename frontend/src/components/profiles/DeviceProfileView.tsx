@@ -1029,6 +1029,7 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
                 >
                   <Wifi className="w-3.5 h-3.5" />
                   <span>📡 WiFi Router Environment ({routers.length})</span>
+                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700">Shared</span>
                 </button>
                 <button
                   type="button"

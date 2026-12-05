@@ -19,13 +19,15 @@ FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    BATTERY_ORACLE_DB_PATH=/app/data/battery_oracle.db
+    BATTERY_ORACLE_DB_PATH=/app/data/battery_oracle.db \
+    ANDROID_USER_HOME=/app/data/adb
 
 WORKDIR /app
 
-# Install curl for container healthcheck
+# Install curl for container healthcheck and android-tools-adb for live/wireless ADB
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    android-tools-adb \
     && rm -rf /var/lib/apt/lists/*
 
 # Install python dependencies
@@ -33,13 +35,13 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend application source
-COPY db.py parser.py llm_manager.py web_search.py telemetry_service.py schemas.py api_server.py agent_brain.py agent_tools.py agent_service.py backfill_reports.py ./
+COPY db.py parser.py llm_manager.py web_search.py telemetry_service.py schemas.py api_server.py agent_brain.py agent_tools.py agent_service.py bugreport_archive.py adb_service.py backfill_reports.py ./
 
 # Copy compiled frontend from builder into /app/static
 COPY --from=frontend-builder /build/dist ./static
 
-# Ensure persistent SQLite data directory exists
-RUN mkdir -p /app/data
+# Ensure persistent SQLite, archive, and ADB key directories exist
+RUN mkdir -p /app/data /app/data/archives /app/data/adb
 
 EXPOSE 8088
 

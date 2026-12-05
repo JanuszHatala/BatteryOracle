@@ -10,6 +10,8 @@ import llm_manager
 import telemetry_service
 import agent_brain
 import agent_tools
+import bugreport_archive
+import adb_service
 
 
 MAX_TOOL_CALLS_PER_TURN = 6
@@ -89,6 +91,8 @@ def _build_system_prompt(
     drift_info: Dict[str, Any],
     brain_card: Dict[str, Any],
     tool_policies: Dict[str, str],
+    experiments: Optional[List[Dict[str, Any]]] = None,
+    adb_status: Optional[Dict[str, Any]] = None,
 ) -> str:
     autonomy = agent_tools.get_autonomy_mode()
     tool_lines = []
@@ -99,6 +103,44 @@ def _build_system_prompt(
         tool_lines.append(
             f"- {tid} [policy={eff_pol}]: {meta['description']} Args: {json.dumps(meta['args_schema'])}"
         )
+
+    dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
+    dev_row = db.get_device(dev_key)
+    disp_name = (dev_row or {}).get("display_name") or dev_key
+    has_arch = bool(bugreport_archive.resolve_report_archive_path(report))
+    online_adb = [d for d in ((adb_status or {}).get("devices") or []) if d.get("state") == "device"]
+    adb_str = (
+        "Connected (" + ", ".join(d["serial"] for d in online_adb) + ")"
+        if online_adb
+        else ("ADB ready (no device connected)" if (adb_status or {}).get("available") else "Unavailable")
+    )
+    focus_block = (
+        "=== 🎯 ACTIVE DEVICE FOCUS ===\n"
+        f"• Device: {disp_name} ({dev_key})\n"
+        f"• Focused Bugreport: R#{report['id']} · {report.get('custom_name') or report.get('filename')}\n"
+        f"• Focused Scope: {scope}\n"
+        f"• Raw Bugreport Archive: {'Available (raw dumpsys inspection enabled)' if has_arch else 'Not retained on disk (DB telemetry only)'}\n"
+        f"• Live ADB: {adb_str}"
+    )
+
+    exp_list = experiments if experiments is not None else db.list_experiments(dev_key)
+    open_exps = [e for e in exp_list if e.get("status") in ("active", "proposed")]
+    recent_verdicts = [e for e in exp_list if e.get("status") in ("passed", "partial", "failed")][:2]
+    exp_lines = []
+    for e in open_exps[:6]:
+        exp_lines.append(
+            f"- E#{e['id']} [{e['status'].upper()}] {e['title']}: {e['hypothesis']} "
+            f"(baseline=R#{e.get('baseline_report_id') or '?'}, target={json.dumps(e.get('target_metrics') or {})})"
+        )
+    for e in recent_verdicts:
+        exp_lines.append(
+            f"- E#{e['id']} [{e['status'].upper()} @ R#{e.get('verdict_report_id') or '?'}] {e['title']}: {e.get('verdict_summary') or ''}"
+        )
+    exp_block = (
+        "\n=== 🧪 DEVICE EXPERIMENTS ===\n" + "\n".join(exp_lines)
+        if exp_lines
+        else "\n=== 🧪 DEVICE EXPERIMENTS ===\nNo active or proposed experiments yet."
+    )
 
     drift_lines = []
     if drift_info.get("suspected_reverts"):
@@ -119,13 +161,16 @@ def _build_system_prompt(
             drift_lines.append(f"  * [{chg['type']}] {chg['key']}: {chg['previous']} -> {chg['current']}")
     drift_block = ("\n=== ⚠️ AUTOMATED DRIFT & REVERT PRE-CHECK ===\n" + "\n".join(drift_lines)) if drift_lines else ""
 
-    return f"""You are BatteryOracle's Principal Android Telemetry & Battery Investigation Agent.
-Your goal is to conduct a rigorous, token-economical diagnostic investigation BEFORE writing the final report.
-You can inspect deeper evidence with tools, compare against prior reports/timestamps, search the Agent Brain, search the web (if enabled), and ask the user targeted clarifying questions whenever real-world context (executed ADB commands, hardware/router changes, intentional app usage, or OS reverts) is needed.
+    return f"""You are BatteryOracle's Continuous Device Forensic Advisor & Battery Investigation Agent.
+You maintain an ongoing, device-scoped engineering relationship across consecutive bugreports for `{disp_name}`.
+Your goal is to autonomously investigate anomalies (including drilling into raw `dumpsys` sections when archived), cross-verify One-Shot reports against raw telemetry, track cross-day experiments, and advise the user with concise, evidence-backed answers or formal Canvas reports when requested.
+
+{focus_block}
 
 {temporal_ctx}
 
 {brain_card.get('card_markdown', '')}
+{exp_block}
 
 {digest_text}
 {drift_block}
@@ -146,7 +191,11 @@ RULES:
    - When the user gives a new standing instruction (e.g. "always monitor app X", "never disable Y", "require seamless Wi-Fi/cellular switching"), persist it in `memory_updates` with category `"monitoring_rule"` or `"user_preference"` and `"pinned": true`.
    - Only emit `"pinned": true` for `monitoring_rule`, `user_preference`, `executed_adb`, or verified `os_revert_indicator`. Never pin speculative theories (`ineffective_mitigation`, `recurring_culprit`, `environment_fact`), and never overwrite a standing `user_preference` summary with routine telemetry stats.
    - One-time experiments or test nights MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`.
-5. POST-REPORT CONVERSATION (`reply_user` vs `synthesize_report`): Once a report artifact exists and the user sends a follow-up message, default to `reply_user` (calling tools first if needed) anchored to the latest report version. HOWEVER, whenever new user context or telemetry materially invalidates or reverses the root cause of the latest report artifact, you MUST emit `synthesize_report` so a corrected Canvas version supersedes the stale report.
+5. ADVISOR CONVERSATION vs REPORT SYNTHESIS (`reply_user` vs `synthesize_report`): Default to `reply_user` (calling tools first as needed) for concise, direct forensic findings, comparisons, experiment updates, and Q&A anchored to the active focus. Only emit `synthesize_report` when the user or directive explicitly asks to write/update a formal Canvas report, or when new evidence materially reverses an existing interactive report for the focused scope.
+   - AUTONOMOUS RAW DUMPSYS DRILLING: When pre-parsed telemetry hints at an unexplained leak (e.g. Wi-Fi multicast/broadcast wakes, suspend aborts, alarms, jobs, sensors) and Raw Bugreport Archive is Available, use `list_bugreport_services`, `inspect_bugreport_service`, or `search_bugreport` to pinpoint the exact lock, alarm, or job.
+   - ONE-SHOT CROSS-VERIFICATION: When asked to review, verify, or build on One-Shot reports, call `inspect_saved_diagnoses(mode="one_shot")` and cross-check its claims against raw telemetry/config before agreeing.
+   - EXPERIMENT TRACKING: Use `manage_experiment` to propose concrete, testable changes (`propose`), mark them `active` when applied, and score open active experiments (`passed`/`partial`/`failed`) against newer bugreports (`evaluate`).
+   - LIVE ADB SAFETY: Only call `adb_inspect` / `adb_execute` when Live ADB is Connected. Never propose `adb_execute` on `com.google.android.gms` or pinned `[monitoring_rule]` packages.
 6. HISTORICAL & CAUSALITY RIGOR: Whenever the user compares reports, asks about a drain trend, or asks whether previously recommended ADB commands/settings caused a change:
    - Call `compare_with_previous_reports(count=4)` (or higher) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain.
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
@@ -277,7 +326,9 @@ def _build_conversation_context(session: Dict[str, Any]) -> str:
     if active_msgs:
         m_lines = ["=== POST-REPORT CONVERSATION ==="]
         for m in active_msgs:
-            if m.get("type") == "artifact":
+            if m.get("type") == "focus_switch":
+                m_lines.append(f"[Switched focus -> R#{m.get('report_id')} · {m.get('scope')}]")
+            elif m.get("type") == "artifact":
                 m_lines.append(f"[Generated Report Artifact v{m.get('version')}: {m.get('title')}]")
             else:
                 role_lbl = "User" if m.get("role") == "user" else "Agent"
@@ -976,7 +1027,12 @@ def _run_agent_loop_stream(
     prev_reports = [db.get_report_by_id(pid) for pid in prev_ids]
     drift_info = agent_brain.detect_config_drift_and_reverts(report, [r for r in prev_reports if r])
 
-    system_prompt = _build_system_prompt(report, scope, digest_text, temporal_ctx, drift_info, brain_card, tool_policies)
+    experiments = db.list_experiments(dev_key)
+    adb_status = adb_service.get_adb_status()
+    system_prompt = _build_system_prompt(
+        report, scope, digest_text, temporal_ctx, drift_info, brain_card, tool_policies,
+        experiments=experiments, adb_status=adb_status,
+    )
 
     # If resuming from an approved tool call, execute it first
     if resume_approved_tool:
@@ -1012,6 +1068,11 @@ def _run_agent_loop_stream(
             "model": model_id,
             "context_stats": ctx_stats,
         })
+        if t_name == "manage_experiment":
+            yield _sse_line({
+                "type": "experiment_update",
+                "experiments": db.list_experiments(dev_key),
+            })
 
     tool_calls_this_turn = 0
     qa_rounds = len(qa_history)
@@ -1060,9 +1121,9 @@ def _run_agent_loop_stream(
             directive = "\n\nDIRECTIVE: The user explicitly requested a revised/updated report version. Gather any missing info with tools if needed, then emit 'synthesize_report' to produce the next report version."
         elif conversation_mode:
             if tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
-                directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output 'reply_user' anchored to the latest report version (or 'synthesize_report' only if a full revision is needed)."
+                directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output 'reply_user' now with your grounded findings (or 'synthesize_report' only if a formal Canvas report was explicitly requested)."
             else:
-                directive = "\n\nDIRECTIVE: A report artifact already exists. Respond conversationally using 'reply_user' anchored to the latest report version, using tools first if needed. Only emit 'synthesize_report' if the user asks to regenerate/revise the report or if new facts materially change the diagnosis."
+                directive = "\n\nDIRECTIVE: Respond in continuous Advisor mode using 'reply_user' (calling tools first if needed) anchored to the ACTIVE DEVICE FOCUS. Only emit 'synthesize_report' if the user explicitly asks to write/update a Canvas report or if new evidence materially invalidates an existing interactive report."
         elif tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
             directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output either 'ask_user' or 'synthesize_report' now."
 
@@ -1209,6 +1270,11 @@ def _run_agent_loop_stream(
                 "model": model_id,
                 "context_stats": ctx_stats,
             })
+            if t_name == "manage_experiment":
+                yield _sse_line({
+                    "type": "experiment_update",
+                    "experiments": db.list_experiments(dev_key),
+                })
             tool_calls_this_turn += 1
             continue
 
@@ -1475,6 +1541,7 @@ def start_investigation_stream(
         tool_policies=merged_policies,
         compactor_provider_used=comp_cfg["provider"],
         compactor_model_used=comp_cfg["model"],
+        device_key=agent_brain.normalize_device_key(report.get("device_info", "")),
     )
     yield _sse_line({
         "type": "session_created",
@@ -1685,4 +1752,230 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
         )
     except Exception as e:
         err_detail = _persist_session_error(session_id, e)
+        yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})
+
+
+_ADVISOR_PRESETS = {
+    "investigate": (
+        "Investigate the currently focused bugreport and time window. Use telemetry tools and raw dumpsys inspection "
+        "(if archived) to pinpoint root causes, compare against prior nights, and recommend concrete next actions."
+    ),
+    "review_one_shot": (
+        "Read the latest One-Shot diagnostic report(s) for the current focus using `inspect_saved_diagnoses`, "
+        "cross-check every claim against raw telemetry/config/dumpsys, and highlight anything missed, overstated, or confirmed."
+    ),
+    "evaluate_experiments": (
+        "Review all active and proposed experiments for this device against the currently focused bugreport. "
+        "Score active experiments (`passed`, `partial`, or `failed`) using `manage_experiment`, and propose the next experiment."
+    ),
+    "write_report": (
+        "Synthesize a complete 4-section Canvas diagnostic report for the currently focused bugreport and scope, "
+        "incorporating our investigation findings, One-Shot verification, and active Brain rules."
+    ),
+}
+
+
+def switch_session_focus(
+    session_id: int,
+    report_id: int,
+    scope: str = "night",
+    custom_start: Optional[str] = None,
+    custom_end: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Update a continuous device session's active (report_id, scope) focus and auto-compact stale report tools."""
+    session = db.get_agent_session(session_id)
+    if not session:
+        raise ValueError("Agent session not found.")
+    target_report = db.get_report_by_id(report_id)
+    if not target_report:
+        raise ValueError(f"Report #{report_id} not found.")
+
+    sess_dk = (session.get("device_key") or "").strip()
+    rep_dk = agent_brain.normalize_device_key(target_report.get("device_info", ""))
+    if sess_dk and sess_dk != rep_dk:
+        raise ValueError(f"Device mismatch: session belongs to '{sess_dk}', report belongs to '{rep_dk}'.")
+
+    norm_scope = (scope or "night").strip().lower()
+    if norm_scope not in ("all", "night", "screen_off", "custom"):
+        norm_scope = "night"
+
+    prev_rid = session.get("report_id")
+    prev_scope = session.get("scope")
+    report_changed = prev_rid != report_id
+    scope_changed = prev_scope != norm_scope or (norm_scope == "custom" and (
+        session.get("custom_start") != custom_start or session.get("custom_end") != custom_end
+    ))
+
+    if not report_changed and not scope_changed:
+        return {"session": normalize_legacy_session_turns(session), "compacted": False}
+
+    # Auto-compact prior-report tool outputs when switching to a different bugreport
+    compacted_flag = False
+    if report_changed:
+        uncomp_tools = [
+            t for t in (session.get("trace") or [])
+            if t.get("type") == "tool_result" and not t.get("compacted")
+        ]
+        usage_pct = float((session.get("context_stats") or {}).get("usage_pct_of_budget") or 0.0)
+        if len(uncomp_tools) >= 2 or usage_pct >= 35.0:
+            try:
+                comp_res = compact_session_context(session_id, keep_recent_messages=3, exclude_current_turn=False)
+                compacted_flag = bool(comp_res.get("compacted"))
+                session = db.get_agent_session(session_id)
+            except Exception:
+                pass
+
+    messages = list(session.get("messages") or [])
+    focus_marker = {
+        "role": "system",
+        "type": "focus_switch",
+        "report_id": report_id,
+        "report_name": target_report.get("custom_name") or target_report.get("filename") or f"Report #{report_id}",
+        "scope": norm_scope,
+        "created_at": db.utc_now_iso(),
+        "compacted": False,
+    }
+    if messages and messages[-1].get("type") == "focus_switch":
+        messages[-1] = focus_marker
+    else:
+        messages.append(focus_marker)
+
+    updated = db.update_agent_session(
+        session_id,
+        device_key=rep_dk,
+        report_id=report_id,
+        scope=norm_scope,
+        custom_start=custom_start,
+        custom_end=custom_end,
+        messages=messages,
+    )
+    return {"session": normalize_legacy_session_turns(updated), "compacted": compacted_flag}
+
+
+def start_or_continue_device_advisor_stream(
+    device_key: str,
+    report_id: int,
+    scope: str = "night",
+    custom_start: Optional[str] = None,
+    custom_end: Optional[str] = None,
+    message: Optional[str] = None,
+    action_preset: Optional[str] = None,
+    request_new_report: bool = False,
+    tool_policy_overrides: Optional[Dict[str, str]] = None,
+    agent_provider: Optional[str] = None,
+    agent_model: Optional[str] = None,
+    compactor_provider: Optional[str] = None,
+    compactor_model: Optional[str] = None,
+) -> Generator[str, None, None]:
+    """Continue or initialize the single continuous Forensic Advisor thread for a device."""
+    report = db.get_report_by_id(report_id)
+    if not report:
+        yield _sse_line({"type": "error", "message": f"Report #{report_id} not found."})
+        return
+
+    rep_dk = agent_brain.normalize_device_key(report.get("device_info", ""))
+    eff_dk = (device_key or "").strip() or rep_dk
+    if eff_dk != rep_dk:
+        yield _sse_line({"type": "error", "message": f"Report #{report_id} belongs to '{rep_dk}', not '{eff_dk}'."})
+        return
+
+    norm_scope = (scope or "night").strip().lower()
+    if norm_scope not in ("all", "night", "screen_off", "custom"):
+        norm_scope = "night"
+
+    session = db.get_active_device_agent_session(eff_dk)
+    created_new = False
+    if not session:
+        cfg = llm_manager.get_role_config(
+            role="agent",
+            provider_override=(agent_provider or "").strip() or None,
+            model_override=(agent_model or "").strip() or None,
+        )
+        comp_cfg = llm_manager.get_role_config(
+            role="compactor",
+            provider_override=(compactor_provider or "").strip() or None,
+            model_override=(compactor_model or "").strip() or None,
+        )
+        merged_policies = agent_tools.get_saved_tool_policies()
+        if tool_policy_overrides:
+            for k, v in tool_policy_overrides.items():
+                if k in agent_tools.TOOL_REGISTRY and v in ("auto", "ask", "disabled"):
+                    merged_policies[k] = v
+        session = db.create_agent_session(
+            report_id=report_id,
+            scope=norm_scope,
+            custom_start=custom_start,
+            custom_end=custom_end,
+            provider_used=cfg["provider"],
+            model_used=cfg["model"],
+            tool_policies=merged_policies,
+            compactor_provider_used=comp_cfg["provider"],
+            compactor_model_used=comp_cfg["model"],
+            device_key=eff_dk,
+        )
+        created_new = True
+        yield _sse_line({
+            "type": "session_created",
+            "session_id": session["id"],
+            "provider": cfg["provider"],
+            "model": cfg["model"],
+            "compactor_provider": comp_cfg["provider"],
+            "compactor_model": comp_cfg["model"],
+        })
+    else:
+        if any(x is not None for x in (agent_provider, agent_model, compactor_provider, compactor_model)):
+            try:
+                update_session_models(
+                    session["id"],
+                    agent_provider=agent_provider,
+                    agent_model=agent_model,
+                    compactor_provider=compactor_provider,
+                    compactor_model=compactor_model,
+                )
+            except Exception:
+                pass
+        sw = switch_session_focus(
+            session["id"],
+            report_id=report_id,
+            scope=norm_scope,
+            custom_start=custom_start,
+            custom_end=custom_end,
+        )
+        session = sw["session"]
+        if sw.get("compacted"):
+            yield _sse_line({
+                "type": "context_compacted",
+                "before": 0,
+                "after": 0,
+                "context_stats": session.get("context_stats") or {},
+            })
+
+    preset_key = (action_preset or "").strip().lower()
+    if preset_key == "write_report":
+        request_new_report = True
+    clean_text = (message or "").strip() or _ADVISOR_PRESETS.get(preset_key, "")
+
+    if clean_text:
+        messages = list((db.get_agent_session(session["id"]) or {}).get("messages") or [])
+        messages.append({
+            "role": "user",
+            "type": "message",
+            "content": clean_text,
+            "created_at": db.utc_now_iso(),
+            "compacted": False,
+        })
+        db.update_agent_session(session["id"], status="investigating", messages=messages, last_error={})
+    elif created_new:
+        db.update_agent_session(session["id"], status="investigating", last_error={})
+
+    conv_mode = (not request_new_report) and bool(clean_text or not created_new)
+    try:
+        yield from _run_agent_loop_stream(
+            session["id"],
+            report,
+            conversation_mode=conv_mode,
+            request_new_report=request_new_report,
+        )
+    except Exception as e:
+        err_detail = _persist_session_error(session["id"], e)
         yield _sse_line({"type": "error", "message": str(e), "detail": err_detail})

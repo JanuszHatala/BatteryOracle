@@ -133,6 +133,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [toolPolicies, setToolPolicies] = useState<Record<string, 'auto' | 'ask' | 'disabled'>>({});
   const [agentToolsList, setAgentToolsList] = useState<AgentToolInfo[]>([]);
   const [softBudget, setSoftBudget] = useState(16000);
+  const [archiveRetention, setArchiveRetention] = useState(10);
   const [backfilling, setBackfilling] = useState(false);
   const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
 
@@ -174,6 +175,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAutonomyMode(currentSettings.agent_autonomy_mode || 'balanced');
       setToolPolicies(currentSettings.agent_tool_policies || {});
       setSoftBudget(currentSettings.agent_context_soft_budget ?? 16000);
+      setArchiveRetention(currentSettings.raw_archive_retention_per_device ?? 10);
       setOpenrouterKey('');
       setOpenaiKey('');
       setAnthropicKey('');
@@ -434,7 +436,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         compactor_llm_model: compactorModel.trim(),
         agent_autonomy_mode: autonomyMode,
         agent_tool_policies: toolPolicies,
-        agent_context_soft_budget: Number(softBudget) || 16000
+        agent_context_soft_budget: Number(softBudget) || 16000,
+        raw_archive_retention_per_device: Math.max(0, Math.min(100, Number(archiveRetention) || 0))
       };
       if (apiKey.trim()) {
         payload.llm_api_key = apiKey.trim();
@@ -915,17 +918,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-slate-200">Agent Autonomy & Tool Policies</div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-slate-400">Soft Context Budget (tokens):</span>
-                  <Input
-                    type="number"
-                    min={4000}
-                    max={200000}
-                    step={1000}
-                    value={softBudget}
-                    onChange={(e) => setSoftBudget(Number(e.target.value))}
-                    className="w-24 text-xs"
-                  />
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Raw Archives / Device (0=unlimited):</span>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={archiveRetention}
+                      onChange={(e) => setArchiveRetention(Number(e.target.value))}
+                      className="w-18 text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-slate-400">Soft Context Budget (tokens):</span>
+                    <Input
+                      type="number"
+                      min={4000}
+                      max={200000}
+                      step={1000}
+                      value={softBudget}
+                      onChange={(e) => setSoftBudget(Number(e.target.value))}
+                      className="w-24 text-xs"
+                    />
+                  </div>
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -961,14 +978,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <Select
                         size="sm"
                         searchable={false}
-                        value={toolPolicies[t.id] || t.policy}
+                        value={t.id === 'adb_execute' && (toolPolicies[t.id] || t.policy) === 'auto' ? 'ask' : (toolPolicies[t.id] || t.policy)}
                         onChange={(val) => setToolPolicies((prev) => ({ ...prev, [t.id]: val as any }))}
-                        options={[
-                          { value: 'auto', label: 'Auto' },
-                          { value: 'ask', label: 'Ask' },
-                          { value: 'disabled', label: 'Disabled' },
-                        ]}
-                        className="w-28 shrink-0"
+                        options={
+                          t.id === 'adb_execute'
+                            ? [
+                                { value: 'ask', label: 'Ask (Locked)' },
+                                { value: 'disabled', label: 'Disabled' },
+                              ]
+                            : [
+                                { value: 'auto', label: 'Auto' },
+                                { value: 'ask', label: 'Ask' },
+                                { value: 'disabled', label: 'Disabled' },
+                              ]
+                        }
+                        className="w-32 shrink-0"
                         aria-label={`Tool policy for ${t.name}`}
                       />
                     </div>
