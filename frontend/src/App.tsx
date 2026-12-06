@@ -463,6 +463,10 @@ function AppContent({
                       chatEnterMode={settings?.chat_enter_mode || 'newline'}
                       onChangeEnterMode={handleChangeEnterMode}
                       onInspectBrain={handleInspectBrain}
+                      onReportImported={(newReportId) => {
+                        setSelectedReportId(newReportId);
+                        loadData();
+                      }}
                       onCompleted={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         setArtifactRefreshNonce((n) => n + 1);
@@ -522,6 +526,10 @@ function AppContent({
                       chatEnterMode={settings?.chat_enter_mode || 'newline'}
                       onChangeEnterMode={handleChangeEnterMode}
                       onInspectBrain={handleInspectBrain}
+                      onReportImported={(newReportId) => {
+                        setSelectedReportId(newReportId);
+                        loadData();
+                      }}
                       onCompleted={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
                         setArtifactRefreshNonce((n) => n + 1);
@@ -576,6 +584,10 @@ function AppContent({
                     chatEnterMode={settings?.chat_enter_mode || 'newline'}
                     onChangeEnterMode={handleChangeEnterMode}
                     onInspectBrain={handleInspectBrain}
+                    onReportImported={(newReportId) => {
+                      setSelectedReportId(newReportId);
+                      loadData();
+                    }}
                     onCompleted={() => {
                       if (selectedReportId) loadReportDetail(selectedReportId, true);
                       loadData();

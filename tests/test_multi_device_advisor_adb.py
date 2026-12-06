@@ -305,3 +305,108 @@ def test_api_rename_artifact_title(isolated_env):
 
     res_missing = client.put("/api/v1/artifacts/999999", json={"title": "Nope"})
     assert res_missing.status_code == 404
+
+
+def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_env, monkeypatch):
+    import telemetry_service
+    import types
+    import zipfile
+
+    rep = _make_report("pkg1", "Google Blazer | Build: B1", "Pkg Test")
+    # Seed structured telemetry & config_snapshot with Immich + Whereami
+    conn = db.get_connection()
+    conn.execute(
+        "UPDATE reports SET device_key = ?, structured_telemetry_json = ?, config_snapshot_json = ? WHERE id = ?",
+        (
+            "Google Blazer",
+            json.dumps({
+                "apps": [
+                    {"package": "app.alextran.immich", "friendly": "Immich", "total_mah": 12.0},
+                    {"package": "online.hatala.whereami", "friendly": "online.hatala.whereami", "total_mah": 8.0},
+                ]
+            }),
+            json.dumps({"doze_user_wl": ["online.hatala.whereami"]}),
+            rep["id"],
+        ),
+    )
+    conn.commit()
+    conn.close()
+    db.invalidate_report_cache(rep["id"])
+
+    agent_brain.upsert_memory(
+        device_key="Google Blazer",
+        category="monitoring_rule",
+        entity_key="pkg:online.hatala.whereami",
+        summary="Keep on Doze whitelist",
+        pinned=True,
+    )
+
+    client = TestClient(api_server.app)
+    res_pkgs = client.get("/api/v1/devices/Google Blazer/known-packages")
+    assert res_pkgs.status_code == 200
+    pkgs = {p["package"]: p for p in res_pkgs.json()["packages"]}
+    assert "app.alextran.immich" in pkgs
+    assert pkgs["app.alextran.immich"]["is_protected"] is False
+    assert pkgs["online.hatala.whereami"]["is_protected"] is True
+
+    # Mock ADB status, test probe, and bugreport capture
+    monkeypatch.setattr(
+        adb_service,
+        "get_adb_status",
+        lambda: {
+            "available": True,
+            "adb_path": "/usr/bin/adb",
+            "version": "1.0.41",
+            "devices": [{"serial": "192.168.2.124:5555", "state": "device", "model": "Blazer", "is_wireless": True}],
+            "last_endpoint": "192.168.2.124:5555",
+            "error": None,
+        },
+    )
+
+    def fake_run_adb(args, timeout=15):
+        if "shell" in args:
+            return types.SimpleNamespace(
+                returncode=0,
+                stdout="model=Pixel 10\nandroid=16\nCurrent Battery Service state:\n  AC powered: false\n  USB powered: false\n  level: 88\n",
+                stderr="",
+            )
+        if "bugreport" in args:
+            target_base = args[-1]
+            with zipfile.ZipFile(f"{target_base}.zip", "w") as zf:
+                zf.writestr("bugreport-blazer-2026-12-06.txt", "dummy")
+            return types.SimpleNamespace(returncode=0, stdout="Bugreport saved", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb_service, "_run_adb_raw", fake_run_adb)
+
+    res_test = client.post("/api/v1/adb/test", json={"device_key": "Google Blazer"})
+    assert res_test.status_code == 200
+    assert res_test.json()["success"] is True
+    assert res_test.json()["battery_level"] == 88
+    assert "Pixel 10" in res_test.json()["message"]
+
+    monkeypatch.setattr(
+        telemetry_service,
+        "process_bugreport_upload",
+        lambda filename, file_bytes, timezone="UTC", auto_diagnose=False: {
+            "file_hash": "adbhash123",
+            "filename": filename,
+            "custom_name": "Captured ADB",
+            "description": "",
+            "timestamp_str": "2026-12-06 12:30",
+            "device_info": "Google Blazer | Build: B2",
+            "summary_text": "Estimated power use (mAh):",
+            "chart_df": pd.DataFrame([{"Component": "CPU Processor", "mAh": 10.0}]),
+            "history_df": pd.DataFrame([{"Time": pd.Timestamp("2026-12-06 12:00:00"), "Level": 90, "Screen": "off"}]),
+            "config_snapshot": {},
+            "structured_telemetry": {},
+            "timeline_events": [],
+            "initial_analysis": "Pending",
+            "reasoning_trace": "Captured",
+        },
+    )
+    res_cap = client.post("/api/v1/adb/capture-bugreport", json={"device_key": "Google Blazer"})
+    assert res_cap.status_code == 200
+    assert res_cap.json()["success"] is True
+    assert res_cap.json()["report_id"] > 0
+

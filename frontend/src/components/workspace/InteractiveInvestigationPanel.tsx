@@ -270,6 +270,7 @@ interface InteractiveInvestigationPanelProps {
   onCompleted: () => void;
   onClose: () => void;
   onInspectBrain?: (deviceKey?: string) => void;
+  onReportImported?: (reportId: number) => void;
 }
 
 interface InvestigationStep {
@@ -317,7 +318,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   onChangeEnterMode,
   onCompleted,
   onClose,
-  onInspectBrain
+  onInspectBrain,
+  onReportImported
 }) => {
   const { showError, confirm, showNotice } = useDialog();
   const { theme } = useTheme();
@@ -1127,9 +1129,20 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setAdbBusy(true);
     setAdbMessage(null);
     try {
-      const res = await api.pairAdbDevice(adbPairEndpoint.trim(), adbPairCode.trim());
-      setAdbMessage(res.output);
-      if (res.success) setAdbPairCode('');
+      const ep = adbPairEndpoint.trim();
+      const res = await api.pairAdbDevice(ep, adbPairCode.trim());
+      if (res.success) {
+        setAdbPairCode('');
+        const hostOnly = ep.includes(':') ? ep.split(':')[0] : ep;
+        if (hostOnly && (!adbConnectEndpoint.trim() || !adbConnectEndpoint.startsWith(hostOnly))) {
+          setAdbConnectEndpoint(`${hostOnly}:`);
+        }
+        setAdbMessage(
+          `${res.output}\n\nPaired! Now complete Step 2: enter the main IP:Port shown on Android's Wireless Debugging screen (different from the pairing port) and click Connect.`
+        );
+      } else {
+        setAdbMessage(res.output);
+      }
     } catch (err: any) {
       setAdbMessage(err?.message || 'Pairing failed');
     } finally {
@@ -1174,6 +1187,35 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(`Captured live profile "${prof.profile_name}" (ID #${prof.id}).`);
     } catch (err: any) {
       setAdbMessage(err?.message || 'Capture failed');
+    } finally {
+      setAdbBusy(false);
+    }
+  };
+
+  const handleTestAdbConnection = async (serial?: string) => {
+    setAdbBusy(true);
+    setAdbMessage(null);
+    try {
+      const res = await api.testAdbConnection({ device_key: deviceKey, serial });
+      setAdbMessage(res.success ? `✓ ${res.message || 'ADB connection verified.'}` : `✗ ${res.error || 'ADB test failed.'}`);
+    } catch (err: any) {
+      setAdbMessage(`✗ ${err?.message || 'ADB test failed.'}`);
+    } finally {
+      setAdbBusy(false);
+    }
+  };
+
+  const handleCaptureAdbBugreport = async (serial?: string) => {
+    setAdbBusy(true);
+    setAdbMessage('Capturing full bugreport over Wireless/USB ADB (this usually takes 30–120 seconds)...');
+    try {
+      const res = await api.captureAdbBugreport({ device_key: deviceKey, serial });
+      setAdbMessage(
+        `✓ ${res.duplicate ? 'Matched existing' : 'Imported'} "${res.custom_name}" (#${res.report_id}, ${res.size_mb} MB) from ${res.serial}.`
+      );
+      onReportImported?.(res.report_id);
+    } catch (err: any) {
+      setAdbMessage(`✗ ${err?.message || 'Bugreport capture failed.'}`);
     } finally {
       setAdbBusy(false);
     }
@@ -2954,12 +2996,22 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             </div>
           )}
 
-          {activePanel === 'adb' && (
+          {activePanel === 'adb' && (() => {
+            const onlineDevices = (adbStatus?.devices || []).filter((d) => d.state === 'device');
+            const isOnline = onlineDevices.length > 0;
+            return (
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+                  <Terminal className={`w-3.5 h-3.5 ${isOnline ? 'text-emerald-400' : 'text-slate-400'}`} />
                   <span>Live & Wireless ADB Connection</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-medium ${
+                    isOnline
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-slate-800/80 text-slate-400 border-slate-700'
+                  }`}>
+                    {isOnline ? `Connected (${onlineDevices.length})` : 'Not Connected'}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Button variant="outline" size="sm" onClick={loadAdbStatus} disabled={adbBusy}>
@@ -2983,18 +3035,44 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <div className="text-slate-400">No ADB devices connected. Pair and connect via Wireless Debugging below.</div>
                     ) : (
                       adbStatus.devices.map((d) => (
-                        <div key={d.serial} className="flex items-center justify-between gap-2 p-2 rounded bg-slate-950/70 border border-slate-800">
+                        <div key={d.serial} className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-slate-950/70 border border-slate-800">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className={`w-2 h-2 rounded-full ${d.state === 'device' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${d.state === 'device' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                             <span className="font-mono text-slate-200 truncate">{d.serial}</span>
                             {d.model && <span className="text-slate-400 truncate">({d.model})</span>}
                             <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300">{d.state}</span>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                             {d.state === 'device' && (
-                              <Button variant="outline" size="sm" onClick={handleCaptureLiveProfile} disabled={adbBusy}>
-                                Capture Profile
-                              </Button>
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleTestAdbConnection(d.serial)}
+                                  disabled={adbBusy}
+                                  title="Verify live ADB shell connectivity, battery level, and latency"
+                                >
+                                  Test
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={handleCaptureLiveProfile}
+                                  disabled={adbBusy}
+                                  title="Capture live Settings, AppOps, and Doze config into Device Profiles"
+                                >
+                                  Capture Profile
+                                </Button>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => handleCaptureAdbBugreport(d.serial)}
+                                  disabled={adbBusy}
+                                  title="Capture full Android bugreport zip over Wireless/USB ADB and import it"
+                                >
+                                  Capture Bugreport
+                                </Button>
+                              </>
                             )}
                             {d.is_wireless && (
                               <Button variant="ghost" size="sm" onClick={() => handleAdbDisconnect(d.serial)} disabled={adbBusy}>
@@ -3056,7 +3134,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 </>
               )}
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -3123,15 +3202,19 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             <button
               type="button"
               onClick={() => togglePanel('adb')}
-              title="Live & Wireless ADB Connection"
+              title={adbConnected ? 'Live & Wireless ADB: Connected' : 'Live & Wireless ADB: Not Connected'}
               className={`hidden @[520px]:inline-flex h-7 px-1.5 @[720px]:px-2 rounded-md border text-[11px] font-medium items-center gap-1 transition cursor-pointer shrink-0 ${
                 activePanel === 'adb'
-                  ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200'
-                  : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-emerald-500/50 hover:text-slate-100'
+                  ? (adbConnected
+                      ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200'
+                      : 'bg-slate-800/80 border-slate-600 text-slate-200')
+                  : (adbConnected
+                      ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300 hover:border-emerald-400'
+                      : 'bg-slate-950/80 border-slate-700/80 text-slate-400 hover:border-slate-500 hover:text-slate-200')
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${adbConnected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-              <Usb className="w-3 h-3 text-emerald-400 shrink-0" />
+              <Usb className={`w-3 h-3 shrink-0 ${adbConnected ? 'text-emerald-400' : 'text-slate-400'}`} />
               <span className="hidden @[720px]:inline">ADB</span>
             </button>
 
@@ -3213,7 +3296,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     className="@[520px]:hidden w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 flex items-center justify-between gap-2"
                   >
                     <span className="flex items-center gap-2">
-                      <Usb className="w-3.5 h-3.5 text-emerald-400" />
+                      <Usb className={`w-3.5 h-3.5 ${adbConnected ? 'text-emerald-400' : 'text-slate-400'}`} />
                       <span>ADB Connection</span>
                     </span>
                     <span className={`w-1.5 h-1.5 rounded-full ${adbConnected ? 'bg-emerald-400' : 'bg-slate-500'}`} />

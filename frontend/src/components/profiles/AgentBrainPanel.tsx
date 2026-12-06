@@ -7,7 +7,7 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { useDialog } from '../ui/DialogContext';
 import { useTimezone } from '../ui/TimezoneContext';
-import { Brain, Pin, PinOff, Trash2, Edit3, Check, X, Minimize2, Plus, Search, Archive } from 'lucide-react';
+import { Brain, Pin, PinOff, Trash2, Edit3, Check, X, Minimize2, Plus, Search, Archive, ShieldCheck } from 'lucide-react';
 
 interface AgentBrainPanelProps {
   initialDeviceKey?: string;
@@ -45,6 +45,12 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
   const [newSummary, setNewSummary] = useState('');
   const [newPinned, setNewPinned] = useState(true);
 
+  const [knownPackages, setKnownPackages] = useState<Array<{ package: string; friendly: string; is_protected: boolean }>>([]);
+  const [selectedProtectPkg, setSelectedProtectPkg] = useState<string>('');
+  const [customProtectPkg, setCustomProtectPkg] = useState<string>('');
+  const [protectReason, setProtectReason] = useState<string>('Keep unrestricted & monitored per user preference (do not restrict background execution or wakelocks)');
+  const [savingProtect, setSavingProtect] = useState(false);
+
   const loadBrain = useCallback(async () => {
     setLoading(true);
     try {
@@ -66,6 +72,45 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
   useEffect(() => {
     loadBrain();
   }, [loadBrain]);
+
+  const activeProtectDevice = deviceFilter || initialDeviceKey || cards[0]?.device_key || '';
+
+  const loadKnownPackages = useCallback(async () => {
+    if (!activeProtectDevice) return;
+    try {
+      const res = await api.getDeviceKnownPackages(activeProtectDevice);
+      setKnownPackages(res.packages || []);
+    } catch {
+      // ignore non-fatal package lookup error
+    }
+  }, [activeProtectDevice]);
+
+  useEffect(() => {
+    loadKnownPackages();
+  }, [loadKnownPackages]);
+
+  const handleWhitelistApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pkg = (selectedProtectPkg || customProtectPkg).trim();
+    if (!pkg || !activeProtectDevice) return;
+    setSavingProtect(true);
+    try {
+      await api.createBrainMemory({
+        device_key: activeProtectDevice,
+        category: 'monitoring_rule',
+        entity_key: pkg.startsWith('pkg:') ? pkg : `pkg:${pkg}`,
+        summary: protectReason.trim() || 'Keep unrestricted & monitored per user preference (do not restrict background execution or wakelocks)',
+        pinned: true
+      });
+      setSelectedProtectPkg('');
+      setCustomProtectPkg('');
+      await Promise.all([loadBrain(), loadKnownPackages()]);
+    } catch (err) {
+      showError(err, 'Whitelisting App');
+    } finally {
+      setSavingProtect(false);
+    }
+  };
 
   const handleTogglePin = async (m: AgentMemoryItem) => {
     try {
@@ -140,6 +185,119 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
 
   return (
     <div className="space-y-4">
+      {/* Protected / Whitelisted Apps Card */}
+      {(() => {
+        const protectedRules = memories.filter(
+          (m) => m.category === 'monitoring_rule' && m.status === 'active' && m.entity_key.startsWith('pkg:')
+        );
+        const availablePkgs = knownPackages.filter((p) => !p.is_protected);
+        return (
+          <Card className="p-4 space-y-3 border-emerald-500/25 bg-emerald-950/10">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div>
+                  <div className="font-semibold text-slate-100 text-sm">
+                    Protected / Whitelisted Apps {activeProtectDevice ? `(${activeProtectDevice})` : ''}
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    Whitelisted apps are never recommended for restriction across One-Shot reports, Device Advisor, and Live ADB execution.
+                  </div>
+                </div>
+              </div>
+              <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+                {protectedRules.length} protected
+              </span>
+            </div>
+
+            {protectedRules.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {protectedRules.map((rule) => {
+                  const pkgName = rule.entity_key.replace(/^pkg:/, '');
+                  const matchPkg = knownPackages.find((k) => k.package === pkgName);
+                  const displayLabel = matchPkg && matchPkg.friendly !== pkgName ? `${matchPkg.friendly} (${pkgName})` : pkgName;
+                  return (
+                    <div
+                      key={rule.id}
+                      title={rule.summary}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-emerald-500/30 text-xs text-slate-200"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="font-medium">{displayLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(rule)}
+                        title={`Remove ${pkgName} from protected whitelist`}
+                        className="ml-1 text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-xs text-slate-400">
+                No apps whitelisted yet. Pick an app below to protect it from restriction recommendations.
+              </div>
+            )}
+
+            <form onSubmit={handleWhitelistApp} className="grid grid-cols-1 md:grid-cols-12 gap-2 pt-1">
+              <div className="md:col-span-4">
+                <Select
+                  size="sm"
+                  searchable={true}
+                  value={selectedProtectPkg}
+                  onChange={(val) => {
+                    setSelectedProtectPkg(val);
+                    if (val) setCustomProtectPkg('');
+                  }}
+                  options={[
+                    { value: '', label: availablePkgs.length > 0 ? 'Select known app from bugreports...' : 'No known apps loaded...' },
+                    ...availablePkgs.map((p) => ({
+                      value: p.package,
+                      label: p.friendly !== p.package ? `${p.friendly} (${p.package})` : p.package
+                    }))
+                  ]}
+                  aria-label="Select known app to whitelist"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <Input
+                  value={customProtectPkg}
+                  onChange={(e) => {
+                    setCustomProtectPkg(e.target.value);
+                    if (e.target.value) setSelectedProtectPkg('');
+                  }}
+                  placeholder="Or package name (e.g. app.alextran.immich)"
+                  className="text-xs h-8"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <Input
+                  value={protectReason}
+                  onChange={(e) => setProtectReason(e.target.value)}
+                  placeholder="Protection note..."
+                  className="text-xs h-8"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={savingProtect || !activeProtectDevice || !(selectedProtectPkg || customProtectPkg).trim()}
+                  className="w-full h-8 bg-emerald-600 hover:bg-emerald-500"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  {savingProtect ? 'Adding...' : 'Whitelist App'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        );
+      })()}
+
       {/* Tier-1 Core Device Cards */}
       <div className="grid grid-cols-1 gap-3">
         {cards.length === 0 ? (

@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.22] - 2026-12-06
+- **Live/Wireless ADB Test & Bugreport Capture (`adb_service.py`, `schemas.py`, `api_server.py`, `client.ts`, `InteractiveInvestigationPanel.tsx`, `App.tsx`):** Added `test_device_connection` (`POST /api/v1/adb/test`) and `capture_bugreport_from_device` (`POST /api/v1/adb/capture-bugreport`) with auto-import + sidebar selection, fixed ADB toolbar/header status colors so disconnected state is neutral slate, and pre-filled host IP + Step 2 guidance after Wireless Pairing.
+- **Device Profile Protected Apps Whitelist (`api_server.py`, `client.ts`, `AgentBrainPanel.tsx`):** Added `GET /api/v1/devices/{device_key}/known-packages` aggregating unique packages from device reports and profiles, and added a searchable Protected / Whitelisted Apps card in `AgentBrainPanel.tsx` managing pinned `monitoring_rule` entries.
+
 ## [2.0.21] - 2026-12-06
 - **Night Drainers & Charging Filter (`parser.py`, `telemetry_service.py`, `TopConsumersChart.tsx`, `ReportWorkspace.tsx`):** Added missing system UIDs (`1019`, `1028`, `1036`, `1041`, `1047`, `1068`, `1070`, `1082`, `1086`) to `STANDARD_COMPONENTS`, restricted `extract_screen_off_chart_data` fallback to `(on battery, screen off/doze)` lines, and omitted trivial post-reset `<15 mAh` / `<5m` power tables in `build_telemetry_payload` with an explanatory UI empty state.
 - **Full-Timeline Night Discharge Chart (`telemetry_service.py`, `ReportWorkspace.tsx`):** Returned full `history_data` timeline on `scope="night"` (while clamping KPIs/forensics to `[s_dt, e_dt]`) and enabled the Night shading band + toggle.

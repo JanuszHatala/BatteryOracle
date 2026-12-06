@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.22 - 2026-12-06
+
+### New Features & Improvements
+- **Wireless ADB Test & 1-Click Bugreport Capture:** Added a **Test** button in the Live & Wireless ADB drawer to verify connectivity, battery level, and latency, plus a **Capture Bugreport** button to pull a full bugreport directly over Wireless or USB ADB and import it into BatteryOracle without manual file transfers.
+- **Clearer ADB Status & Guided Pairing:** Fixed the ADB toolbar icon so it stays neutral slate when disconnected and turns emerald only when an active device is online, and updated Step 1 pairing to guide you straight into Step 2 (`IP:ConnectPort`).
+- **Protected / Whitelisted Apps Picker:** Added a dedicated **Protected / Whitelisted Apps** panel under **Profiles -> Agent Brain** where you can search and select apps from your bugreports (such as Immich) to protect them from restriction recommendations across One-Shot reports, Device Advisor, and Live ADB actions.
+
+---
+
 ## Version 2.0.21 - 2026-12-06
 
 ### Bug Fixes & Accuracy Improvements

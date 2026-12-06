@@ -581,3 +581,15 @@ class AdbCaptureProfileRequest(BaseModel):
     device_key: Optional[str] = None
     serial: Optional[str] = None
     profile_name: Optional[str] = None
+
+
+class AdbTestRequest(BaseModel):
+    device_key: Optional[str] = None
+    serial: Optional[str] = None
+
+
+class AdbCaptureBugreportRequest(BaseModel):
+    device_key: Optional[str] = None
+    serial: Optional[str] = None
+    custom_name: Optional[str] = None
+    description: Optional[str] = None

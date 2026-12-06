@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.21"
+APP_VERSION = "2.0.22"
 
 
 @asynccontextmanager
@@ -2225,6 +2225,71 @@ def delete_experiment_endpoint(experiment_id: int):
     return {"deleted": True, "id": experiment_id}
 
 
+@app.get("/api/v1/devices/{device_key}/known-packages")
+def get_device_known_packages(device_key: str):
+    """Collect unique package names & friendly labels observed in reports/profiles for a device."""
+    pkg_map: Dict[str, str] = {}
+
+    def _register(pkg_name: Optional[str], friendly_name: Optional[str] = None):
+        p = (pkg_name or "").strip()
+        if not p or "." not in p or p.startswith("UID "):
+            return
+        lbl = (friendly_name or "").strip()
+        if not lbl or lbl == p:
+            lbl = parser.COMMON_APP_LABELS.get(p) or parser.get_friendly_label(p)
+        if p not in pkg_map or (pkg_map[p] == p and lbl != p):
+            pkg_map[p] = lbl
+
+    # 1. Inspect recent reports for this device
+    meta_rows = db.get_all_reports_summary(device_key=device_key)
+    for m in meta_rows[:12]:
+        rep = db.get_report_by_id(m["id"])
+        if not rep:
+            continue
+        st = rep.get("structured_telemetry") or {}
+        for app in st.get("apps") or []:
+            _register(app.get("package"), app.get("friendly"))
+        cfg = rep.get("config_snapshot") or {}
+        appops = cfg.get("appops") or {}
+        for lst in appops.values():
+            if isinstance(lst, list):
+                for p in lst:
+                    _register(p)
+        for p in cfg.get("doze_user_wl") or []:
+            _register(p)
+        sb = cfg.get("standby_buckets") or {}
+        if isinstance(sb, dict):
+            for p in sb.keys():
+                _register(p)
+
+    # 2. Inspect device profiles for this device
+    for prof_meta in db.get_all_device_profiles(device_key=device_key)[:4]:
+        prof = db.get_device_profile(prof_meta["id"])
+        if not prof:
+            continue
+        parsed = prof.get("parsed_data") or {}
+        for p in parsed.get("packages_enabled") or []:
+            _register(p)
+        appops = parsed.get("appops") or {}
+        if isinstance(appops, dict):
+            for lst in appops.values():
+                if isinstance(lst, list):
+                    for p in lst:
+                        _register(p)
+
+    protected_set = {p.lower() for p in agent_brain.get_protected_packages(device_key)}
+    items = [
+        {
+            "package": pkg,
+            "friendly": friendly,
+            "is_protected": pkg.lower() in protected_set,
+        }
+        for pkg, friendly in pkg_map.items()
+    ]
+    items.sort(key=lambda x: (0 if x["is_protected"] else 1, x["friendly"].lower(), x["package"].lower()))
+    return {"device_key": device_key, "packages": items}
+
+
 @app.get("/api/v1/adb/status")
 def get_adb_status_endpoint():
     return adb_service.get_adb_status()
@@ -2269,6 +2334,34 @@ def capture_live_adb_profile_endpoint(req: Optional[schemas.AdbCaptureProfileReq
             profile_name=req.profile_name if req else None,
         )
         return _format_device_profile_detail(prof)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/test")
+def test_adb_connection_endpoint(req: Optional[schemas.AdbTestRequest] = None):
+    try:
+        return adb_service.test_device_connection(
+            device_key=req.device_key if req else None,
+            serial=req.serial if req else None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/capture-bugreport")
+def capture_adb_bugreport_endpoint(req: Optional[schemas.AdbCaptureBugreportRequest] = None):
+    try:
+        return adb_service.capture_bugreport_from_device(
+            device_key=req.device_key if req else None,
+            serial=req.serial if req else None,
+            custom_name=req.custom_name if req else None,
+            description=req.description if req else None,
+        )
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

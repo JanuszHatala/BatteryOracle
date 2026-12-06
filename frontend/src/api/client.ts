@@ -952,5 +952,41 @@ export const api = {
     request<DeviceProfileDetail>('/adb/capture-profile', {
       method: 'POST',
       body: JSON.stringify(payload || {})
-    })
+    }),
+
+  testAdbConnection: (payload?: { device_key?: string; serial?: string }) =>
+    request<{
+      success: boolean;
+      serial?: string;
+      model?: string | null;
+      android_version?: string | null;
+      battery_level?: number | null;
+      powered?: boolean;
+      latency_ms?: number;
+      message?: string;
+      error?: string;
+    }>('/adb/test', {
+      method: 'POST',
+      body: JSON.stringify(payload || {})
+    }),
+
+  captureAdbBugreport: (payload?: { device_key?: string; serial?: string; custom_name?: string; description?: string }) =>
+    request<{
+      success: boolean;
+      duplicate?: boolean;
+      report_id: number;
+      filename: string;
+      custom_name: string;
+      size_mb: number;
+      serial: string;
+    }>('/adb/capture-bugreport', {
+      method: 'POST',
+      body: JSON.stringify(payload || {})
+    }),
+
+  getDeviceKnownPackages: (deviceKey: string) =>
+    request<{
+      device_key: string;
+      packages: Array<{ package: string; friendly: string; is_protected: boolean }>;
+    }>(`/devices/${encodeURIComponent(deviceKey)}/known-packages`)
 };

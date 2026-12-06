@@ -3,10 +3,16 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
+import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import agent_brain
+import bugreport_archive
 import db
 import parser
+import telemetry_service
 
 
 _HOST_PORT_RE = re.compile(r"^[A-Za-z0-9.\-\[\]:]+:(\d{1,5})$")
@@ -414,6 +420,164 @@ def run_execute(
         "serial": target_serial,
         "command": " ".join(tokens),
         "output": out or ("Command executed successfully." if res.returncode == 0 else "Command failed."),
+    }
+
+
+def test_device_connection(
+    device_key: Optional[str] = None,
+    serial: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run a fast live ADB round-trip probe (model, Android version, battery level) to verify connectivity."""
+    target_serial, err = resolve_target_serial(device_key=device_key, explicit_serial=serial)
+    if err or not target_serial:
+        return {"success": False, "error": err or "No connected ADB device."}
+
+    t0 = time.monotonic()
+    probe_cmd = (
+        'echo "model=$(getprop ro.product.model)"; '
+        'echo "android=$(getprop ro.build.version.release)"; '
+        'dumpsys battery'
+    )
+    try:
+        res = _run_adb_raw(["-s", target_serial, "shell", probe_cmd], timeout=12)
+    except Exception as e:
+        return {"success": False, "serial": target_serial, "error": str(e)}
+
+    latency_ms = int(round((time.monotonic() - t0) * 1000))
+    raw_out = res.stdout or ""
+    if res.returncode != 0 or "model=" not in raw_out:
+        err_msg = (res.stderr or raw_out or "ADB probe failed.").strip()
+        return {"success": False, "serial": target_serial, "latency_ms": latency_ms, "error": err_msg}
+
+    model = ""
+    android_ver = ""
+    battery_level: Optional[int] = None
+    powered = False
+    for line in raw_out.splitlines():
+        s = line.strip()
+        if s.startswith("model="):
+            model = s.split("=", 1)[1].strip()
+        elif s.startswith("android="):
+            android_ver = s.split("=", 1)[1].strip()
+        elif s.startswith("level:"):
+            try:
+                battery_level = int(s.split(":", 1)[1].strip())
+            except Exception:
+                pass
+        elif (s.startswith("AC powered:") or s.startswith("USB powered:") or s.startswith("Wireless powered:")) and "true" in s.lower():
+            powered = True
+
+    parts = [f"Connected to {model or target_serial}"]
+    if android_ver:
+        parts.append(f"Android {android_ver}")
+    if battery_level is not None:
+        parts.append(f"Battery {battery_level}%{' (charging)' if powered else ''}")
+    parts.append(f"{latency_ms}ms")
+
+    return {
+        "success": True,
+        "serial": target_serial,
+        "model": model or None,
+        "android_version": android_ver or None,
+        "battery_level": battery_level,
+        "powered": powered,
+        "latency_ms": latency_ms,
+        "message": " · ".join(parts),
+    }
+
+
+def capture_bugreport_from_device(
+    device_key: Optional[str] = None,
+    serial: Optional[str] = None,
+    custom_name: Optional[str] = None,
+    description: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Capture a full Android bugreport zip over ADB and import it directly into BatteryOracle."""
+    target_serial, err = resolve_target_serial(device_key=device_key, explicit_serial=serial)
+    if err or not target_serial:
+        raise RuntimeError(err or "No connected ADB device.")
+
+    ts_tag = datetime.now().strftime("%Y%m%d%H%M")
+    filename = f"{ts_tag}_bugreport.zip"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base_target = os.path.join(tmpdir, f"{ts_tag}_bugreport")
+        res = _run_adb_raw(["-s", target_serial, "bugreport", base_target], timeout=240)
+        zip_path = f"{base_target}.zip"
+        if not os.path.isfile(zip_path) and os.path.isfile(base_target):
+            zip_path = base_target
+        if res.returncode != 0 or not os.path.isfile(zip_path) or os.path.getsize(zip_path) == 0:
+            err_msg = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+            raise RuntimeError(err_msg or "adb bugreport did not produce a valid archive.")
+        with open(zip_path, "rb") as fh:
+            content = fh.read()
+
+    effective_tz = db.get_setting("device_timezone", "Europe/Warsaw")
+    processed = telemetry_service.process_bugreport_upload(
+        filename=filename,
+        file_bytes=content,
+        timezone=effective_tz,
+        auto_diagnose=False,
+    )
+
+    existing = db.get_report_by_hash(processed["file_hash"])
+    if existing:
+        if not existing.get("archive_path"):
+            try:
+                dk_ex = existing.get("device_key") or agent_brain.normalize_device_key(existing.get("device_info", ""))
+                arch_path = bugreport_archive.save_archive(existing["file_hash"], existing["filename"], content, dk_ex)
+                db.update_report_archive_path(existing["id"], arch_path)
+                bugreport_archive.prune_device_archives(dk_ex)
+            except Exception:
+                pass
+        return {
+            "success": True,
+            "duplicate": True,
+            "report_id": existing["id"],
+            "filename": existing["filename"],
+            "custom_name": existing.get("custom_name") or existing["filename"],
+            "size_mb": round(len(content) / (1024 * 1024), 2),
+            "serial": target_serial,
+        }
+
+    dev_key = (device_key or "").strip() or agent_brain.normalize_device_key(processed["device_info"])
+    resolved_name = (custom_name or "").strip()
+    if not resolved_name:
+        prior_count = len(db.get_all_reports_summary(device_key=dev_key))
+        resolved_name = f"Day {prior_count + 1} - {ts_tag}_bugreport"
+
+    report_id = db.save_report(
+        file_hash=processed["file_hash"],
+        filename=processed["filename"],
+        custom_name=resolved_name,
+        description=(description or "").strip() or processed.get("description") or "Captured over Live/Wireless ADB",
+        timestamp_str=processed["timestamp_str"],
+        device_info=processed["device_info"],
+        summary_text=processed["summary_text"],
+        chart_df=processed["chart_df"],
+        history_df=processed["history_df"],
+        initial_analysis=processed["initial_analysis"],
+        reasoning_trace=processed["reasoning_trace"],
+        config_snapshot=processed.get("config_snapshot"),
+        structured_telemetry=processed.get("structured_telemetry"),
+        timeline_events=processed.get("timeline_events"),
+        device_key=dev_key,
+    )
+    try:
+        arch_path = bugreport_archive.save_archive(processed["file_hash"], processed["filename"], content, dev_key)
+        db.update_report_archive_path(report_id, arch_path)
+        bugreport_archive.prune_device_archives(dev_key)
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "duplicate": False,
+        "report_id": report_id,
+        "filename": processed["filename"],
+        "custom_name": resolved_name,
+        "size_mb": round(len(content) / (1024 * 1024), 2),
+        "serial": target_serial,
     }
 
 
