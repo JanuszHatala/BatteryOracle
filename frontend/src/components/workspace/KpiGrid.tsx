@@ -8,9 +8,10 @@ import { formatLocalDate, formatLocalTime } from '../../utils/datetime';
 interface KpiGridProps {
   kpis: KpiMetrics;
   topConsumer?: PowerComponent | null;
+  topConsumerUnit?: 'mah' | 'events';
 }
 
-export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
+export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer, topConsumerUnit = 'mah' }) => {
   const drainRate = kpis.rate_per_hr ?? 0;
   const drainSpeedClass =
     drainRate <= 1.0
@@ -118,10 +119,10 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, topConsumer }) => {
             {topConsumer ? topConsumer.component : 'None detected'}
           </div>
           <div
-            title={topConsumer ? `${Math.round(topConsumer.mah)} mAh` : 'No drain data'}
+            title={topConsumer ? `${Math.round(topConsumer.mah).toLocaleString()} ${topConsumerUnit === 'events' ? 'events' : 'mAh'}` : 'No drain data'}
             className="mt-1 text-xs text-slate-400 truncate"
           >
-            {topConsumer ? `${Math.round(topConsumer.mah)} mAh` : 'No drain data'}
+            {topConsumer ? `${Math.round(topConsumer.mah).toLocaleString()} ${topConsumerUnit === 'events' ? 'events' : 'mAh'}` : 'No drain data'}
           </div>
         </div>
       </Card>

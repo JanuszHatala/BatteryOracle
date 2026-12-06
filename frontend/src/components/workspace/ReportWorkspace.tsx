@@ -341,7 +341,11 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
 
       {/* KPI Cards Grid */}
       {telemetry?.kpis ? (
-        <KpiGrid kpis={telemetry.kpis} topConsumer={topDrainer} />
+        <KpiGrid
+          kpis={telemetry.kpis}
+          topConsumer={topDrainer}
+          topConsumerUnit={telemetry?.window_forensics?.components_metric || 'mah'}
+        />
       ) : (
         <div className="p-4 bg-slate-900/40 border border-slate-800 rounded-lg text-center text-sm text-slate-500">
           Loading KPI telemetry metrics...
@@ -486,6 +490,7 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
         />
         <TopConsumersChart
           consumers={telemetry?.components || []}
+          metric={telemetry?.window_forensics?.components_metric || 'mah'}
           statsResetWarning={
             telemetry?.window_forensics?.stats_reset_detected
               ? (telemetry?.data_integrity_warning || 'Android reset batterystats power counters after charging.')

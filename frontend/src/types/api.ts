@@ -166,6 +166,7 @@ export interface TelemetryResponse {
       broadcast_multicast_pct: number;
     } | null;
     stats_reset_detected?: boolean;
+    components_metric?: 'mah' | 'events';
     in_window_bursts?: Array<{
       uid: string;
       package: string;

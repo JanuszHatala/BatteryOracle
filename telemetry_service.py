@@ -358,6 +358,7 @@ def build_telemetry_payload(
             if full_df is not None and not full_df.empty:
                 df_c = full_df
 
+    components_metric = "mah"
     if df_c is not None and not df_c.empty:
         clean_df = parser.clean_chart_dataframe(df_c, report.get("summary_text", ""))
         total_mah = clean_df["mAh"].sum() if "mAh" in clean_df.columns else 0.0
@@ -369,6 +370,30 @@ def build_telemetry_payload(
                 "mah": comp_mah,
                 "percentage": pct
             })
+
+    if not components and (is_trivial_post_reset or stats_coverage.get("stats_reset_detected")):
+        app_act = (rollup_summary or {}).get("app_activity") or {}
+        ranked_act = sorted(
+            (
+                (a, int(a.get("wakeupap") or 0) + int(a.get("wakelock") or 0) + int(a.get("job") or 0) + int(a.get("sync") or 0) + int(a.get("gps") or 0))
+                for a in app_act.values()
+            ),
+            key=lambda pair: pair[1],
+            reverse=True,
+        )
+        ranked_act = [(a, tot) for a, tot in ranked_act if tot > 0][:15]
+        total_ev = sum(tot for _, tot in ranked_act)
+        if total_ev > 0:
+            components_metric = "events"
+            for a, tot in ranked_act:
+                components.append({
+                    "component": str(a.get("friendly") or a.get("package") or a.get("uid") or "Unknown"),
+                    "mah": float(tot),
+                    "percentage": round((tot / total_ev) * 100.0, 1),
+                })
+
+    if window_forensics is not None:
+        window_forensics["components_metric"] = components_metric
 
     db_c_s = report.get("custom_night_start")
     db_c_e = report.get("custom_night_end")
@@ -936,7 +961,15 @@ def run_single_diagnosis(
         brain_card = agent_brain.get_core_device_card(dev_key)
         protected_pkgs = agent_brain.get_protected_packages(dev_key)
         if brain_card and brain_card.get("card_markdown"):
-            filtered_telemetry = f"{brain_card['card_markdown']}\n\n{filtered_telemetry}"
+            protected_note = (
+                f"\nSTRICT PROTECTED-APP & GMS SETTINGS RULE: Never recommend restricting background execution, "
+                f"changing 'App battery usage' to Restricted/Optimized, or disabling 'Background data' in Android Settings "
+                f"or via ADB for any package listed as a pinned [monitoring_rule] ({', '.join(protected_pkgs)}), "
+                f"nor for com.google.android.gms (Google Play Services)."
+                if protected_pkgs
+                else "\nSTRICT GMS SETTINGS RULE: Never recommend restricting background execution or disabling Background data for com.google.android.gms."
+            )
+            filtered_telemetry = f"{brain_card['card_markdown']}{protected_note}\n\n{filtered_telemetry}"
     except Exception:
         pass
 

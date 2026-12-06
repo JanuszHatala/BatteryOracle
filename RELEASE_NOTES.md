@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.24 - 2026-12-06
+
+### Improvements & Fixes
+- **Wakeup Drivers Fallback Chart on Stats Reset:** When Android resets `batterystats` mAh counters after charging, the **Top Energy Drainers** chart now automatically switches to **Top Active Wakeup Drivers (Events)** using 100%-coverage Battery History activity (wakeups, wakelocks, jobs, syncs) with a clear **Stats Reset Fallback** badge instead of showing an empty card.
+- **ADB Panel Redesign & Visible Controls:** Added a shared **Phone IP** field (saved across sessions) with separate **Pair Port + Code** and **Connect Port** inputs (with smart `IP:Port` paste splitting), timestamped confirmation messages when clicking **Refresh**, and a clear **Disconnect** button on wireless device rows.
+- **Protected Apps Guardrail in One-Shot Reports:** Strengthened One-Shot diagnostic prompts so they never recommend restricting background data or battery usage for your whitelisted/protected apps or Google Play Services.
+
+---
+
 ## Version 2.0.23 - 2026-12-06
 
 ### Improvements & Fixes

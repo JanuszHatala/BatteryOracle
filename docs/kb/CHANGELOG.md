@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.24] - 2026-12-06
+- **Stats-Reset Fallback Chart (`telemetry_service.py`, `api.ts`, `TopConsumersChart.tsx`, `KpiGrid.tsx`, `ReportWorkspace.tsx`):** Added `components_metric` (`"mah"` | `"events"`) fallback in `build_telemetry_payload` ranking in-window Battery History `app_activity` events when post-charge stats resets wipe mAh tables, rendered with a `Stats Reset Fallback` badge and `events` units.
+- **One-Shot Protected-App Guardrail (`telemetry_service.py`):** Injected `STRICT PROTECTED-APP & GMS SETTINGS RULE` into `run_single_diagnosis` alongside the Core Device Card.
+- **ADB Panel Redesign (`InteractiveInvestigationPanel.tsx`):** Split Wireless Pair/Connect into a shared `localStorage`-persisted `adbHostIp`, `adbPairPort` + `adbPairCode`, and `adbConnectPort` with `IP:Port` paste splitting, added timestamped feedback on manual `Refresh`, and styled `Disconnect` visibly for wireless devices.
+
 ## [2.0.23] - 2026-12-06
 - **ADB Ping Probe, Progress Indicators & Status Toasts (`adb_service.py`, `api_server.py`, `client.ts`, `InteractiveInvestigationPanel.tsx`):** Added `ping=True` (`adb -s <serial> get-state`) to `GET /api/v1/adb/status` to detect dropped wireless TCP sockets, added per-action spinners/status messages (`adbAction`) on ADB buttons, and added a 30s visibility-aware ping monitor with connected/restored/lost toasts.
 - **Persistent Custom Time Window (`ReportWorkspace.tsx`):** Saved per-report `customStart`/`customEnd` bounds in `localStorage` (`battery_oracle_custom_window_<id>`).

@@ -19,6 +19,7 @@ import { BarChart2, PieChart as PieChartIcon } from 'lucide-react';
 interface TopConsumersChartProps {
   consumers: PowerComponent[];
   statsResetWarning?: string | null;
+  metric?: 'mah' | 'events';
 }
 
 const COLORS = [
@@ -32,10 +33,13 @@ const COLORS = [
   '#14b8a6'
 ];
 
-export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers, statsResetWarning }) => {
+export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers, statsResetWarning, metric = 'mah' }) => {
   const { theme } = useTheme();
   const isLight = theme === 'light';
   const [chartType, setChartType] = useState<'bar' | 'pie'>('bar');
+  const isEvents = metric === 'events';
+  const unitLabel = isEvents ? 'events' : 'mAh';
+  const chartTitle = isEvents ? 'Top Active Wakeup Drivers (Events)' : 'Top Energy Drainers (mAh)';
 
   if (!consumers || consumers.length === 0) {
     return (
@@ -63,8 +67,16 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
     <Card className="p-4 flex flex-col h-[340px] min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h3 title="Top Energy Drainers (mAh)" className="text-sm font-semibold text-slate-200 truncate">Top Energy Drainers (mAh)</h3>
+          <h3 title={chartTitle} className="text-sm font-semibold text-slate-200 truncate">{chartTitle}</h3>
           <span className="text-xs text-slate-500 shrink-0">({topItems.length})</span>
+          {isEvents && (
+            <span
+              title="Android reset batterystats mAh counters after charging. Showing 100%-coverage in-window Battery History activity events (wakeups, wakelocks, jobs, syncs) instead."
+              className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium shrink-0"
+            >
+              Stats Reset Fallback
+            </span>
+          )}
         </div>
 
         {/* Inline Bar / Pie Chart Toggle */}
@@ -106,7 +118,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
               layout="vertical"
               margin={{ top: 5, right: 30, left: 40, bottom: 5 }}
             >
-              <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} unit=" mAh" />
+              <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} unit={` ${unitLabel}`} />
               <YAxis
                 type="category"
                 dataKey="component"
@@ -128,7 +140,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 }}
                 itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
                 labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
-                formatter={(val: any) => [`${val} mAh`, 'Drain']}
+                formatter={(val: any) => [`${val} ${unitLabel}`, isEvents ? 'Activity' : 'Drain']}
               />
               <Bar dataKey="mahRounded" radius={[0, 4, 4, 0]}>
                 {topItems.map((_entry, index) => (
@@ -162,7 +174,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 }}
                 itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
                 labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
-                formatter={(val: any) => [`${val} mAh`, 'Drain']}
+                formatter={(val: any) => [`${val} ${unitLabel}`, isEvents ? 'Activity' : 'Drain']}
               />
               <Legend
                 wrapperStyle={{ fontSize: '11px', color: isLight ? '#475569' : '#94a3b8' }}

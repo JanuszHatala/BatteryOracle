@@ -391,6 +391,16 @@ def test_night_scope_returns_full_timeline_with_clamped_kpis_and_omits_trivial_r
     assert "BOTH Cellular AND Wi-Fi were powered OFF together" in forensics_text
     assert "Wi-Fi REMAINED ON & CONNECTED" not in forensics_text
 
+    # When in-window app_activity exists on a post-reset report, components fall back to events
+    report["structured_telemetry"]["timeline_rollups"]["buckets"][0]["app_events"] = {
+        "u0a167": {"wakeupap": 5, "wakelock": 40, "job": 3, "sync": 2, "gps": 0}
+    }
+    payload_ev = telemetry_service.build_telemetry_payload(report, scope="night")
+    assert payload_ev["window_forensics"]["components_metric"] == "events"
+    assert len(payload_ev["components"]) == 1
+    assert payload_ev["components"][0]["mah"] == 50.0
+
+
 
 
 

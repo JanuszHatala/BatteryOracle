@@ -350,9 +350,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [creatingExp, setCreatingExp] = useState(false);
 
   const [adbStatus, setAdbStatus] = useState<AdbStatus | null>(null);
-  const [adbPairEndpoint, setAdbPairEndpoint] = useState('');
+  const [adbHostIp, setAdbHostIp] = useState<string>(() => {
+    try {
+      return localStorage.getItem('battery_oracle_adb_host_ip') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [adbPairPort, setAdbPairPort] = useState('');
   const [adbPairCode, setAdbPairCode] = useState('');
-  const [adbConnectEndpoint, setAdbConnectEndpoint] = useState('');
+  const [adbConnectPort, setAdbConnectPort] = useState('');
   const [adbBusy, setAdbBusy] = useState(false);
   const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport'>('idle');
   const [adbMessage, setAdbMessage] = useState<string | null>(null);
@@ -1005,18 +1012,61 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }, 5000);
   }, []);
 
-  const loadAdbStatus = useCallback(async (ping = false) => {
+  const updateAdbHostIp = useCallback((nextIp: string) => {
+    setAdbHostIp(nextIp);
+    try {
+      localStorage.setItem('battery_oracle_adb_host_ip', nextIp);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleAdbFieldChange = (raw: string, field: 'host' | 'pairPort' | 'connectPort') => {
+    const val = raw.trim();
+    if (val.includes(':') && !val.startsWith('[')) {
+      const idx = val.lastIndexOf(':');
+      const hostPart = val.slice(0, idx).trim();
+      const portPart = val.slice(idx + 1).trim();
+      if (hostPart) updateAdbHostIp(hostPart);
+      if (field === 'pairPort') setAdbPairPort(portPart);
+      else if (field === 'connectPort') setAdbConnectPort(portPart);
+      return;
+    }
+    if (field === 'host') updateAdbHostIp(raw);
+    else if (field === 'pairPort') setAdbPairPort(raw);
+    else setAdbConnectPort(raw);
+  };
+
+  const loadAdbStatus = useCallback(async (ping = false, manual = false) => {
     if (ping) {
       setAdbAction((cur) => (cur === 'idle' ? 'refresh' : cur));
     }
     try {
       const st = await api.getAdbStatus(ping);
       setAdbStatus(st);
-      if (st?.last_endpoint) {
-        setAdbConnectEndpoint((prev) => prev || st.last_endpoint || '');
+      if (st?.last_endpoint && st.last_endpoint.includes(':')) {
+        const idx = st.last_endpoint.lastIndexOf(':');
+        const h = st.last_endpoint.slice(0, idx);
+        const p = st.last_endpoint.slice(idx + 1);
+        setAdbHostIp((prev) => prev || h);
+        setAdbConnectPort((prev) => prev || p);
       }
-    } catch {
-      // ignore non-fatal ADB probe error
+      if (manual) {
+        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const devs = st?.devices || [];
+        const online = devs.filter((d) => d.state === 'device');
+        if (online.length > 0) {
+          setAdbMessage(`✓ Refreshed at ${nowStr} — ${online.length} device(s) online (${online.map((d) => d.serial).join(', ')}).`);
+        } else if (devs.length > 0) {
+          setAdbMessage(`Refreshed at ${nowStr} — ${devs.length} device(s) listed as ${devs.map((d) => `${d.serial} (${d.state})`).join(', ')}.`);
+        } else {
+          setAdbMessage(`Refreshed at ${nowStr} — No ADB devices connected.`);
+        }
+      }
+    } catch (err: any) {
+      if (manual) {
+        setAdbMessage(`✗ Refresh failed: ${err?.message || 'ADB probe error'}`);
+      }
     } finally {
       if (ping) {
         setAdbAction((cur) => (cur === 'refresh' ? 'idle' : cur));
@@ -1185,21 +1235,21 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const handleAdbPair = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adbPairEndpoint.trim() || !adbPairCode.trim()) return;
+    const host = adbHostIp.trim();
+    const port = adbPairPort.trim();
+    if (!host || !port || !adbPairCode.trim()) return;
+    const ep = `${host}:${port}`;
     setAdbBusy(true);
     setAdbAction('pair');
-    setAdbMessage('Pairing with Wireless Debugging endpoint...');
+    setAdbMessage(`Pairing with ${ep}...`);
     try {
-      const ep = adbPairEndpoint.trim();
       const res = await api.pairAdbDevice(ep, adbPairCode.trim());
       if (res.success) {
+        updateAdbHostIp(host);
+        setAdbPairPort('');
         setAdbPairCode('');
-        const hostOnly = ep.includes(':') ? ep.split(':')[0] : ep;
-        if (hostOnly && (!adbConnectEndpoint.trim() || !adbConnectEndpoint.startsWith(hostOnly))) {
-          setAdbConnectEndpoint(`${hostOnly}:`);
-        }
         setAdbMessage(
-          `${res.output}\n\nPaired! Now complete Step 2: enter the main IP:Port shown on Android's Wireless Debugging screen (different from the pairing port) and click Connect.`
+          `${res.output}\n\nPaired! Now enter the Connect Port shown on Android's Wireless Debugging screen below and click Connect.`
         );
       } else {
         setAdbMessage(res.output);
@@ -1214,12 +1264,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const handleAdbConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adbConnectEndpoint.trim()) return;
+    const host = adbHostIp.trim();
+    const port = adbConnectPort.trim();
+    if (!host || !port) return;
+    const ep = `${host}:${port}`;
     setAdbBusy(true);
     setAdbAction('connect');
-    setAdbMessage(`Connecting to ${adbConnectEndpoint.trim()}...`);
+    setAdbMessage(`Connecting to ${ep}...`);
     try {
-      const res = await api.connectAdbDevice(adbConnectEndpoint.trim(), deviceKey);
+      updateAdbHostIp(host);
+      const res = await api.connectAdbDevice(ep, deviceKey);
       setAdbMessage(res.output);
       if (res.status) setAdbStatus(res.status);
     } catch (err: any) {
@@ -3109,12 +3163,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => loadAdbStatus(true)}
+                    onClick={() => loadAdbStatus(true, true)}
                     disabled={adbBusy}
                     title="Re-scan ADB server and ping connected devices"
                   >
                     <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy || adbAction === 'refresh' ? 'animate-spin' : ''}`} />
-                    Refresh
+                    {adbAction === 'refresh' ? 'Refreshing...' : 'Refresh'}
                   </Button>
                   <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">
                     <X className="w-3.5 h-3.5" />
@@ -3176,7 +3230,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                               </>
                             )}
                             {d.is_wireless && (
-                              <Button variant="ghost" size="sm" onClick={() => handleAdbDisconnect(d.serial)} disabled={adbBusy}>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleAdbDisconnect(d.serial)}
+                                disabled={adbBusy}
+                                className="text-rose-300 border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+                                title={`Disconnect ${d.serial}`}
+                              >
+                                {adbAction === 'disconnect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
                                 Disconnect
                               </Button>
                             )}
@@ -3186,47 +3248,60 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <form onSubmit={handleAdbPair} className="p-2 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
-                      <div className="text-[11px] font-medium text-slate-300">1. Wireless Pair (Android 11+)</div>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={adbPairEndpoint}
-                          onChange={(e) => setAdbPairEndpoint(e.target.value)}
-                          placeholder="IP:PairPort"
-                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
-                        />
-                        <input
-                          type="text"
-                          value={adbPairCode}
-                          onChange={(e) => setAdbPairCode(e.target.value)}
-                          placeholder="6-digit code"
-                          className="w-24 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
-                        />
-                        <Button type="submit" variant="outline" size="sm" disabled={adbBusy || !adbPairEndpoint.trim() || !adbPairCode.trim()}>
-                          {adbAction === 'pair' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                          {adbAction === 'pair' ? 'Pairing...' : 'Pair'}
-                        </Button>
-                      </div>
-                    </form>
+                  <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-[11px] font-medium text-slate-300 shrink-0">Phone IP (shared):</label>
+                      <input
+                        type="text"
+                        value={adbHostIp}
+                        onChange={(e) => handleAdbFieldChange(e.target.value, 'host')}
+                        placeholder="e.g. 192.168.2.124 (or paste IP:Port)"
+                        className="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                      />
+                    </div>
 
-                    <form onSubmit={handleAdbConnect} className="p-2 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
-                      <div className="text-[11px] font-medium text-slate-300">2. Wireless Connect</div>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={adbConnectEndpoint}
-                          onChange={(e) => setAdbConnectEndpoint(e.target.value)}
-                          placeholder="IP:ConnectPort (e.g. :5555)"
-                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
-                        />
-                        <Button type="submit" variant="primary" size="sm" disabled={adbBusy || !adbConnectEndpoint.trim()}>
-                          {adbAction === 'connect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                          {adbAction === 'connect' ? 'Connecting...' : 'Connect'}
-                        </Button>
-                      </div>
-                    </form>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <form onSubmit={handleAdbPair} className="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
+                        <div className="text-[11px] font-medium text-slate-300">1. Wireless Pair (one-time)</div>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={adbPairPort}
+                            onChange={(e) => handleAdbFieldChange(e.target.value, 'pairPort')}
+                            placeholder="Pair port"
+                            className="w-24 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                          />
+                          <input
+                            type="text"
+                            value={adbPairCode}
+                            onChange={(e) => setAdbPairCode(e.target.value)}
+                            placeholder="6-digit code"
+                            className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                          />
+                          <Button type="submit" variant="outline" size="sm" disabled={adbBusy || !adbHostIp.trim() || !adbPairPort.trim() || !adbPairCode.trim()}>
+                            {adbAction === 'pair' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                            {adbAction === 'pair' ? 'Pairing...' : 'Pair'}
+                          </Button>
+                        </div>
+                      </form>
+
+                      <form onSubmit={handleAdbConnect} className="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
+                        <div className="text-[11px] font-medium text-slate-300">2. Wireless Connect</div>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={adbConnectPort}
+                            onChange={(e) => handleAdbFieldChange(e.target.value, 'connectPort')}
+                            placeholder="Connect port (e.g. 5555)"
+                            className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                          />
+                          <Button type="submit" variant="primary" size="sm" disabled={adbBusy || !adbHostIp.trim() || !adbConnectPort.trim()}>
+                            {adbAction === 'connect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                            {adbAction === 'connect' ? 'Connecting...' : 'Connect'}
+                          </Button>
+                        </div>
+                      </form>
+                    </div>
                   </div>
 
                   {adbMessage && (
