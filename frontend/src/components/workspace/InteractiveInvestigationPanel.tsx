@@ -1254,6 +1254,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       } else {
         setAdbMessage(res.output);
       }
+      await loadAdbStatus(false);
     } catch (err: any) {
       setAdbMessage(err?.message || 'Pairing failed');
     } finally {
@@ -1306,6 +1307,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       const prof = await api.captureLiveAdbProfile({ device_key: deviceKey });
       setAdbMessage(`✓ Captured live profile "${prof.profile_name}" (ID #${prof.id}). View it under Profiles -> Device Profile & Audit.`);
+      await loadAdbStatus(false);
     } catch (err: any) {
       setAdbMessage(`✗ ${err?.message || 'Capture failed'}`);
     } finally {
@@ -1321,6 +1323,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       const res = await api.testAdbConnection({ device_key: deviceKey, serial });
       setAdbMessage(res.success ? `✓ ${res.message || 'ADB connection verified.'}` : `✗ ${res.error || 'ADB test failed.'}`);
+      await loadAdbStatus(false);
     } catch (err: any) {
       setAdbMessage(`✗ ${err?.message || 'ADB test failed.'}`);
     } finally {
@@ -1338,6 +1341,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(
         `✓ ${res.duplicate ? 'Matched existing' : 'Imported'} "${res.custom_name}" (#${res.report_id}, ${res.size_mb} MB) from ${res.serial}.`
       );
+      await loadAdbStatus(false);
       onReportImported?.(res.report_id);
     } catch (err: any) {
       setAdbMessage(`✗ ${err?.message || 'Bugreport capture failed.'}`);
@@ -3307,6 +3311,41 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   {adbMessage && (
                     <div className="p-2 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">
                       {adbMessage}
+                    </div>
+                  )}
+
+                  {(adbStatus.logs || []).length > 0 && (
+                    <div className="rounded-lg bg-slate-950 border border-slate-800 overflow-hidden">
+                      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-800/80 bg-slate-900/60">
+                        <span className="text-[11px] font-medium text-slate-300">
+                          Activity Log ({adbStatus.logs!.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await api.clearAdbLogs();
+                              await loadAdbStatus(false);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto p-2 font-mono text-[11px] space-y-1">
+                        {[...(adbStatus.logs || [])].reverse().map((entry, idx) => (
+                          <div key={`${entry.ts}-${idx}`} className="flex items-start gap-1.5 leading-snug">
+                            <span className="text-slate-500 shrink-0">[{entry.ts}]</span>
+                            <span className="text-indigo-300 break-all">$ {entry.command}</span>
+                            <span className={`shrink-0 ${entry.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              → {entry.summary}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </>

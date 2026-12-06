@@ -436,4 +436,12 @@ def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, 
     st_ping = adb_service.get_adb_status(ping=True)
     assert st_ping["devices"][0]["state"] == "offline"
 
+    adb_service.clear_adb_logs()
+    adb_service._record_adb_log("adb connect 192.168.2.124:5555", True, "connected")
+    st_logs = adb_service.get_adb_status(ping=False)
+    assert len(st_logs["logs"]) == 1
+    assert st_logs["logs"][0]["command"] == "adb connect 192.168.2.124:5555"
+    adb_service.clear_adb_logs()
+    assert adb_service.get_adb_status(ping=False)["logs"] == []
+
 

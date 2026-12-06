@@ -930,6 +930,11 @@ export const api = {
 
   getAdbStatus: (ping = false) => request<AdbStatus>(ping ? '/adb/status?ping=true' : '/adb/status'),
 
+  clearAdbLogs: () =>
+    request<{ cleared: boolean }>('/adb/logs/clear', {
+      method: 'POST'
+    }),
+
   pairAdbDevice: (host_port: string, pairing_code: string) =>
     request<{ success: boolean; endpoint: string; output: string }>('/adb/pair', {
       method: 'POST',

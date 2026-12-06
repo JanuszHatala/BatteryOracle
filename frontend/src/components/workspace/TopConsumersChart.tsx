@@ -116,7 +116,7 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
             <BarChart
               data={topItems}
               layout="vertical"
-              margin={{ top: 5, right: 30, left: 40, bottom: 5 }}
+              margin={{ top: 4, right: 24, left: 4, bottom: 4 }}
             >
               <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} unit={` ${unitLabel}`} />
               <YAxis
@@ -125,9 +125,9 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 stroke={isLight ? '#475569' : '#94a3b8'}
                 fontSize={11}
                 tickLine={false}
-                width={110}
+                width={155}
                 tickFormatter={(val: string) =>
-                  val && val.length > 14 ? `${val.slice(0, 12)}…` : val || ''
+                  val && val.length > 22 ? `${val.slice(0, 20)}…` : val || ''
                 }
               />
               <Tooltip
@@ -155,9 +155,9 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 dataKey="mahRounded"
                 nameKey="component"
                 cx="50%"
-                cy="50%"
-                innerRadius={55}
-                outerRadius={90}
+                cy="40%"
+                innerRadius="40%"
+                outerRadius="66%"
                 paddingAngle={2}
               >
                 {topItems.map((_entry, index) => (
@@ -177,9 +177,10 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 formatter={(val: any) => [`${val} ${unitLabel}`, isEvents ? 'Activity' : 'Drain']}
               />
               <Legend
-                wrapperStyle={{ fontSize: '11px', color: isLight ? '#475569' : '#94a3b8' }}
+                iconSize={8}
+                wrapperStyle={{ fontSize: '10px', lineHeight: '14px', paddingTop: '6px', color: isLight ? '#475569' : '#94a3b8' }}
                 formatter={(value: string) =>
-                  value && value.length > 18 ? `${value.slice(0, 16)}…` : value
+                  value && value.length > 20 ? `${value.slice(0, 18)}…` : value
                 }
               />
             </PieChart>

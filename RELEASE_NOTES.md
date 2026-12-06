@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.25 - 2026-12-06
+
+### Improvements & Fixes
+- **ADB Activity Log Console:** Added a terminal-style **Activity Log** inside the Live & Wireless ADB drawer showing timestamped ADB commands (pairing, connecting, testing, profile/bugreport capture, and agent ADB inspections) and their results, with a **Clear** button.
+- **Top Active Wakeup Chart Polish:** Widened the horizontal bar chart labels and tightened left margins so app names don't prematurely truncate with `...`, and adjusted the Pie/Donut chart positioning so the bottom legend never overlaps the chart.
+
+---
+
 ## Version 2.0.24 - 2026-12-06
 
 ### Improvements & Fixes

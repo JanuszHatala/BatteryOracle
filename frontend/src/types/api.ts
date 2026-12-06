@@ -637,5 +637,6 @@ export interface AdbStatus {
   version?: string | null;
   devices: AdbDeviceInfo[];
   last_endpoint?: string | null;
+  logs?: Array<{ ts: string; command: string; ok: boolean; summary: string }>;
   error?: string | null;
 }

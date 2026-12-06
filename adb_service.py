@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections import deque
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -13,6 +14,21 @@ import bugreport_archive
 import db
 import parser
 import telemetry_service
+
+_ADB_ACTIVITY_LOG: deque = deque(maxlen=40)
+
+
+def _record_adb_log(command: str, ok: bool, summary: str) -> None:
+    _ADB_ACTIVITY_LOG.append({
+        "ts": datetime.now().strftime("%H:%M:%S"),
+        "command": command,
+        "ok": bool(ok),
+        "summary": (summary or "").strip()[:220],
+    })
+
+
+def clear_adb_logs() -> None:
+    _ADB_ACTIVITY_LOG.clear()
 
 
 _HOST_PORT_RE = re.compile(r"^[A-Za-z0-9.\-\[\]:]+:(\d{1,5})$")
@@ -174,6 +190,7 @@ def get_adb_status(ping: bool = False) -> Dict[str, Any]:
         "version": version_str,
         "devices": devices,
         "last_endpoint": db.get_setting("adb_last_endpoint", "") or "",
+        "logs": list(_ADB_ACTIVITY_LOG),
         "error": None,
     }
 
@@ -184,6 +201,7 @@ def pair_device(host_port: str, pairing_code: str) -> Dict[str, Any]:
     res = _run_adb_raw(["pair", endpoint, code], timeout=20)
     out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
     ok = res.returncode == 0 and "successfully paired" in out.lower()
+    _record_adb_log(f"adb pair {endpoint} ******", ok, out or ("Paired." if ok else "Pairing failed."))
     return {
         "success": ok,
         "endpoint": endpoint,
@@ -201,6 +219,7 @@ def connect_device(host_port: str, device_key: Optional[str] = None) -> Dict[str
         db.set_setting("adb_last_endpoint", endpoint)
         if device_key:
             db.upsert_device(device_key, adb_endpoint=endpoint, adb_serial=endpoint)
+    _record_adb_log(f"adb connect {endpoint}", ok, out or ("Connected." if ok else "Connection failed."))
     return {
         "success": ok,
         "endpoint": endpoint,
@@ -213,9 +232,12 @@ def disconnect_device(host_port: Optional[str] = None) -> Dict[str, Any]:
     if host_port:
         endpoint = validate_host_port(host_port)
         res = _run_adb_raw(["disconnect", endpoint], timeout=10)
+        cmd_label = f"adb disconnect {endpoint}"
     else:
         res = _run_adb_raw(["disconnect"], timeout=10)
+        cmd_label = "adb disconnect"
     out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+    _record_adb_log(cmd_label, res.returncode == 0, out or "Disconnected.")
     return {
         "success": res.returncode == 0,
         "output": out or "Disconnected.",
@@ -400,8 +422,14 @@ def run_inspect(
 
     eff_max = max(1, min(150, int(max_lines or 80)))
     truncated = len(lines) > eff_max
+    ok_ins = res.returncode == 0
+    _record_adb_log(
+        f"adb -s {target_serial} shell {' '.join(tokens)}",
+        ok_ins,
+        f"{len(lines)} line(s)" if ok_ins else (raw_err or "Inspect failed."),
+    )
     return {
-        "success": res.returncode == 0,
+        "success": ok_ins,
         "serial": target_serial,
         "command": " ".join(tokens),
         "total_matched_lines": len(lines),
@@ -424,11 +452,17 @@ def run_execute(
 
     res = _run_adb_raw(["-s", target_serial, "shell"] + tokens, timeout=20)
     out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+    ok_ex = res.returncode == 0
+    _record_adb_log(
+        f"adb -s {target_serial} shell {' '.join(tokens)}",
+        ok_ex,
+        out or ("Command executed successfully." if ok_ex else "Command failed."),
+    )
     return {
-        "success": res.returncode == 0,
+        "success": ok_ex,
         "serial": target_serial,
         "command": " ".join(tokens),
-        "output": out or ("Command executed successfully." if res.returncode == 0 else "Command failed."),
+        "output": out or ("Command executed successfully." if ok_ex else "Command failed."),
     }
 
 
@@ -482,6 +516,8 @@ def test_device_connection(
     if battery_level is not None:
         parts.append(f"Battery {battery_level}%{' (charging)' if powered else ''}")
     parts.append(f"{latency_ms}ms")
+    msg = " · ".join(parts)
+    _record_adb_log(f"adb -s {target_serial} shell getprop + dumpsys battery", True, msg)
 
     return {
         "success": True,
@@ -579,6 +615,11 @@ def capture_bugreport_from_device(
     except Exception:
         pass
 
+    _record_adb_log(
+        f"adb -s {target_serial} bugreport {filename}",
+        True,
+        f"Imported #{report_id} ({round(len(content) / (1024 * 1024), 2)} MB)",
+    )
     return {
         "success": True,
         "duplicate": False,
@@ -638,4 +679,9 @@ def capture_live_device_profile(
             db.upsert_device(eff_dk, manufacturer=mfr, model=mdl, os_build=parsed_data.get("os_build"), adb_serial=target_serial)
 
     pid = db.save_device_profile(eff_name, raw_content, parsed_data, device_key=eff_dk)
+    _record_adb_log(
+        f"adb -s {target_serial} shell <capture_profile>",
+        True,
+        f"Saved profile #{pid} ({eff_name})",
+    )
     return db.get_device_profile(pid)

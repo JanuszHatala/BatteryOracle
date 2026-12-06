@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.25] - 2026-12-06
+- **ADB Activity Log (`adb_service.py`, `api_server.py`, `api.ts`, `client.ts`, `InteractiveInvestigationPanel.tsx`):** Added an in-memory 40-entry `_ADB_ACTIVITY_LOG` ring buffer recording ADB commands and outcomes (excluding background `devices -l` / `get-state` pings), exposed `POST /api/v1/adb/logs/clear`, and rendered a terminal-style Activity Log console in the ADB drawer.
+- **TopConsumersChart Layout Fixes (`TopConsumersChart.tsx`):** Tightened `BarChart` margins (`left: 4`) and widened `YAxis` (`width={155}`, 22-char formatter) to prevent premature ellipsis truncation, and shifted `PieChart` upward (`cy="40%"`, `innerRadius="40%"`, `outerRadius="66%"`) with compact legend styling so bottom legends never overlap the donut.
+
 ## [2.0.24] - 2026-12-06
 - **Stats-Reset Fallback Chart (`telemetry_service.py`, `api.ts`, `TopConsumersChart.tsx`, `KpiGrid.tsx`, `ReportWorkspace.tsx`):** Added `components_metric` (`"mah"` | `"events"`) fallback in `build_telemetry_payload` ranking in-window Battery History `app_activity` events when post-charge stats resets wipe mAh tables, rendered with a `Stats Reset Fallback` badge and `events` units.
 - **One-Shot Protected-App Guardrail (`telemetry_service.py`):** Injected `STRICT PROTECTED-APP & GMS SETTINGS RULE` into `run_single_diagnosis` alongside the Core Device Card.
