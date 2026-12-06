@@ -18,6 +18,7 @@ import { BarChart2, PieChart as PieChartIcon } from 'lucide-react';
 
 interface TopConsumersChartProps {
   consumers: PowerComponent[];
+  statsResetWarning?: string | null;
 }
 
 const COLORS = [
@@ -31,15 +32,24 @@ const COLORS = [
   '#14b8a6'
 ];
 
-export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers }) => {
+export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers, statsResetWarning }) => {
   const { theme } = useTheme();
   const isLight = theme === 'light';
   const [chartType, setChartType] = useState<'bar' | 'pie'>('bar');
 
   if (!consumers || consumers.length === 0) {
     return (
-      <Card className="p-6 text-center text-slate-400 text-sm">
-        No power drain subsystem breakdown available.
+      <Card className="p-6 flex flex-col items-center justify-center text-center text-slate-400 text-sm h-[340px] space-y-2">
+        <div className="font-semibold text-slate-200">
+          {statsResetWarning
+            ? 'Per-component mAh breakdown unavailable'
+            : 'No power drain subsystem breakdown available.'}
+        </div>
+        {statsResetWarning && (
+          <p className="text-xs text-amber-300/90 max-w-md leading-relaxed">
+            Android reset batterystats power counters after charging. Use Standby Forensics & Kernel Wakeups above for accurate attribution.
+          </p>
+        )}
       </Card>
     );
   }

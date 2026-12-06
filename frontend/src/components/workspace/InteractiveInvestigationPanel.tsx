@@ -286,6 +286,19 @@ interface InvestigationStep {
   status: 'in_progress' | 'done';
 }
 
+function formatReportShortLabel(id?: number | null, name?: string | null): string {
+  const trimmed = (name || '').trim();
+  if (trimmed) {
+    const dayMatch = trimmed.match(/^(Day\s+\d+)\b/i);
+    if (dayMatch) {
+      return id ? `${dayMatch[1]} (#${id})` : dayMatch[1];
+    }
+    const shortName = trimmed.length > 18 ? `${trimmed.slice(0, 17).trimEnd()}...` : trimmed;
+    return id ? `${shortName} (#${id})` : shortName;
+  }
+  return id ? `#${id}` : 'Report';
+}
+
 export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPanelProps> = ({
   reportId,
   reportName,
@@ -312,6 +325,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const liveTurnRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
   const [modelLabel, setModelLabel] = useState<string>('');
@@ -401,19 +416,33 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   }, [editingMsgIdx, editingMsgText]);
 
-  useEffect(() => {
-    if (status === 'awaiting_approval' || status === 'awaiting_user' || status === 'error') {
-      liveTurnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [status]);
+  const handleThreadScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  }, []);
 
-  const scrollToLiveTurn = useCallback(() => {
+  const scrollToBottom = useCallback((force = false) => {
+    if (!force && !isNearBottomRef.current) return;
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        liveTurnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        const el = scrollContainerRef.current;
+        if (el) {
+          el.scrollTop = el.scrollHeight;
+        }
       });
     });
   }, []);
+
+  useEffect(() => {
+    scrollToBottom(false);
+  }, [messages.length, steps.length, status, qaHistory.length, scrollToBottom]);
+
+  useEffect(() => {
+    if (status === 'awaiting_approval' || status === 'awaiting_user' || status === 'error') {
+      scrollToBottom(true);
+    }
+  }, [status, scrollToBottom]);
 
   const effectiveEnterMode = chatEnterMode || localEnterMode;
 
@@ -785,6 +814,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       });
       setAnswers(initAns);
       setStatus('awaiting_user');
+      scrollToBottom(true);
     } else if (ev.type === 'assistant_message') {
       markAllStepsDone();
       if (ev.session?.messages) {
@@ -797,6 +827,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates);
       }
       setStatus('completed');
+      scrollToBottom(true);
     } else if (ev.type === 'completed') {
       markAllStepsDone();
       setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates || []);
@@ -821,6 +852,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setStatus('completed');
       refreshArtifacts();
       onCompleted();
+      scrollToBottom(true);
     } else if (ev.type === 'error') {
       const errText = typeof ev.message === 'string' ? ev.message : 'Unknown error';
       const detailObj: AiErrorDetail = (ev.detail && typeof ev.detail === 'object' && 'title' in ev.detail)
@@ -851,7 +883,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const handleStart = async () => {
     setStatus('running');
-    scrollToLiveTurn();
+    scrollToBottom(true);
     setSteps([]);
     setExpandedAccordions({});
     setQuestions([]);
@@ -888,6 +920,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       return;
     }
     setStatus('running');
+    scrollToBottom(true);
     setLastError(null);
     try {
       await api.retryAgentSessionStream(
@@ -958,6 +991,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       const st = await api.getAdbStatus();
       setAdbStatus(st);
+      if (st?.last_endpoint) {
+        setAdbConnectEndpoint((prev) => prev || st.last_endpoint || '');
+      }
     } catch {
       // ignore non-fatal ADB probe error
     }
@@ -973,11 +1009,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     requestNewReport?: boolean;
   }) => {
     const trimmed = (opts.message ?? '').trim();
+    const shortFocus = formatReportShortLabel(reportId, reportName);
     const presetLabels: Record<string, string> = {
-      investigate: `Investigate current focus (R#${reportId} · ${SCOPE_LABELS[scope] || scope})`,
-      review_one_shot: `Verify One-Shot report(s) for R#${reportId} · ${SCOPE_LABELS[scope] || scope}`,
-      evaluate_experiments: `Evaluate open experiments against R#${reportId}`,
-      write_report: `Write Canvas report for R#${reportId} · ${SCOPE_LABELS[scope] || scope}`
+      investigate: `Investigate current focus (${shortFocus} · ${SCOPE_LABELS[scope] || scope})`,
+      review_one_shot: `Verify One-Shot report(s) for ${shortFocus} · ${SCOPE_LABELS[scope] || scope}`,
+      evaluate_experiments: `Evaluate open experiments against ${shortFocus}`,
+      write_report: `Write Canvas report for ${shortFocus} · ${SCOPE_LABELS[scope] || scope}`
     };
     const displayMsg = trimmed || (opts.actionPreset ? presetLabels[opts.actionPreset] : '');
     setSteps([]);
@@ -989,7 +1026,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       ]);
     }
     setStatus('running');
-    scrollToLiveTurn();
+    scrollToBottom(true);
     try {
       await api.sendDeviceAdvisorMessageStream(
         deviceKey,
@@ -1255,7 +1292,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const handleSubmitAnswers = async (forceFinalize = false) => {
     if (!sessionId) return;
     setStatus('running');
-    scrollToLiveTurn();
+    scrollToBottom(true);
     const payload: AgentAnswerItem[] = questions.map((q) => {
       const entry = answers[q.id] || {};
       const chosen = (entry.selectedOption || '').trim();
@@ -1312,8 +1349,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
 
     const defaultReportPrompt = hasAgentForScope
-      ? `Generate an updated, revised diagnostic report version for the ${SCOPE_LABELS[scope] || scope} scope incorporating our discussion.`
-      : `Generate a complete, standalone diagnostic report specifically for the ${SCOPE_LABELS[scope] || scope} scope based on this scope's telemetry and history.`;
+      ? `Investigate the ${SCOPE_LABELS[scope] || scope} scope (compare with prior reports and inspect live ADB if connected; ask clarifying questions if any major unexplained change appears) and then generate an updated diagnostic report incorporating our discussion.`
+      : `Investigate the ${SCOPE_LABELS[scope] || scope} scope thoroughly (compare with prior reports and inspect live ADB if connected; ask clarifying questions if any major unexplained change or test appears) before generating a complete standalone Canvas report.`;
     const finalMsg = text || defaultReportPrompt;
     if (!explicitMessage) setFollowupInput('');
 
@@ -1328,7 +1365,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       { role: 'user', type: 'message', content: finalMsg, created_at: new Date().toISOString() }
     ]);
     setStatus('running');
-    scrollToLiveTurn();
+    scrollToBottom(true);
     try {
       await api.sendAgentFollowupStream(
         sessionId,
@@ -1516,7 +1553,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       }
     ]);
     setStatus('running');
-    scrollToLiveTurn();
+    scrollToBottom(true);
     try {
       await api.editAgentMessageAndRerunStream(
         sessionId,
@@ -1673,7 +1710,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium shrink-0 inline-flex items-center gap-1.5"
           >
             <span className={`w-1.5 h-1.5 rounded-full ${hasArchive ? 'bg-emerald-400' : 'bg-slate-400'}`} />
-            <span>R#{reportId} · {SHORT_SCOPE_LABELS[scope] || scope}</span>
+            <span>{formatReportShortLabel(reportId, reportName)} · {SHORT_SCOPE_LABELS[scope] || scope}</span>
           </span>
         </div>
 
@@ -1791,7 +1828,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       </div>
 
       {/* Scrollable Investigation Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleThreadScroll}
+        className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 pb-4"
+      >
 
       {/* Chronological Q&A Rounds */}
       {qaHistory.length > 0 && (
@@ -1824,8 +1865,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               return (
                 <div key={`focus-${idx}`} className="flex items-center gap-2 py-1 text-[10px] text-slate-500">
                   <div className="flex-1 h-px bg-slate-800" />
-                  <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium">
-                    Focus: R#{msg.report_id} · {SCOPE_LABELS[msg.scope || ''] || msg.scope}
+                  <span
+                    title={`Focused on ${msg.report_name || `Report #${msg.report_id}`} (${SCOPE_LABELS[msg.scope || ''] || msg.scope})`}
+                    className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium"
+                  >
+                    Focus: {formatReportShortLabel(msg.report_id, msg.report_name)} · {SCOPE_LABELS[msg.scope || ''] || msg.scope}
                   </span>
                   <div className="flex-1 h-px bg-slate-800" />
                 </div>
@@ -2075,7 +2119,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               Continuous Forensic Advisor · {deviceDisplayName || deviceKey}
             </div>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Lives continuously across bugreports for this device. Focused on <strong>R#{reportId} ({SCOPE_LABELS[scope] || scope})</strong>
+              Lives continuously across bugreports for this device. Focused on <strong>{formatReportShortLabel(reportId, reportName)} ({SCOPE_LABELS[scope] || scope})</strong>
               {hasArchive ? ' with raw dumpsys archive access.' : '.'}
             </p>
           </div>
@@ -2823,7 +2867,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       onClick={() => { setActivePanel(null); handleAdvisorAction({ actionPreset: 'evaluate_experiments' }); }}
                     >
                       <Play className="w-3 h-3 mr-1 text-emerald-400" />
-                      Evaluate on R#{reportId}
+                      Evaluate on {formatReportShortLabel(reportId, reportName)}
                     </Button>
                   )}
                   <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">

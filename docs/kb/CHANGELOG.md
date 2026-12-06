@@ -4,6 +4,12 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.21] - 2026-12-06
+- **Night Drainers & Charging Filter (`parser.py`, `telemetry_service.py`, `TopConsumersChart.tsx`, `ReportWorkspace.tsx`):** Added missing system UIDs (`1019`, `1028`, `1036`, `1041`, `1047`, `1068`, `1070`, `1082`, `1086`) to `STANDARD_COMPONENTS`, restricted `extract_screen_off_chart_data` fallback to `(on battery, screen off/doze)` lines, and omitted trivial post-reset `<15 mAh` / `<5m` power tables in `build_telemetry_payload` with an explanatory UI empty state.
+- **Full-Timeline Night Discharge Chart (`telemetry_service.py`, `ReportWorkspace.tsx`):** Returned full `history_data` timeline on `scope="night"` (while clamping KPIs/forensics to `[s_dt, e_dt]`) and enabled the Night shading band + toggle.
+- **Radio Overlap & Post-Reset Prompt Fixes (`parser.py`, `telemetry_service.py`, `agent_service.py`):** Computed per-bucket `cell_off_and_wifi_on_pct` and `both_radios_off_pct` in `summarize_rollups_in_window`, fixed `_format_forensics_for_llm` to avoid false Wi-Fi-during-Airplane-Mode claims, omitted post-reset fragments from `get_filtered_telemetry_for_llm` and `build_executive_digest_for_agent`, and tightened `agent_service.py` rules to investigate (`compare_with_previous_reports` / `adb_inspect` / `ask_user` on >35% swings) before synthesizing.
+- **Advisor Auto-Scroll, Human Report Labels & ADB Endpoint Persistence (`InteractiveInvestigationPanel.tsx`, `Sidebar.tsx`, `ReportWorkspace.tsx`, `adb_service.py`):** Replaced `scrollIntoView` with near-bottom-aware `scrollContainerRef` auto-scrolling, added `formatReportShortLabel` + `#ID` badges, and persisted `adb_last_endpoint` in settings.
+
 ## [2.0.20] - 2026-12-05
 - **Stable Artifact Card Row 1 & Responsive Tooltips (`InteractiveInvestigationPanel.tsx`, `Header.tsx`, `KpiGrid.tsx`, `ReportWorkspace.tsx`, `ScopeSelector.tsx`, `DiagnosisCard.tsx`, `DischargeChart.tsx`, `TopConsumersChart.tsx`):** Enforced `flex-nowrap` on inline Canvas artifact card Row 1 with `min-w-0 truncate` on the model badge, a `@[330px]` clock icon fallback for timestamps, and `@[480px]` `Open in Canvas` expansion so the timestamp never wraps underneath. Added comprehensive `title` hover tooltips across all truncated, shortened, or icon-only responsive controls.
 

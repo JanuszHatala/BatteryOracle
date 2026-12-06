@@ -85,6 +85,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const q = query.toLowerCase();
     return (
       r.custom_name.toLowerCase().includes(q) ||
+      String(r.id).includes(q) ||
+      `#${r.id}`.includes(q) ||
       (r.device_info && r.device_info.toLowerCase().includes(q)) ||
       (r.timestamp_str && (
         r.timestamp_str.toLowerCase().includes(q) ||
@@ -204,6 +206,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                       </button>
                     )}
+                    <span
+                      title={`Report ID #${r.id}`}
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950/80 text-slate-400 border border-slate-800 shrink-0"
+                    >
+                      #{r.id}
+                    </span>
                     <h4 className="text-xs font-semibold text-slate-100 truncate min-w-0" title={r.custom_name}>
                       {r.custom_name}
                     </h4>

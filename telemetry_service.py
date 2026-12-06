@@ -313,9 +313,9 @@ def build_telemetry_payload(
         kpis["cell_high_tx_count"] = rollup_summary.get("cell_high_tx_count")
         kpis["coulomb_drop_mah"] = rollup_summary.get("coulomb_drop_mah")
 
-    # Format timeline points (for custom scope, keep full curve so user sees custom window in full context)
+    # Format timeline points (for custom & night scopes, keep full curve so user sees the audited window in full context)
     timeline = []
-    timeline_df = df_h if (scope == "custom" and df_h is not None and not df_h.empty) else sliced_df
+    timeline_df = df_h if (scope in ("custom", "night") and df_h is not None and not df_h.empty) else sliced_df
     if timeline_df is not None and not timeline_df.empty:
         for _, row in timeline_df.iterrows():
             t = row["Time"]
@@ -329,23 +329,34 @@ def build_telemetry_payload(
             })
 
     # Format components: for screen_off and night scopes, prioritize standby energy drain
+    # Omit trivial post-charge stats-reset fragments (<15 mAh or <5m on battery) so UI/KPIs aren't polluted
     components = []
     structured_tel = report.get("structured_telemetry") or {}
-    df_c = report.get("chart_data")
-    if scope in ["screen_off", "night"]:
-        standby_df = parser.extract_screen_off_chart_data(
-            report.get("summary_text", ""), structured_telemetry=structured_tel
-        )
-        if standby_df is not None and not standby_df.empty:
-            df_c = standby_df
-    elif structured_tel:
-        full_df = parser.extract_chart_data(
-            report.get("summary_text", "").splitlines(),
-            parser.extract_uid_mapping_from_text(report.get("summary_text", "")),
-            structured_telemetry=structured_tel,
-        )
-        if full_df is not None and not full_df.empty:
-            df_c = full_df
+    stats_cycle = structured_tel.get("stats_cycle") or {}
+    comp_mah_val = float(structured_tel.get("computed_drain_mah") or 0.0)
+    time_on_bat_ms = int(stats_cycle.get("time_on_battery_ms") or 0)
+    is_trivial_post_reset = bool(stats_coverage.get("stats_reset_detected")) and bool(stats_cycle) and (
+        (comp_mah_val < 15.0) or (0 < time_on_bat_ms < 300_000)
+    )
+
+    df_c = None if is_trivial_post_reset else report.get("chart_data")
+    if not is_trivial_post_reset:
+        if scope in ["screen_off", "night"]:
+            standby_df = parser.extract_screen_off_chart_data(
+                report.get("summary_text", ""), structured_telemetry=structured_tel
+            )
+            if standby_df is not None and not standby_df.empty:
+                df_c = standby_df
+            elif stats_coverage.get("stats_reset_detected") and int(stats_cycle.get("screen_off_time_ms") or 0) == 0:
+                df_c = None
+        elif structured_tel:
+            full_df = parser.extract_chart_data(
+                report.get("summary_text", "").splitlines(),
+                parser.extract_uid_mapping_from_text(report.get("summary_text", "")),
+                structured_telemetry=structured_tel,
+            )
+            if full_df is not None and not full_df.empty:
+                df_c = full_df
 
     if df_c is not None and not df_c.empty:
         clean_df = parser.clean_chart_dataframe(df_c, report.get("summary_text", ""))
@@ -467,16 +478,37 @@ def _format_forensics_for_llm(
         cell_off_pct = rollup_summary.get("cellular_off_pct")
         mcast_pct = rollup_summary.get("wifi_multicast_pct")
         wifi_on_pct = rollup_summary.get("wifi_on_pct")
+        wifi_off_pct = rollup_summary.get("wifi_off_pct")
         wifi_conn_pct = rollup_summary.get("wifi_connected_pct")
+        cell_off_and_wifi_on_pct = rollup_summary.get("cell_off_and_wifi_on_pct")
+        both_radios_off_pct = rollup_summary.get("both_radios_off_pct")
+        both_radios_off_min = rollup_summary.get("both_radios_off_minutes")
         if cell_off_pct is not None or mcast_pct is not None or wifi_on_pct is not None:
+            wifi_off_part = f" | Wi-Fi OFF: {wifi_off_pct}%" if wifi_off_pct is not None else ""
+            both_off_part = (
+                f" | Both Cellular & Wi-Fi OFF together: {both_radios_off_pct}% ({both_radios_off_min}m)"
+                if (both_radios_off_pct or 0.0) >= 20.0
+                else ""
+            )
             state_line = (
                 f"• Radio & Multicast States: Cellular Radio OFF (Airplane/SIM off): {cell_off_pct or 0.0}% "
                 f"({rollup_summary.get('cellular_off_minutes') or 0.0}m) | "
-                f"Wi-Fi ON: {wifi_on_pct or 0.0}% (Connected: {wifi_conn_pct or 0.0}%) | "
+                f"Wi-Fi ON: {wifi_on_pct or 0.0}% (Connected: {wifi_conn_pct or 0.0}%){wifi_off_part}{both_off_part} | "
                 f"Wi-Fi Multicast Lock Held: {mcast_pct or 0.0}% ({rollup_summary.get('wifi_multicast_minutes') or 0.0}m)"
             )
-            if (cell_off_pct or 0.0) >= 25.0 and (wifi_conn_pct or 0.0) >= 50.0:
-                state_line += " - NOTE: Cellular radio was OFF while Wi-Fi REMAINED ON & CONNECTED (Android kept Wi-Fi active during Airplane Mode); do NOT claim Wi-Fi was off!"
+            if (cell_off_and_wifi_on_pct or 0.0) >= 20.0:
+                state_line += (
+                    f" - NOTE: Cellular radio was OFF while Wi-Fi REMAINED ON & CONNECTED for "
+                    f"{cell_off_and_wifi_on_pct}% ({rollup_summary.get('cell_off_and_wifi_on_minutes') or 0.0}m); "
+                    f"do NOT claim Wi-Fi was off during that overlap!"
+                )
+            elif (both_radios_off_pct or 0.0) >= 20.0:
+                state_line += (
+                    f" - NOTE: BOTH Cellular AND Wi-Fi were powered OFF together for {both_radios_off_pct}% "
+                    f"({both_radios_off_min}m) of this window (full offline Airplane Mode). Do NOT claim Wi-Fi "
+                    f"stayed connected during Airplane Mode; any Wi-Fi wakes listed occurred only during the "
+                    f"remaining Wi-Fi ON portion ({wifi_on_pct or 0.0}%)."
+                )
             elif (cell_off_pct or 0.0) >= 25.0:
                 state_line += " - NOTE: Cellular radio was powered OFF for a large share of this window; do NOT attribute drain shifts solely to background app/setting tweaks or blame cellular standby during OFF periods."
             if (mcast_pct or 0.0) >= 25.0:
@@ -715,11 +747,18 @@ def build_executive_digest_for_agent(
     tl_events = report.get("timeline_events") or []
     uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", ""))
 
+    battery_line = (
+        f"• Battery: Start {kpis.get('start_level')}% -> End {kpis.get('end_level')}% "
+        f"(Charging occurred inside window; cumulative discharge drop: {kpis.get('drop_pct')}% | Rate: {kpis.get('rate_per_hr', 0):.2f}%/hr | {kpis.get('status')} — do NOT describe Start->End as a simple downward drop)"
+        if kpis.get("charging_detected")
+        else f"• Battery: {kpis.get('start_level')}% -> {kpis.get('end_level')}% | Drop: {kpis.get('drop_pct')}% | Rate: {kpis.get('rate_per_hr', 0):.2f}%/hr | {kpis.get('status')}"
+    )
+
     lines = [
         f"=== EXECUTIVE TELEMETRY DIGEST (Scope: {scope.upper()}) ===",
         f"• Report ID: #{report.get('id')} | Name: {report.get('custom_name')} | Device: {report.get('device_info')}",
         f"• Window: {kpis.get('start_time')} -> {kpis.get('end_time')} ({kpis.get('duration_hrs', 0):.2f}h)",
-        f"• Battery: {kpis.get('start_level')}% -> {kpis.get('end_level')}% | Drop: {kpis.get('drop_pct')}% | Rate: {kpis.get('rate_per_hr', 0):.2f}%/hr | {kpis.get('status')}",
+        battery_line,
     ]
     if kpis.get("charging_detected"):
         lines.append(f"• Charging Detected: YES (Cumulative discharge: {kpis.get('cumulative_discharge_pct')}%)")
@@ -736,21 +775,35 @@ def build_executive_digest_for_agent(
     if forensics_str:
         lines.append(forensics_str)
 
-    hw = st.get("screen_off_hardware") if scope in ["night", "screen_off"] else st.get("global_hardware")
-    if hw:
-        hw_top = sorted(hw.items(), key=lambda x: x[1], reverse=True)[:8]
-        lines.append("• Hardware (mAh): " + ", ".join(f"{parser.get_friendly_label(k)}={v}" for k, v in hw_top))
+    stats_cycle = st.get("stats_cycle") or {}
+    comp_mah_val = float(st.get("computed_drain_mah") or 0.0)
+    time_on_bat_ms = int(stats_cycle.get("time_on_battery_ms") or 0)
+    is_trivial_post_reset = bool(stats_coverage.get("stats_reset_detected")) and bool(stats_cycle) and (
+        (comp_mah_val < 15.0) or (0 < time_on_bat_ms < 300_000)
+    )
 
-    apps = st.get("apps") or []
-    if scope in ["night", "screen_off"]:
-        apps = sorted(apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
-    if apps:
-        lines.append("• Top 10 Apps (mAh):")
-        for a in apps[:10]:
-            pkg_id = a.get("package") or a.get("uid")
-            lines.append(
-                f"  - {a['friendly']} ({pkg_id}): total={a['total_mah']}mAh, fgs={a['fgs_mah']}, screen_off={a.get('screen_off_mah', 0)}"
-            )
+    if is_trivial_post_reset:
+        lines.append(
+            f"• Post-Reset Power Tables OMITTED: Android reset batterystats after charging "
+            f"({stats_cycle.get('time_on_battery_str', '0s')} on battery, computed={comp_mah_val} mAh). "
+            f"Do NOT cite tiny mAh figures or recommend app restrictions from this post-reset fragment."
+        )
+    else:
+        hw = st.get("screen_off_hardware") if scope in ["night", "screen_off"] else st.get("global_hardware")
+        if hw:
+            hw_top = sorted(hw.items(), key=lambda x: x[1], reverse=True)[:8]
+            lines.append("• Hardware (mAh): " + ", ".join(f"{parser.get_friendly_label(k)}={v}" for k, v in hw_top))
+
+        apps = st.get("apps") or []
+        if scope in ["night", "screen_off"]:
+            apps = sorted(apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
+        if apps:
+            lines.append("• Top 10 Apps (mAh):")
+            for a in apps[:10]:
+                pkg_id = a.get("package") or a.get("uid")
+                lines.append(
+                    f"  - {a['friendly']} ({pkg_id}): total={a['total_mah']}mAh, fgs={a['fgs_mah']}, screen_off={a.get('screen_off_mah', 0)}"
+                )
 
     wls = st.get("partial_wakelocks") or []
     if wls:

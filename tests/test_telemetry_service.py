@@ -315,4 +315,82 @@ def test_custom_scope_returns_full_timeline_with_clamped_kpis():
     assert payload["kpis"]["drop_pct"] == 8
 
 
+def test_night_scope_returns_full_timeline_with_clamped_kpis_and_omits_trivial_reset_components():
+    now = datetime(2026, 12, 5, 10, 0, 0)
+    times = [now + timedelta(hours=i) for i in range(24)]
+    df_history = pd.DataFrame({
+        "Time": times,
+        "Level": [80 - (i % 10) for i in range(24)],
+        "Screen": ["off"] * 24,
+    })
+    df_chart = pd.DataFrame({"Component": ["1036", "1041"], "mAh": [0.16, 0.04]})
+    report = {
+        "id": 82,
+        "custom_name": "Night Full Curve Test",
+        "timestamp_str": "2026-12-06 10:00",
+        "filename": "test.zip",
+        "device_info": "Google Blazer",
+        "summary_text": "Estimated power use (mAh):",
+        "history_data": df_history,
+        "chart_data": df_chart,
+        "custom_night_start": "2026-12-05 22:00:00",
+        "custom_night_end": "2026-12-06 06:00:00",
+        "structured_telemetry": {
+            "capacity_mah": 4822.0,
+            "computed_drain_mah": 2.5,
+            "stats_cycle": {
+                "start_clock_time": "2026-12-06 09:50:00",
+                "time_on_battery_ms": 9529,
+                "time_on_battery_str": "9s 529ms",
+                "screen_off_time_ms": 0,
+            },
+            "timeline_rollups": {
+                "bucket_minutes": 15,
+                "buckets": [
+                    {
+                        "bucket_start": "2026-12-05 23:00",
+                        "cpu_awake_ms": 60000,
+                        "cpu_awake_screen_off_ms": 60000,
+                        "screen_on_ms": 0,
+                        "cellular_off_ms": 900000,
+                        "wifi_multicast_ms": 0,
+                        "wifi_on_ms": 0,
+                        "wifi_connected_ms": 0,
+                        "wifi_wake_count": 0,
+                        "suspend_abort_count": 0,
+                        "cell_high_tx_count": 0,
+                    }
+                ],
+            },
+        },
+    }
+    payload = telemetry_service.build_telemetry_payload(report, scope="night")
+    # Night scope preserves full 24h timeline while KPIs stay clamped to 22:00..06:00 (8h)
+    assert len(payload["timeline"]) == 24
+    assert payload["kpis"]["duration_hrs"] == 8.0
+    assert payload["components"] == []
+    assert payload["window_forensics"]["stats_reset_detected"] is True
+
+    # Forensics formatter must state both radios were OFF together, never that Wi-Fi stayed connected
+    forensics_text = telemetry_service._format_forensics_for_llm(
+        report["structured_telemetry"],
+        {
+            "cellular_off_pct": 100.0,
+            "cellular_off_minutes": 15.0,
+            "wifi_on_pct": 0.0,
+            "wifi_off_pct": 100.0,
+            "wifi_connected_pct": 0.0,
+            "wifi_multicast_pct": 0.0,
+            "wifi_multicast_minutes": 0.0,
+            "cell_off_and_wifi_on_pct": 0.0,
+            "both_radios_off_pct": 100.0,
+            "both_radios_off_minutes": 15.0,
+        },
+        {"stats_reset_detected": True},
+    )
+    assert "BOTH Cellular AND Wi-Fi were powered OFF together" in forensics_text
+    assert "Wi-Fi REMAINED ON & CONNECTED" not in forensics_text
+
+
+
 

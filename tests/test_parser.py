@@ -489,4 +489,42 @@ DUMP OF SERVICE activity:
     assert mc["wlan_wake_reasons"]["broadcast_multicast_pct"] == 90.0
 
 
+def test_extract_screen_off_chart_data_ignores_not_on_battery_and_resolves_uids():
+    summary_text = """Estimated power use (mAh):
+  UID 1036: 0.16
+    (not on battery, screen off/doze) cpu=0.16
+  UID 1041: 0.04
+    (not on battery, screen off/doze) cpu=0.04
+  UID 1000: 12.5
+    (on battery, screen off/doze) cpu=12.5
+"""
+    df = parser.extract_screen_off_chart_data(summary_text)
+    assert list(df["Component"]) == ["Android System (UID 1000)"]
+    assert list(df["mAh"]) == [12.5]
+    assert parser.clean_component_name("1036") == "Log Daemon / logd (UID 1036)"
+    assert parser.clean_component_name("1041") == "Audio Server (UID 1041)"
+
+
+def test_summarize_rollups_distinguishes_both_radios_off_from_wifi_on_overlap(tmp_path):
+    """When Cellular OFF and Wi-Fi OFF occur in the same buckets, both_radios_off_pct is high and cell_off_and_wifi_on_pct stays 0."""
+    hist_txt = """Battery History (10 total entries):
+  12-05 22:00:00.000 100 84011a18 status=discharging +wifi wifi_suppl=completed phone_state=in
+  12-05 23:00:00.000 099 84011a18 -wifi phone_state=off
+  12-06 01:00:00.000 098 84011a18 +wifi wifi_suppl=completed phone_state=in
+Per-PID Stats:
+"""
+    p = tmp_path / "hist_both_off.txt"
+    p.write_text(hist_txt, encoding="utf-8")
+
+    rollups = parser.extract_timeline_rollups(str(p), base_year="2026")
+    s_dt = datetime(2026, 12, 5, 22, 0, 0)
+    e_dt = datetime(2026, 12, 6, 1, 0, 0)
+    summary = parser.summarize_rollups_in_window(rollups, s_dt, e_dt)
+
+    assert summary["cellular_off_pct"] > 60.0
+    assert summary["both_radios_off_pct"] > 60.0
+    assert summary["cell_off_and_wifi_on_pct"] == 0.0
+
+
+
 

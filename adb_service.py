@@ -158,6 +158,7 @@ def get_adb_status() -> Dict[str, Any]:
         "adb_path": adb_bin,
         "version": version_str,
         "devices": devices,
+        "last_endpoint": db.get_setting("adb_last_endpoint", "") or "",
         "error": None,
     }
 
@@ -181,8 +182,10 @@ def connect_device(host_port: str, device_key: Optional[str] = None) -> Dict[str
     out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
     low = out.lower()
     ok = res.returncode == 0 and ("connected to" in low or "already connected" in low)
-    if ok and device_key:
-        db.upsert_device(device_key, adb_endpoint=endpoint, adb_serial=endpoint)
+    if ok:
+        db.set_setting("adb_last_endpoint", endpoint)
+        if device_key:
+            db.upsert_device(device_key, adb_endpoint=endpoint, adb_serial=endpoint)
     return {
         "success": ok,
         "endpoint": endpoint,

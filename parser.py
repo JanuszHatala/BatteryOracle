@@ -62,20 +62,38 @@ STANDARD_COMPONENTS = {
     "uid 1010": "Wi-Fi Service (UID 1010)",
     "1013": "Media Server (UID 1013)",
     "uid 1013": "Media Server (UID 1013)",
+    "1019": "DRM Server (UID 1019)",
+    "uid 1019": "DRM Server (UID 1019)",
     "1021": "GPS / Location (UID 1021)",
     "uid 1021": "GPS / Location (UID 1021)",
     "1027": "NFC Service (UID 1027)",
     "uid 1027": "NFC Service (UID 1027)",
+    "1028": "External Storage (UID 1028)",
+    "uid 1028": "External Storage (UID 1028)",
+    "1036": "Log Daemon / logd (UID 1036)",
+    "uid 1036": "Log Daemon / logd (UID 1036)",
     "1037": "Audio Server (UID 1037)",
     "uid 1037": "Audio Server (UID 1037)",
     "1040": "Camera Server (UID 1040)",
     "uid 1040": "Camera Server (UID 1040)",
+    "1041": "Audio Server (UID 1041)",
+    "uid 1041": "Audio Server (UID 1041)",
     "1046": "Media Codec (UID 1046)",
     "uid 1046": "Media Codec (UID 1046)",
+    "1047": "Camera Server (UID 1047)",
+    "uid 1047": "Camera Server (UID 1047)",
     "1067": "Statsd Service (UID 1067)",
     "uid 1067": "Statsd Service (UID 1067)",
+    "1068": "Incident Daemon (UID 1068)",
+    "uid 1068": "Incident Daemon (UID 1068)",
+    "1070": "Network Tethering (UID 1070)",
+    "uid 1070": "Network Tethering (UID 1070)",
     "1073": "Network Stack (UID 1073)",
     "uid 1073": "Network Stack (UID 1073)",
+    "1082": "Credential Store (UID 1082)",
+    "uid 1082": "Credential Store (UID 1082)",
+    "1086": "UWB Service (UID 1086)",
+    "uid 1086": "UWB Service (UID 1086)",
     "2000": "Shell / ADB (UID 2000)",
     "uid 2000": "Shell / ADB (UID 2000)",
     "wifi": "Wi-Fi",
@@ -1778,6 +1796,9 @@ def summarize_rollups_in_window(
     wifi_multicast_ms = 0
     wifi_on_ms = 0
     wifi_connected_ms = 0
+    cell_off_and_wifi_on_ms = 0
+    both_radios_off_ms = 0
+    bucket_ms_len = bucket_mins * 60_000
     wifi_wakes = 0
     suspend_aborts = 0
     cell_high_tx = 0
@@ -1810,6 +1831,10 @@ def summarize_rollups_in_window(
         wifi_multicast_ms += int(b.get("wifi_multicast_ms") or 0)
         wifi_on_ms += int(b.get("wifi_on_ms") or 0)
         wifi_connected_ms += int(b.get("wifi_connected_ms") or 0)
+        b_cell_off = min(bucket_ms_len, int(b.get("cellular_off_ms") or 0))
+        b_wifi_on = min(bucket_ms_len, int(b.get("wifi_on_ms") or 0))
+        cell_off_and_wifi_on_ms += min(b_cell_off, b_wifi_on)
+        both_radios_off_ms += min(b_cell_off, max(0, bucket_ms_len - b_wifi_on))
         wifi_wakes += int(b.get("wifi_wake_count") or 0)
         suspend_aborts += int(b.get("suspend_abort_count") or 0)
         cell_high_tx += int(b.get("cell_high_tx_count") or 0)
@@ -1891,8 +1916,14 @@ def summarize_rollups_in_window(
         "wifi_multicast_pct": round(min(100.0, (wifi_multicast_ms / window_ms) * 100.0), 1),
         "wifi_on_minutes": round(wifi_on_ms / 60_000.0, 1),
         "wifi_on_pct": round(min(100.0, (wifi_on_ms / window_ms) * 100.0), 1),
+        "wifi_off_minutes": round(max(0.0, window_ms - wifi_on_ms) / 60_000.0, 1),
+        "wifi_off_pct": round(max(0.0, 100.0 - min(100.0, (wifi_on_ms / window_ms) * 100.0)), 1),
         "wifi_connected_minutes": round(wifi_connected_ms / 60_000.0, 1),
         "wifi_connected_pct": round(min(100.0, (wifi_connected_ms / window_ms) * 100.0), 1),
+        "cell_off_and_wifi_on_minutes": round(cell_off_and_wifi_on_ms / 60_000.0, 1),
+        "cell_off_and_wifi_on_pct": round(min(100.0, (cell_off_and_wifi_on_ms / window_ms) * 100.0), 1),
+        "both_radios_off_minutes": round(both_radios_off_ms / 60_000.0, 1),
+        "both_radios_off_pct": round(min(100.0, (both_radios_off_ms / window_ms) * 100.0), 1),
         "wifi_wakeups_total": wifi_wakes,
         "wifi_wakeups_per_hr": round(wifi_wakes / max(0.1, window_hrs), 1),
         "suspend_aborts_total": suspend_aborts,
@@ -2321,7 +2352,7 @@ def extract_screen_off_chart_data(summary_text, uid_map=None, structured_telemet
             if m_uid:
                 cur_uid = m_uid.group(1).strip()
                 continue
-            if cur_uid and "screen off/doze" in line:
+            if cur_uid and "(on battery, screen off/doze)" in line:
                 drain_sum = sum(float(v) for v in re.findall(r'=\s*([\d\.]+)', line))
                 if drain_sum > 0.01:
                     uid_drain[cur_uid] = uid_drain.get(cur_uid, 0.0) + drain_sum
@@ -2565,11 +2596,18 @@ def get_filtered_telemetry_for_llm(summary_text, filter_mode, kpis, timeline_act
         )
     extra_kpi_str = ("\n" + "\n".join(extra_kpi_lines)) if extra_kpi_lines else ""
 
+    battery_delta_line = (
+        f"• Battery Drop: Start {kpis.get('start_level', 0)}% -> End {kpis.get('end_level', 0)}% "
+        f"(Charging occurred inside window; cumulative discharge drop: {kpis.get('drop_pct', 0)}%, Avg Rate: {kpis.get('rate_per_hr', 0.0):.2f}%/hr — do NOT describe Start->End as a simple downward drop)"
+        if kpis.get("charging_detected")
+        else f"• Battery Drop: {kpis.get('start_level', 0)}% -> {kpis.get('end_level', 0)}% (Drop: {kpis.get('drop_pct', 0)}%, Avg Rate: {kpis.get('rate_per_hr', 0.0):.2f}%/hr)"
+    )
+
     header = f"""
 === 🎯 ACTIVE FOCUS SCOPE: {filter_label} ===
 • Window Time Range: {kpis.get('start_time', 'N/A')} -> {kpis.get('end_time', 'N/A')}
 • Duration: {kpis.get('duration_hrs', 0.0):.1f} hours
-• Battery Drop: {kpis.get('start_level', 0)}% -> {kpis.get('end_level', 0)}% (Drop: {kpis.get('drop_pct', 0)}%, Avg Rate: {kpis.get('rate_per_hr', 0.0):.2f}%/hr)
+{battery_delta_line}
 • Assessment: {kpis.get('status', 'Unknown')}{extra_kpi_str}
 
 CRITICAL INSTRUCTIONS FOR TARGETED SCOPE:
@@ -2592,35 +2630,51 @@ The user is specifically investigating battery drain for: {scope_description}.
         cap = structured_telemetry.get("capacity_mah")
         comp = structured_telemetry.get("computed_drain_mah")
         act = structured_telemetry.get("actual_drain_mah")
-        if cap:
-            sec.append(f"=== ⚡ BATTERYSTATS CUMULATIVE ENERGY (1x EXACT) ===\n• Capacity: {cap} mAh | Computed Drain: {comp} mAh | Actual Drain: {act} mAh")
+        stats_cycle = structured_telemetry.get("stats_cycle") or {}
+        comp_mah_val = float(comp or 0.0)
+        time_on_bat_ms = int(stats_cycle.get("time_on_battery_ms") or 0)
+        is_trivial_post_reset = bool(stats_cycle) and (
+            (comp_mah_val < 15.0) or (0 < time_on_bat_ms < 300_000)
+        ) and ("DATA INTEGRITY WARNING" in (timeline_activity or "") or (0 < time_on_bat_ms < 300_000))
 
-        hw_source = structured_telemetry.get("screen_off_hardware") if filter_mode in ["night", "screen_off"] else structured_telemetry.get("global_hardware")
-        hw_label = "Screen-Off/Doze Hardware Power (mAh)" if filter_mode in ["night", "screen_off"] else "Global Hardware Power (mAh)"
-        if hw_source:
-            hw_items = sorted(hw_source.items(), key=lambda x: x[1], reverse=True)
-            sec.append(f"• {hw_label}: " + ", ".join(f"{get_friendly_label(k)}: {v} mAh" for k, v in hw_items))
-
-        apps = structured_telemetry.get("apps") or []
-        if filter_mode in ["night", "screen_off"]:
-            apps_sorted = sorted(apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
+        if is_trivial_post_reset:
+            sec.append(
+                f"=== ⚠️ POST-RESET POWER TABLES OMITTED ===\n"
+                f"Android reset batterystats after charging ({stats_cycle.get('time_on_battery_str', '0s')} on battery, "
+                f"computed={comp_mah_val} mAh). Do NOT cite tiny mAh figures or recommend app restrictions from this "
+                f"post-reset fragment; base root-cause analysis strictly on Battery History Window Forensics, "
+                f"In-Window App Activity, and Kernel Wakeups."
+            )
         else:
-            apps_sorted = sorted(apps, key=lambda a: a.get("total_mah", 0), reverse=True)
+            if cap:
+                sec.append(f"=== ⚡ BATTERYSTATS CUMULATIVE ENERGY (1x EXACT) ===\n• Capacity: {cap} mAh | Computed Drain: {comp} mAh | Actual Drain: {act} mAh")
 
-        if apps_sorted:
-            sec.append("\n=== 📱 TOP APP & SYSTEM CONSUMERS (CUMULATIVE SESSION mAh) ===")
-            for a in apps_sorted[:15]:
-                pkg_part = f" [{a['package']}]" if a.get("package") and a["package"] != a["uid"] and a["package"] not in str(a["friendly"]) else ""
-                so_det = a.get("screen_off_breakdown") or {}
-                so_str = ""
-                if so_det:
-                    parts = [f"{k}={v} mAh" for k, v in so_det.items() if not k.endswith("_duration") and isinstance(v, (int, float)) and v > 0]
-                    if parts:
-                        so_str = f" | Screen-Off: {a.get('screen_off_mah', 0)} mAh ({', '.join(parts[:5])})"
-                sec.append(
-                    f"• {a['friendly']} ({a['uid']}){pkg_part}: {a['total_mah']} mAh total "
-                    f"(fg={a['fg_mah']}, bg={a['bg_mah']}, fgs={a['fgs_mah']}, cached={a['cached_mah']}){so_str}"
-                )
+            hw_source = structured_telemetry.get("screen_off_hardware") if filter_mode in ["night", "screen_off"] else structured_telemetry.get("global_hardware")
+            hw_label = "Screen-Off/Doze Hardware Power (mAh)" if filter_mode in ["night", "screen_off"] else "Global Hardware Power (mAh)"
+            if hw_source:
+                hw_items = sorted(hw_source.items(), key=lambda x: x[1], reverse=True)
+                sec.append(f"• {hw_label}: " + ", ".join(f"{get_friendly_label(k)}: {v} mAh" for k, v in hw_items))
+
+            apps = structured_telemetry.get("apps") or []
+            if filter_mode in ["night", "screen_off"]:
+                apps_sorted = sorted(apps, key=lambda a: (a.get("screen_off_mah", 0), a.get("total_mah", 0)), reverse=True)
+            else:
+                apps_sorted = sorted(apps, key=lambda a: a.get("total_mah", 0), reverse=True)
+
+            if apps_sorted:
+                sec.append("\n=== 📱 TOP APP & SYSTEM CONSUMERS (CUMULATIVE SESSION mAh) ===")
+                for a in apps_sorted[:15]:
+                    pkg_part = f" [{a['package']}]" if a.get("package") and a["package"] != a["uid"] and a["package"] not in str(a["friendly"]) else ""
+                    so_det = a.get("screen_off_breakdown") or {}
+                    so_str = ""
+                    if so_det:
+                        parts = [f"{k}={v} mAh" for k, v in so_det.items() if not k.endswith("_duration") and isinstance(v, (int, float)) and v > 0]
+                        if parts:
+                            so_str = f" | Screen-Off: {a.get('screen_off_mah', 0)} mAh ({', '.join(parts[:5])})"
+                    sec.append(
+                        f"• {a['friendly']} ({a['uid']}){pkg_part}: {a['total_mah']} mAh total "
+                        f"(fg={a['fg_mah']}, bg={a['bg_mah']}, fgs={a['fgs_mah']}, cached={a['cached_mah']}){so_str}"
+                    )
 
         wls = structured_telemetry.get("partial_wakelocks") or []
         if wls:

@@ -4,6 +4,18 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.21 - 2026-12-06
+
+### Bug Fixes & Accuracy Improvements
+- **Night & Screen-Off Drainers Chart:** Fixed a bug where charging-state background entries and post-charge reset fragments appeared as `1036` / `1041` bars on the Top Energy Drainers chart. System services (`1036`, `1041`, etc.) now resolve to clear names, charging lines are excluded, and when Android resets power counters right after charging, the chart explains why per-app totals are unavailable instead of showing misleading micro-bars.
+- **Full Discharge Curve on Night Scope:** Selecting **Night Drain** now displays the full session discharge curve with the audited night window highlighted in indigo (matching Custom Window behavior) while keeping all KPIs and forensics strictly clamped to the night hours.
+- **Accurate Airplane Mode & Wi-Fi Overlap Reporting:** Fixed a telemetry-summary bug that could falsely claim Wi-Fi stayed connected during Airplane Mode when Cellular-off and Wi-Fi-on happened in separate hours of the same window.
+- **Post-Charge Stats Reset & Charging Delta Clarity:** Omitted trivial post-reset power tables from AI prompts and clarified in-window charging deltas so One-Shot and Agent reports rely on 100%-coverage Battery History Forensics instead of 9-second post-charge fragments.
+- **Agent Auto-Scroll & Human-Readable Report Labels:** Fixed the Device Advisor thread to scroll smoothly to the bottom during live tool activity and upon report completion, and replaced opaque `R#82`-style tags with clear report labels (while showing `#ID` badges in the sidebar and workspace header).
+- **Interactive Agent & Wireless ADB Polish:** Improved Agent investigation rules to compare history and inspect live ADB before synthesizing reports, ask clarifying questions on large unexplained swings, and remember the last connected Wireless ADB endpoint for faster reconnection.
+
+---
+
 ## Version 2.0.20 - 2026-12-05
 
 ### Improvements & Fixes

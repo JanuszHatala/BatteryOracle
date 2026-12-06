@@ -203,6 +203,12 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
+                <span
+                  title={`Report ID #${report.id}`}
+                  className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800 shrink-0"
+                >
+                  #{report.id}
+                </span>
                 <h1 className="text-base font-semibold text-slate-100 leading-snug break-words">
                   {report.custom_name || report.filename}
                 </h1>
@@ -453,14 +459,20 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
           data={dischargeData}
           nightStartHour={nightStartHour}
           nightEndHour={nightEndHour}
-          customNightStart={telemetry?.night_bounds?.is_custom ? (telemetry?.night_bounds?.start || report.custom_night_start) : null}
-          customNightEnd={telemetry?.night_bounds?.is_custom ? (telemetry?.night_bounds?.end || report.custom_night_end) : null}
+          customNightStart={telemetry?.night_bounds?.start || report.custom_night_start || null}
+          customNightEnd={telemetry?.night_bounds?.end || report.custom_night_end || null}
           customWindowStart={scope === 'custom' ? (customStart || telemetry?.kpis?.start_time || null) : null}
           customWindowEnd={scope === 'custom' ? (customEnd || telemetry?.kpis?.end_time || null) : null}
           activeScope={scope}
-          hideNightShadingToggle={scope === 'night'}
         />
-        <TopConsumersChart consumers={telemetry?.components || []} />
+        <TopConsumersChart
+          consumers={telemetry?.components || []}
+          statsResetWarning={
+            telemetry?.window_forensics?.stats_reset_detected
+              ? (telemetry?.data_integrity_warning || 'Android reset batterystats power counters after charging.')
+              : null
+          }
+        />
       </div>
 
       {/* AI Diagnostic Summary Card */}
