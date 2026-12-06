@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.29] - 2026-12-06
+- **Bugreports Volume Mapping & Local-TZ Naming (`docker-compose.yml`, `adb_service.py`):** Mounted `./bugreports:/app/bugreports` (`BATTERY_ORACLE_BUGREPORTS_DIR=/app/bugreports`) so `capture_bugreport_from_device` writes and preserves `<YYYYMMDDHHMM>_bugreport.zip` (using `device_timezone` via `ZoneInfo`) directly in the project `bugreports/` folder.
+- **Live Streaming ADB Capture Job & Auto-Select (`adb_service.py`, `api_server.py`, `types/api.ts`, `client.ts`, `InteractiveInvestigationPanel.tsx`, `App.tsx`):** Added `_run_adb_bugreport_with_progress` (`subprocess.Popen` parsing `[XX%]`), `start_bugreport_capture_job` (`POST /api/v1/adb/capture-bugreport/start`), and `capture_job` status polling every 1.5s updating the Activity Log in place and awaiting `loadData()` before `setSelectedReportId(newReportId)`.
+
 ## [2.0.28] - 2026-12-06
 - **TopConsumersChart Bar List & Pie Sizing (`TopConsumersChart.tsx`):** Replaced the Recharts `BarChart` SVG axis (which dropped alternating Y-axis ticks and truncated labels) with a full-width responsive horizontal bar list showing full component names, values, and percentages on every row, and removed the `max-h-[84px]` legend cap while expanding the `PieChart` container (`outerRadius="92%"`) and using `min-h-[340px]` on the card.
 - **ADB Refresh Repeat Logging (`adb_service.py`, `test_multi_device_advisor_adb.py`):** Disabled consecutive deduplication when `log_status=True` in `get_adb_status` so every manual `Refresh` click logs a fresh entry.

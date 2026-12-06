@@ -371,6 +371,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const hadAdbConnectedRef = useRef<boolean>(false);
   const prevAdbSerialRef = useRef<string>('');
   const adbToastTimerRef = useRef<number | null>(null);
+  const handledCaptureJobIdRef = useRef<string | null>(null);
 
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
@@ -1364,19 +1365,47 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const handleCaptureAdbBugreport = async (serial?: string) => {
     setAdbBusy(true);
     setAdbAction('capture_bugreport');
-    setAdbMessage('Capturing full bugreport over Wireless/USB ADB (this usually takes 30-120 seconds)...');
+    setAdbMessage('Starting bugreport capture over ADB (0%)...');
     try {
-      const res = await api.captureAdbBugreport({ device_key: deviceKey, serial });
-      setAdbMessage(null);
+      await api.startAdbBugreportCapture({ device_key: deviceKey, serial });
       await loadAdbStatus(false);
-      onReportImported?.(res.report_id);
     } catch (err: any) {
-      setAdbMessage(`✗ ${err?.message || 'Bugreport capture failed.'}`);
-    } finally {
       setAdbBusy(false);
       setAdbAction('idle');
+      setAdbMessage(`✗ ${err?.message || 'Bugreport capture failed.'}`);
     }
   };
+
+  useEffect(() => {
+    const job = adbStatus?.capture_job;
+    if (!job) return;
+    if (job.active) {
+      setAdbBusy(true);
+      setAdbAction('capture_bugreport');
+      setAdbMessage(job.stage || `Capturing bugreport (${job.pct || 0}%)...`);
+      return;
+    }
+    if (job.job_id && job.job_id !== handledCaptureJobIdRef.current) {
+      handledCaptureJobIdRef.current = job.job_id;
+      setAdbBusy(false);
+      setAdbAction((cur) => (cur === 'capture_bugreport' ? 'idle' : cur));
+      if (job.error) {
+        setAdbMessage(`✗ ${job.error}`);
+      } else if (job.report_id) {
+        setAdbMessage(null);
+        onReportImported?.(job.report_id);
+      }
+    }
+  }, [adbStatus?.capture_job, onReportImported]);
+
+  useEffect(() => {
+    const isCapturing = Boolean(adbStatus?.capture_job?.active || adbAction === 'capture_bugreport');
+    if (!isCapturing) return;
+    const timer = window.setInterval(() => {
+      loadAdbStatus(false);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [adbStatus?.capture_job?.active, adbAction, loadAdbStatus]);
 
   // Load continuous Advisor session per deviceKey (preserving conversation across bugreports)
   useEffect(() => {

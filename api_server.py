@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.28"
+APP_VERSION = "2.0.29"
 
 
 @asynccontextmanager
@@ -2363,6 +2363,21 @@ def test_adb_connection_endpoint(req: Optional[schemas.AdbTestRequest] = None):
 def capture_adb_bugreport_endpoint(req: Optional[schemas.AdbCaptureBugreportRequest] = None):
     try:
         return adb_service.capture_bugreport_from_device(
+            device_key=req.device_key if req else None,
+            serial=req.serial if req else None,
+            custom_name=req.custom_name if req else None,
+            description=req.description if req else None,
+        )
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/capture-bugreport/start")
+def start_adb_bugreport_capture_endpoint(req: Optional[schemas.AdbCaptureBugreportRequest] = None):
+    try:
+        return adb_service.start_bugreport_capture_job(
             device_key=req.device_key if req else None,
             serial=req.serial if req else None,
             custom_name=req.custom_name if req else None,

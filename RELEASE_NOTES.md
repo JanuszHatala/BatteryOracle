@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.29 - 2026-12-06
+
+### Improvements & Fixes
+- **Save ADB Bugreport ZIPs to `bugreports/` Folder:** Mapped the project's `bugreports/` directory into the Docker container (`/app/bugreports`) so bugreports captured via Wireless/USB ADB are saved directly in `bugreports/` using your configured device timezone (`YYYYMMDDHHMM_bugreport.zip`).
+- **Live Percentage Progress in ADB Activity Log:** Added a background capture job (`POST /api/v1/adb/capture-bugreport/start`) that streams `adb bugreport` percentage progress (`0%` -> `100%` -> `Parsing & importing...`) live into the ADB Activity Log and progress bar.
+- **Automatic Sidebar Refresh on Capture Complete:** Fixed the frontend import callback so newly captured bugreports immediately appear and open in the left sidebar without requiring a manual browser refresh.
+
+---
+
 ## Version 2.0.28 - 2026-12-06
 
 ### Improvements & Fixes

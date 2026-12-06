@@ -995,6 +995,18 @@ export const api = {
       body: JSON.stringify(payload || {})
     }),
 
+  startAdbBugreportCapture: (payload?: { device_key?: string; serial?: string; custom_name?: string; description?: string }) =>
+    request<{
+      active: boolean;
+      job_id?: string | null;
+      serial?: string | null;
+      pct: number;
+      stage: string;
+    }>('/adb/capture-bugreport/start', {
+      method: 'POST',
+      body: JSON.stringify(payload || {})
+    }),
+
   getDeviceKnownPackages: (deviceKey: string) =>
     request<{
       device_key: string;

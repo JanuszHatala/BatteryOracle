@@ -4,10 +4,12 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections import deque
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from zoneinfo import ZoneInfo
 
 import agent_brain
 import bugreport_archive
@@ -16,20 +18,43 @@ import parser
 import telemetry_service
 
 _ADB_ACTIVITY_LOG: deque = deque(maxlen=40)
+_ADB_CAPTURE_LOCK = threading.Lock()
+_ADB_CAPTURE_JOB: Dict[str, Any] = {
+    "active": False,
+    "job_id": None,
+    "serial": None,
+    "filename": None,
+    "pct": 0,
+    "stage": "",
+    "report_id": None,
+    "custom_name": None,
+    "size_mb": None,
+    "saved_path": None,
+    "error": None,
+}
 
 
-def _record_adb_log(command: str, ok: bool, summary: str, dedupe_consecutive: bool = False) -> None:
+def _bugreports_dir() -> str:
+    env_dir = (os.environ.get("BATTERY_ORACLE_BUGREPORTS_DIR") or "").strip()
+    target = env_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), "bugreports")
+    os.makedirs(target, exist_ok=True)
+    return target
+
+
+def _record_adb_log(command: str, ok: bool, summary: str, dedupe_consecutive: bool = False) -> Dict[str, Any]:
     clean_summary = (summary or "").strip()[:220]
     if dedupe_consecutive and _ADB_ACTIVITY_LOG:
         last = _ADB_ACTIVITY_LOG[-1]
         if last.get("command") == command and last.get("summary") == clean_summary and last.get("ok") == bool(ok):
-            return
-    _ADB_ACTIVITY_LOG.append({
+            return last
+    entry = {
         "ts": datetime.now().strftime("%H:%M:%S"),
         "command": command,
         "ok": bool(ok),
         "summary": clean_summary,
-    })
+    }
+    _ADB_ACTIVITY_LOG.append(entry)
+    return entry
 
 
 def clear_adb_logs() -> None:
@@ -119,6 +144,78 @@ def _run_adb_raw(args: List[str], timeout: int = 15) -> subprocess.CompletedProc
     )
 
 
+_ORIG_RUN_ADB_RAW = _run_adb_raw
+
+
+def _run_adb_bugreport_with_progress(
+    target_serial: str,
+    target_base: str,
+    on_progress: Optional[Callable[[int, str], None]] = None,
+    timeout: int = 300,
+) -> Tuple[int, str]:
+    adb_bin = _find_adb_binary()
+    if not adb_bin:
+        raise RuntimeError("ADB binary is not installed or not found on PATH.")
+    proc = subprocess.Popen(
+        [adb_bin, "-s", target_serial, "bugreport", target_base],
+        shell=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+        env=_adb_env(),
+    )
+    pct_re = re.compile(r"\[\s*(\d{1,3})%\]")
+    lines_tail: deque = deque(maxlen=25)
+    buf = b""
+    last_pct = -1
+    deadline = time.monotonic() + timeout
+
+    try:
+        assert proc.stdout is not None
+        while True:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise RuntimeError(f"adb bugreport timed out after {timeout}s.")
+            chunk = proc.stdout.read(256)
+            if not chunk:
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+                continue
+            buf += chunk
+            parts = re.split(rb"[\r\n]+", buf)
+            buf = parts[-1]
+            for raw_line in parts[:-1]:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                lines_tail.append(line)
+                m = pct_re.search(line)
+                if m:
+                    pct = max(0, min(100, int(m.group(1))))
+                    if pct != last_pct:
+                        last_pct = pct
+                        if on_progress:
+                            on_progress(pct, line)
+        if buf:
+            line = buf.decode("utf-8", errors="replace").strip()
+            if line:
+                lines_tail.append(line)
+                m = pct_re.search(line)
+                if m:
+                    pct = max(0, min(100, int(m.group(1))))
+                    if pct != last_pct and on_progress:
+                        on_progress(pct, line)
+        rc = proc.wait(timeout=10)
+    finally:
+        if proc.stdout:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+    return rc, "\n".join(lines_tail)
+
+
 def get_adb_status(ping: bool = False, log_status: bool = False) -> Dict[str, Any]:
     adb_bin = _find_adb_binary()
     if not adb_bin:
@@ -205,6 +302,9 @@ def get_adb_status(ping: bool = False, log_status: bool = False) -> Dict[str, An
         else:
             _record_adb_log("adb devices -l", False, "No ADB devices connected", dedupe_consecutive=False)
 
+    with _ADB_CAPTURE_LOCK:
+        job_snapshot = dict(_ADB_CAPTURE_JOB)
+
     return {
         "available": True,
         "adb_path": adb_bin,
@@ -212,6 +312,7 @@ def get_adb_status(ping: bool = False, log_status: bool = False) -> Dict[str, An
         "devices": devices,
         "last_endpoint": db.get_setting("adb_last_endpoint", "") or "",
         "logs": list(_ADB_ACTIVITY_LOG),
+        "capture_job": job_snapshot,
         "error": None,
     }
 
@@ -557,28 +658,68 @@ def capture_bugreport_from_device(
     serial: Optional[str] = None,
     custom_name: Optional[str] = None,
     description: Optional[str] = None,
+    on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Capture a full Android bugreport zip over ADB and import it directly into BatteryOracle."""
     target_serial, err = resolve_target_serial(device_key=device_key, explicit_serial=serial)
     if err or not target_serial:
         raise RuntimeError(err or "No connected ADB device.")
 
-    ts_tag = datetime.now().strftime("%Y%m%d%H%M")
+    effective_tz = db.get_setting("device_timezone", "Europe/Warsaw")
+    try:
+        now_local = datetime.now(ZoneInfo(effective_tz))
+    except Exception:
+        now_local = datetime.now()
+    ts_tag = now_local.strftime("%Y%m%d%H%M")
     filename = f"{ts_tag}_bugreport.zip"
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        base_target = os.path.join(tmpdir, f"{ts_tag}_bugreport")
-        res = _run_adb_raw(["-s", target_serial, "bugreport", base_target], timeout=240)
+    log_entry = _record_adb_log(
+        f"adb -s {target_serial} bugreport {filename}",
+        True,
+        "Capturing bugreport (0%)...",
+    )
+
+    def _emit_progress(pct: int, stage_text: str) -> None:
+        log_entry["ts"] = datetime.now().strftime("%H:%M:%S")
+        log_entry["summary"] = stage_text[:220]
+        if on_progress:
+            on_progress(pct, stage_text)
+
+    try:
+        out_dir = _bugreports_dir()
+    except Exception:
+        out_dir = tempfile.mkdtemp()
+
+    base_target = os.path.join(out_dir, f"{ts_tag}_bugreport")
+    try:
+        if _run_adb_raw is not _ORIG_RUN_ADB_RAW:
+            res = _run_adb_raw(["-s", target_serial, "bugreport", base_target], timeout=300)
+            rc = res.returncode
+            out_msg = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+        else:
+            rc, out_msg = _run_adb_bugreport_with_progress(
+                target_serial,
+                base_target,
+                on_progress=lambda pct, _line: _emit_progress(pct, f"Capturing bugreport: {pct}%..."),
+                timeout=300,
+            )
+
         zip_path = f"{base_target}.zip"
         if not os.path.isfile(zip_path) and os.path.isfile(base_target):
             zip_path = base_target
-        if res.returncode != 0 or not os.path.isfile(zip_path) or os.path.getsize(zip_path) == 0:
-            err_msg = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
-            raise RuntimeError(err_msg or "adb bugreport did not produce a valid archive.")
+        if rc != 0 or not os.path.isfile(zip_path) or os.path.getsize(zip_path) == 0:
+            raise RuntimeError(out_msg or "adb bugreport did not produce a valid archive.")
         with open(zip_path, "rb") as fh:
             content = fh.read()
+    except Exception as exc:
+        log_entry["ts"] = datetime.now().strftime("%H:%M:%S")
+        log_entry["ok"] = False
+        log_entry["summary"] = str(exc)[:220]
+        raise
 
-    effective_tz = db.get_setting("device_timezone", "Europe/Warsaw")
+    size_mb = round(len(content) / (1024 * 1024), 2)
+    _emit_progress(100, f"Parsing & importing {filename} ({size_mb} MB)...")
+
     processed = telemetry_service.process_bugreport_upload(
         filename=filename,
         file_bytes=content,
@@ -596,14 +737,16 @@ def capture_bugreport_from_device(
                 bugreport_archive.prune_device_archives(dk_ex)
             except Exception:
                 pass
+        _emit_progress(100, f"Matched existing #{existing['id']} ({size_mb} MB) -> {os.path.basename(zip_path)}")
         return {
             "success": True,
             "duplicate": True,
             "report_id": existing["id"],
             "filename": existing["filename"],
             "custom_name": existing.get("custom_name") or existing["filename"],
-            "size_mb": round(len(content) / (1024 * 1024), 2),
+            "size_mb": size_mb,
             "serial": target_serial,
+            "saved_path": zip_path,
         }
 
     dev_key = (device_key or "").strip() or agent_brain.normalize_device_key(processed["device_info"])
@@ -636,20 +779,89 @@ def capture_bugreport_from_device(
     except Exception:
         pass
 
-    _record_adb_log(
-        f"adb -s {target_serial} bugreport {filename}",
-        True,
-        f"Imported #{report_id} ({round(len(content) / (1024 * 1024), 2)} MB)",
-    )
+    _emit_progress(100, f"Imported #{report_id} ({size_mb} MB) -> {os.path.basename(zip_path)}")
     return {
         "success": True,
         "duplicate": False,
         "report_id": report_id,
         "filename": processed["filename"],
         "custom_name": resolved_name,
-        "size_mb": round(len(content) / (1024 * 1024), 2),
+        "size_mb": size_mb,
         "serial": target_serial,
+        "saved_path": zip_path,
     }
+
+
+def start_bugreport_capture_job(
+    device_key: Optional[str] = None,
+    serial: Optional[str] = None,
+    custom_name: Optional[str] = None,
+    description: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Start an asynchronous ADB bugreport capture job with live percentage progress."""
+    target_serial, err = resolve_target_serial(device_key=device_key, explicit_serial=serial)
+    if err or not target_serial:
+        raise RuntimeError(err or "No connected ADB device.")
+
+    with _ADB_CAPTURE_LOCK:
+        if _ADB_CAPTURE_JOB.get("active"):
+            return dict(_ADB_CAPTURE_JOB)
+        job_id = f"cap-{int(time.time() * 1000)}"
+        _ADB_CAPTURE_JOB.update({
+            "active": True,
+            "job_id": job_id,
+            "serial": target_serial,
+            "filename": None,
+            "pct": 0,
+            "stage": "Starting bugreport capture (0%)...",
+            "report_id": None,
+            "custom_name": None,
+            "size_mb": None,
+            "saved_path": None,
+            "error": None,
+        })
+        snapshot = dict(_ADB_CAPTURE_JOB)
+
+    def _runner() -> None:
+        def _on_prog(pct: int, stage_text: str) -> None:
+            with _ADB_CAPTURE_LOCK:
+                if _ADB_CAPTURE_JOB.get("job_id") == job_id:
+                    _ADB_CAPTURE_JOB["pct"] = pct
+                    _ADB_CAPTURE_JOB["stage"] = stage_text
+
+        try:
+            res = capture_bugreport_from_device(
+                device_key=device_key,
+                serial=target_serial,
+                custom_name=custom_name,
+                description=description,
+                on_progress=_on_prog,
+            )
+            with _ADB_CAPTURE_LOCK:
+                if _ADB_CAPTURE_JOB.get("job_id") == job_id:
+                    _ADB_CAPTURE_JOB.update({
+                        "active": False,
+                        "pct": 100,
+                        "stage": f"Imported #{res['report_id']} ({res['size_mb']} MB)",
+                        "filename": res.get("filename"),
+                        "report_id": res.get("report_id"),
+                        "custom_name": res.get("custom_name"),
+                        "size_mb": res.get("size_mb"),
+                        "saved_path": res.get("saved_path"),
+                        "error": None,
+                    })
+        except Exception as exc:
+            with _ADB_CAPTURE_LOCK:
+                if _ADB_CAPTURE_JOB.get("job_id") == job_id:
+                    _ADB_CAPTURE_JOB.update({
+                        "active": False,
+                        "error": str(exc),
+                        "stage": f"Failed: {exc}",
+                    })
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+    return snapshot
 
 
 def capture_live_device_profile(

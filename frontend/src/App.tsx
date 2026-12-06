@@ -463,9 +463,9 @@ function AppContent({
                       chatEnterMode={settings?.chat_enter_mode || 'newline'}
                       onChangeEnterMode={handleChangeEnterMode}
                       onInspectBrain={handleInspectBrain}
-                      onReportImported={(newReportId) => {
+                      onReportImported={async (newReportId) => {
+                        await loadData();
                         setSelectedReportId(newReportId);
-                        loadData();
                       }}
                       onCompleted={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
@@ -526,9 +526,9 @@ function AppContent({
                       chatEnterMode={settings?.chat_enter_mode || 'newline'}
                       onChangeEnterMode={handleChangeEnterMode}
                       onInspectBrain={handleInspectBrain}
-                      onReportImported={(newReportId) => {
+                      onReportImported={async (newReportId) => {
+                        await loadData();
                         setSelectedReportId(newReportId);
-                        loadData();
                       }}
                       onCompleted={() => {
                         if (selectedReportId) loadReportDetail(selectedReportId, true);
@@ -584,9 +584,9 @@ function AppContent({
                     chatEnterMode={settings?.chat_enter_mode || 'newline'}
                     onChangeEnterMode={handleChangeEnterMode}
                     onInspectBrain={handleInspectBrain}
-                    onReportImported={(newReportId) => {
+                    onReportImported={async (newReportId) => {
+                      await loadData();
                       setSelectedReportId(newReportId);
-                      loadData();
                     }}
                     onCompleted={() => {
                       if (selectedReportId) loadReportDetail(selectedReportId, true);

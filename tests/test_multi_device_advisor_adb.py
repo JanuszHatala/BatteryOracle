@@ -307,7 +307,7 @@ def test_api_rename_artifact_title(isolated_env):
     assert res_missing.status_code == 404
 
 
-def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_env, monkeypatch):
+def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_env, monkeypatch, tmp_path):
     import telemetry_service
     import types
     import zipfile
@@ -405,10 +405,13 @@ def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_e
             "reasoning_trace": "Captured",
         },
     )
+    monkeypatch.setenv("BATTERY_ORACLE_BUGREPORTS_DIR", str(tmp_path / "bugreports"))
     res_cap = client.post("/api/v1/adb/capture-bugreport", json={"device_key": "Google Blazer"})
     assert res_cap.status_code == 200
     assert res_cap.json()["success"] is True
     assert res_cap.json()["report_id"] > 0
+    assert res_cap.json().get("saved_path", "").startswith(str(tmp_path / "bugreports"))
+    assert os.path.isfile(res_cap.json()["saved_path"])
 
 
 def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, monkeypatch):
@@ -449,6 +452,7 @@ def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, 
     assert "Connected:" in st_logged["logs"][0]["summary"]
     st_logged_2 = adb_service.get_adb_status(ping=False, log_status=True)
     assert len(st_logged_2["logs"]) == 2
+    assert "capture_job" in st_logged_2
     adb_service.clear_adb_logs()
 
 

@@ -7,12 +7,14 @@ services:
       - "8088:8088"
     environment:
       - BATTERY_ORACLE_DB_PATH=/app/data/battery_oracle.db
+      - BATTERY_ORACLE_BUGREPORTS_DIR=/app/bugreports
       - ANDROID_USER_HOME=/app/data/adb
       - GEMINI_API_KEY=
       - OPENROUTER_API_KEY=
       - OPENAI_API_KEY=
     volumes:
       - ./data:/app/data
+      - ./bugreports:/app/bugreports
     # Wireless ADB works over the LAN from the container; for USB passthrough add:
     # devices:
     #   - /dev/bus/usb:/dev/bus/usb

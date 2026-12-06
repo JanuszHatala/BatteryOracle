@@ -631,6 +631,20 @@ export interface AdbDeviceInfo {
   is_wireless: boolean;
 }
 
+export interface AdbCaptureJob {
+  active: boolean;
+  job_id?: string | null;
+  serial?: string | null;
+  filename?: string | null;
+  pct: number;
+  stage: string;
+  report_id?: number | null;
+  custom_name?: string | null;
+  size_mb?: number | null;
+  saved_path?: string | null;
+  error?: string | null;
+}
+
 export interface AdbStatus {
   available: boolean;
   adb_path?: string | null;
@@ -638,5 +652,6 @@ export interface AdbStatus {
   devices: AdbDeviceInfo[];
   last_endpoint?: string | null;
   logs?: Array<{ ts: string; command: string; ok: boolean; summary: string }>;
+  capture_job?: AdbCaptureJob | null;
   error?: string | null;
 }
