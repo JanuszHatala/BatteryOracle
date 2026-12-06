@@ -354,7 +354,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [adbPairCode, setAdbPairCode] = useState('');
   const [adbConnectEndpoint, setAdbConnectEndpoint] = useState('');
   const [adbBusy, setAdbBusy] = useState(false);
+  const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport'>('idle');
   const [adbMessage, setAdbMessage] = useState<string | null>(null);
+  const [adbToast, setAdbToast] = useState<{ kind: 'connected' | 'restored' | 'lost'; text: string } | null>(null);
+  const prevAdbConnectedRef = useRef<boolean | null>(null);
+  const hadAdbConnectedRef = useRef<boolean>(false);
+  const prevAdbSerialRef = useRef<string>('');
+  const adbToastTimerRef = useRef<number | null>(null);
 
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
   const [canvasArtifact, setCanvasArtifact] = useState<ReportArtifact | null>(null);
@@ -550,7 +556,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const mapRawTraceToSteps = (rawTrace: Array<Record<string, any>>, idPrefix: string): InvestigationStep[] => {
     return (rawTrace || [])
-      .filter((t) => t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step' || t.type === 'brain_update')
+      .filter((t) => !t.dedup && (t.type === 'tool_result' || t.type === 'compacted' || t.type === 'reasoning_step' || t.type === 'brain_update'))
       .map((t, i) => {
         if (t.type === 'brain_update') {
           const catLabel = BRAIN_CATEGORY_LABELS[t.category] || String(t.category || 'memory').replace(/_/g, ' ');
@@ -989,21 +995,75 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const deviceKey = (propDeviceKey || '').trim() || (deviceInfo || '').split('|')[0].trim().replace(/\//g, '-') || 'Android Device';
 
-  const loadAdbStatus = useCallback(async () => {
+  const showAdbToast = useCallback((kind: 'connected' | 'restored' | 'lost', text: string) => {
+    setAdbToast({ kind, text });
+    if (adbToastTimerRef.current) {
+      window.clearTimeout(adbToastTimerRef.current);
+    }
+    adbToastTimerRef.current = window.setTimeout(() => {
+      setAdbToast(null);
+    }, 5000);
+  }, []);
+
+  const loadAdbStatus = useCallback(async (ping = false) => {
+    if (ping) {
+      setAdbAction((cur) => (cur === 'idle' ? 'refresh' : cur));
+    }
     try {
-      const st = await api.getAdbStatus();
+      const st = await api.getAdbStatus(ping);
       setAdbStatus(st);
       if (st?.last_endpoint) {
         setAdbConnectEndpoint((prev) => prev || st.last_endpoint || '');
       }
     } catch {
       // ignore non-fatal ADB probe error
+    } finally {
+      if (ping) {
+        setAdbAction((cur) => (cur === 'refresh' ? 'idle' : cur));
+      }
     }
   }, []);
 
   useEffect(() => {
-    loadAdbStatus();
+    loadAdbStatus(false);
   }, [loadAdbStatus, activePanel]);
+
+  useEffect(() => {
+    if (!adbStatus) return;
+    const online = (adbStatus.devices || []).filter((d) => d.state === 'device');
+    const isConnectedNow = online.length > 0;
+    const primarySerial = online[0]?.serial || '';
+
+    if (prevAdbConnectedRef.current !== null && prevAdbConnectedRef.current !== isConnectedNow) {
+      if (isConnectedNow) {
+        showAdbToast(
+          hadAdbConnectedRef.current ? 'restored' : 'connected',
+          hadAdbConnectedRef.current
+            ? `ADB connection restored (${primarySerial})`
+            : `ADB connected (${primarySerial})`
+        );
+      } else {
+        const lostLabel = prevAdbSerialRef.current || 'device';
+        showAdbToast('lost', `ADB connection lost (${lostLabel}) - reconnect in ADB panel`);
+      }
+    }
+    if (isConnectedNow) {
+      hadAdbConnectedRef.current = true;
+      prevAdbSerialRef.current = primarySerial;
+    }
+    prevAdbConnectedRef.current = isConnectedNow;
+  }, [adbStatus, showAdbToast]);
+
+  useEffect(() => {
+    const isCurrentlyConnected = (adbStatus?.devices || []).some((d) => d.state === 'device');
+    if (!isCurrentlyConnected && !hadAdbConnectedRef.current) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !adbBusy) {
+        loadAdbStatus(true);
+      }
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [adbStatus, adbBusy, loadAdbStatus]);
 
   const handleAdvisorAction = async (opts: {
     message?: string;
@@ -1127,7 +1187,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     e.preventDefault();
     if (!adbPairEndpoint.trim() || !adbPairCode.trim()) return;
     setAdbBusy(true);
-    setAdbMessage(null);
+    setAdbAction('pair');
+    setAdbMessage('Pairing with Wireless Debugging endpoint...');
     try {
       const ep = adbPairEndpoint.trim();
       const res = await api.pairAdbDevice(ep, adbPairCode.trim());
@@ -1147,6 +1208,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(err?.message || 'Pairing failed');
     } finally {
       setAdbBusy(false);
+      setAdbAction('idle');
     }
   };
 
@@ -1154,7 +1216,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     e.preventDefault();
     if (!adbConnectEndpoint.trim()) return;
     setAdbBusy(true);
-    setAdbMessage(null);
+    setAdbAction('connect');
+    setAdbMessage(`Connecting to ${adbConnectEndpoint.trim()}...`);
     try {
       const res = await api.connectAdbDevice(adbConnectEndpoint.trim(), deviceKey);
       setAdbMessage(res.output);
@@ -1163,11 +1226,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(err?.message || 'Connection failed');
     } finally {
       setAdbBusy(false);
+      setAdbAction('idle');
     }
   };
 
   const handleAdbDisconnect = async (endpoint?: string) => {
     setAdbBusy(true);
+    setAdbAction('disconnect');
     try {
       const res = await api.disconnectAdbDevice(endpoint);
       setAdbMessage(res.output);
@@ -1176,25 +1241,29 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(err?.message || 'Disconnect failed');
     } finally {
       setAdbBusy(false);
+      setAdbAction('idle');
     }
   };
 
   const handleCaptureLiveProfile = async () => {
     setAdbBusy(true);
-    setAdbMessage(null);
+    setAdbAction('capture_profile');
+    setAdbMessage('Capturing live device profile over ADB (Settings, AppOps, Doze, Packages)... (~5-15s)');
     try {
       const prof = await api.captureLiveAdbProfile({ device_key: deviceKey });
-      setAdbMessage(`Captured live profile "${prof.profile_name}" (ID #${prof.id}).`);
+      setAdbMessage(`✓ Captured live profile "${prof.profile_name}" (ID #${prof.id}). View it under Profiles -> Device Profile & Audit.`);
     } catch (err: any) {
-      setAdbMessage(err?.message || 'Capture failed');
+      setAdbMessage(`✗ ${err?.message || 'Capture failed'}`);
     } finally {
       setAdbBusy(false);
+      setAdbAction('idle');
     }
   };
 
   const handleTestAdbConnection = async (serial?: string) => {
     setAdbBusy(true);
-    setAdbMessage(null);
+    setAdbAction('test');
+    setAdbMessage('Testing live ADB connectivity (model, Android version, battery, latency)...');
     try {
       const res = await api.testAdbConnection({ device_key: deviceKey, serial });
       setAdbMessage(res.success ? `✓ ${res.message || 'ADB connection verified.'}` : `✗ ${res.error || 'ADB test failed.'}`);
@@ -1202,12 +1271,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(`✗ ${err?.message || 'ADB test failed.'}`);
     } finally {
       setAdbBusy(false);
+      setAdbAction('idle');
     }
   };
 
   const handleCaptureAdbBugreport = async (serial?: string) => {
     setAdbBusy(true);
-    setAdbMessage('Capturing full bugreport over Wireless/USB ADB (this usually takes 30–120 seconds)...');
+    setAdbAction('capture_bugreport');
+    setAdbMessage('Capturing full bugreport over Wireless/USB ADB (this usually takes 30-120 seconds)...');
     try {
       const res = await api.captureAdbBugreport({ device_key: deviceKey, serial });
       setAdbMessage(
@@ -1218,6 +1289,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setAdbMessage(`✗ ${err?.message || 'Bugreport capture failed.'}`);
     } finally {
       setAdbBusy(false);
+      setAdbAction('idle');
     }
   };
 
@@ -1737,6 +1809,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   return (
     <div className="@container h-full flex flex-col overflow-hidden rounded-xl border border-indigo-500/30 bg-slate-950/80 p-2.5 @[420px]:p-3 space-y-2.5">
+      {adbToast && (
+        <div
+          className={`fixed top-16 right-4 z-50 flex items-center gap-2 px-3.5 py-2 rounded-lg border shadow-xl text-xs font-medium backdrop-blur-md transition-all ${
+            adbToast.kind === 'lost'
+              ? 'bg-rose-950/90 border-rose-500/50 text-rose-200'
+              : 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
+          }`}
+        >
+          <Usb className={`w-3.5 h-3.5 shrink-0 ${adbToast.kind === 'lost' ? 'text-rose-400' : 'text-emerald-400'}`} />
+          <span>{adbToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setAdbToast(null)}
+            className="ml-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+            title="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       {/* Slim Single-Row Header */}
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex items-center gap-1.5 @[400px]:gap-2 min-w-0">
@@ -3014,8 +3106,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Button variant="outline" size="sm" onClick={loadAdbStatus} disabled={adbBusy}>
-                    <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy ? 'animate-spin' : ''}`} />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => loadAdbStatus(true)}
+                    disabled={adbBusy}
+                    title="Re-scan ADB server and ping connected devices"
+                  >
+                    <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy || adbAction === 'refresh' ? 'animate-spin' : ''}`} />
                     Refresh
                   </Button>
                   <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">
@@ -3052,7 +3150,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                                   disabled={adbBusy}
                                   title="Verify live ADB shell connectivity, battery level, and latency"
                                 >
-                                  Test
+                                  {adbAction === 'test' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                  {adbAction === 'test' ? 'Testing...' : 'Test'}
                                 </Button>
                                 <Button
                                   variant="outline"
@@ -3061,7 +3160,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                                   disabled={adbBusy}
                                   title="Capture live Settings, AppOps, and Doze config into Device Profiles"
                                 >
-                                  Capture Profile
+                                  {adbAction === 'capture_profile' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                  {adbAction === 'capture_profile' ? 'Capturing Profile...' : 'Capture Profile'}
                                 </Button>
                                 <Button
                                   variant="primary"
@@ -3070,7 +3170,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                                   disabled={adbBusy}
                                   title="Capture full Android bugreport zip over Wireless/USB ADB and import it"
                                 >
-                                  Capture Bugreport
+                                  {adbAction === 'capture_bugreport' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                  {adbAction === 'capture_bugreport' ? 'Capturing Bugreport...' : 'Capture Bugreport'}
                                 </Button>
                               </>
                             )}
@@ -3104,7 +3205,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                           className="w-24 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
                         />
                         <Button type="submit" variant="outline" size="sm" disabled={adbBusy || !adbPairEndpoint.trim() || !adbPairCode.trim()}>
-                          Pair
+                          {adbAction === 'pair' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                          {adbAction === 'pair' ? 'Pairing...' : 'Pair'}
                         </Button>
                       </div>
                     </form>
@@ -3120,7 +3222,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                           className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100"
                         />
                         <Button type="submit" variant="primary" size="sm" disabled={adbBusy || !adbConnectEndpoint.trim()}>
-                          Connect
+                          {adbAction === 'connect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                          {adbAction === 'connect' ? 'Connecting...' : 'Connect'}
                         </Button>
                       </div>
                     </form>

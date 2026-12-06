@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.23] - 2026-12-06
+- **ADB Ping Probe, Progress Indicators & Status Toasts (`adb_service.py`, `api_server.py`, `client.ts`, `InteractiveInvestigationPanel.tsx`):** Added `ping=True` (`adb -s <serial> get-state`) to `GET /api/v1/adb/status` to detect dropped wireless TCP sockets, added per-action spinners/status messages (`adbAction`) on ADB buttons, and added a 30s visibility-aware ping monitor with connected/restored/lost toasts.
+- **Persistent Custom Time Window (`ReportWorkspace.tsx`):** Saved per-report `customStart`/`customEnd` bounds in `localStorage` (`battery_oracle_custom_window_<id>`).
+- **Agent Tool-Dedup UI Cleanup (`agent_service.py`, `InteractiveInvestigationPanel.tsx`):** Tagged deduped trace entries with `"dedup": True` and filtered them out of `mapRawTraceToSteps`.
+
 ## [2.0.22] - 2026-12-06
 - **Live/Wireless ADB Test & Bugreport Capture (`adb_service.py`, `schemas.py`, `api_server.py`, `client.ts`, `InteractiveInvestigationPanel.tsx`, `App.tsx`):** Added `test_device_connection` (`POST /api/v1/adb/test`) and `capture_bugreport_from_device` (`POST /api/v1/adb/capture-bugreport`) with auto-import + sidebar selection, fixed ADB toolbar/header status colors so disconnected state is neutral slate, and pre-filled host IP + Step 2 guidance after Wireless Pairing.
 - **Device Profile Protected Apps Whitelist (`api_server.py`, `client.ts`, `AgentBrainPanel.tsx`):** Added `GET /api/v1/devices/{device_key}/known-packages` aggregating unique packages from device reports and profiles, and added a searchable Protected / Whitelisted Apps card in `AgentBrainPanel.tsx` managing pinned `monitoring_rule` entries.

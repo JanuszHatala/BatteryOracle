@@ -410,3 +410,30 @@ def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_e
     assert res_cap.json()["success"] is True
     assert res_cap.json()["report_id"] > 0
 
+
+def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, monkeypatch):
+    import types
+
+    monkeypatch.setattr(adb_service, "_find_adb_binary", lambda: "/usr/bin/adb")
+
+    def fake_raw(args, timeout=15):
+        if args == ["version"]:
+            return types.SimpleNamespace(returncode=0, stdout="Android Debug Bridge version 1.0.41\n", stderr="")
+        if args == ["devices", "-l"]:
+            return types.SimpleNamespace(
+                returncode=0,
+                stdout="List of devices attached\n192.168.2.124:39381    device product:blazer model:Pixel_10_Pro device:blazer transport_id:2\n",
+                stderr="",
+            )
+        if "get-state" in args:
+            return types.SimpleNamespace(returncode=1, stdout="", stderr="error: device offline")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb_service, "_run_adb_raw", fake_raw)
+    st_no_ping = adb_service.get_adb_status(ping=False)
+    assert st_no_ping["devices"][0]["state"] == "device"
+
+    st_ping = adb_service.get_adb_status(ping=True)
+    assert st_ping["devices"][0]["state"] == "offline"
+
+

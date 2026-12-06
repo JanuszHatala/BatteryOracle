@@ -98,7 +98,7 @@ def _run_adb_raw(args: List[str], timeout: int = 15) -> subprocess.CompletedProc
     )
 
 
-def get_adb_status() -> Dict[str, Any]:
+def get_adb_status(ping: bool = False) -> Dict[str, Any]:
     adb_bin = _find_adb_binary()
     if not adb_bin:
         return {
@@ -150,6 +150,15 @@ def get_adb_status() -> Dict[str, Any]:
                     "transport_id": kv.get("transport_id", ""),
                     "is_wireless": ":" in serial,
                 })
+        if ping and devices:
+            for d in devices:
+                if d.get("state") == "device":
+                    try:
+                        ping_res = _run_adb_raw(["-s", d["serial"], "get-state"], timeout=3)
+                        if ping_res.returncode != 0 or (ping_res.stdout or "").strip() != "device":
+                            d["state"] = "offline"
+                    except Exception:
+                        d["state"] = "offline"
     except Exception as e:
         return {
             "available": True,

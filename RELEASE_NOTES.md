@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.23 - 2026-12-06
+
+### Improvements & Fixes
+- **Live ADB Progress & Connection Monitoring:** Added loading spinners and clear in-progress messages when running **Test**, **Capture Profile**, **Capture Bugreport**, **Pair**, or **Connect** in the ADB panel. Added automatic 30-second live connection health checks with toast notifications when an ADB connection is established, lost, or restored.
+- **Persistent Custom Time Window:** Saved your selected **Custom Window** start/end bounds per report in the browser so switching tabs or refreshing no longer resets it back to the full timeline.
+- **Cleaner Agent Activity:** Hid internal duplicate-call guard entries from the Agent Activity accordion so repeated checks don't clutter the step list.
+
+---
+
 ## Version 2.0.22 - 2026-12-06
 
 ### New Features & Improvements

@@ -73,8 +73,19 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [artifacts, setArtifacts] = useState<ReportArtifact[]>([]);
 
-  // Reset custom window state when switching reports
+  // Restore custom window state per report from localStorage (if saved)
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`battery_oracle_custom_window_${report.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setCustomStart(parsed?.start || undefined);
+        setCustomEnd(parsed?.end || undefined);
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
     setCustomStart(undefined);
     setCustomEnd(undefined);
   }, [report.id]);
@@ -129,6 +140,14 @@ export const ReportWorkspace: React.FC<ReportWorkspaceProps> = ({
   const handleApplyCustomWindow = (startIso: string, endIso: string) => {
     setCustomStart(startIso);
     setCustomEnd(endIso);
+    try {
+      localStorage.setItem(
+        `battery_oracle_custom_window_${report.id}`,
+        JSON.stringify({ start: startIso, end: endIso })
+      );
+    } catch {
+      // ignore storage errors
+    }
     fetchTelemetry('custom', startIso, endIso);
   };
 

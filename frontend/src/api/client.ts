@@ -928,7 +928,7 @@ export const api = {
       method: 'DELETE'
     }),
 
-  getAdbStatus: () => request<AdbStatus>('/adb/status'),
+  getAdbStatus: (ping = false) => request<AdbStatus>(ping ? '/adb/status?ping=true' : '/adb/status'),
 
   pairAdbDevice: (host_port: string, pairing_code: string) =>
     request<{ success: boolean; endpoint: string; output: string }>('/adb/pair', {

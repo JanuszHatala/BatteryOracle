@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.22"
+APP_VERSION = "2.0.23"
 
 
 @asynccontextmanager
@@ -2291,8 +2291,8 @@ def get_device_known_packages(device_key: str):
 
 
 @app.get("/api/v1/adb/status")
-def get_adb_status_endpoint():
-    return adb_service.get_adb_status()
+def get_adb_status_endpoint(ping: bool = False):
+    return adb_service.get_adb_status(ping=ping)
 
 
 @app.post("/api/v1/adb/pair")

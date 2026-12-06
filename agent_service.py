@@ -1214,7 +1214,7 @@ def _run_agent_loop_stream(
                     f"[Dedup] '{t_name}' with equivalent or broader data was already fetched earlier in this turn. "
                     "Use the existing results in context and output 'reply_user', 'ask_user', or 'synthesize_report' now."
                 )
-                trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": dedup_out, "compacted": False})
+                trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": dedup_out, "compacted": False, "dedup": True})
                 db.update_agent_session(session_id, trace=trace)
                 tool_calls_this_turn += 1
                 continue
