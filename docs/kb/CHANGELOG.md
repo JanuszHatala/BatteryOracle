@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.31] - 2026-12-06
+- **Direct `bugreportz -p` + `adb pull` Progress Pipeline (`adb_service.py`, `test_multi_device_advisor_adb.py`):** Updated `capture_bugreport_from_device` to run `adb shell bugreportz -p` (parsing `PROGRESS:cur/max` for `0%-95%`) and `adb pull` (`95%-99%`) with remote `rm -f` cleanup and legacy `adb bugreport` fallback, fixing `adb 34.0.5-debian` silently hiding progress until completion.
+
 ## [2.0.30] - 2026-12-06
 - **PTY-Backed ADB Bugreport Progress Streaming (`adb_service.py`, `InteractiveInvestigationPanel.tsx`, `test_multi_device_advisor_adb.py`):** Switched `_run_adb_bugreport_with_progress` from `subprocess.PIPE` (`read(256)`) to `pty.openpty()` + `select.select` + `os.read(master_fd, 4096)` with ANSI stripping so `adb bugreport` emits live `[XX%]` progress immediately without stdio buffering, and guarded frontend completion handling with `sawActiveCaptureJobRef`.
 

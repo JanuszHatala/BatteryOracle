@@ -486,4 +486,24 @@ def test_adb_bugreport_pty_progress_streaming(monkeypatch, tmp_path):
     assert rc == 0
     assert seen == [5, 42, 100]
 
+    # Also verify `bugreportz -p` PROGRESS:cur/max parsing
+    fake_bz = tmp_path / "fake_bz.py"
+    fake_bz.write_text(
+        "import sys\n"
+        "sys.stdout.write('PROGRESS:250/1000\\nPROGRESS:750/1000\\nOK:/bugreports/b.zip\\n')\n"
+        "sys.stdout.flush()\n"
+    )
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {fake_bz} \"$@\"\n")
+    seen_bz = []
+    rc_bz, out_bz = adb_service._run_adb_bugreport_with_progress(
+        "192.168.2.124:40283",
+        str(tmp_path / "out2"),
+        on_progress=lambda pct, _line: seen_bz.append(pct),
+        timeout=15,
+        adb_args=["-s", "192.168.2.124:40283", "shell", "bugreportz", "-p"],
+    )
+    assert rc_bz == 0
+    assert seen_bz == [25, 75]
+    assert "OK:/bugreports/b.zip" in out_bz
+
 

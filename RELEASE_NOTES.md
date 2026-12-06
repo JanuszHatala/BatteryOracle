@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.31 - 2026-12-06
+
+### Improvements & Fixes
+- **Real-Time `bugreportz -p` Progress Streaming:** Switched ADB bugreport capture to invoke `adb shell bugreportz -p` directly (streaming Android's native `PROGRESS:cur/max` events from `0%` to `95%`), followed by `adb pull` (`95%` to `99%`) and remote temp cleanup, with automatic fallback to `adb bugreport` on legacy devices.
+
+---
+
 ## Version 2.0.30 - 2026-12-06
 
 ### Improvements & Fixes

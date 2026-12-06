@@ -154,15 +154,17 @@ def _run_adb_bugreport_with_progress(
     target_base: str,
     on_progress: Optional[Callable[[int, str], None]] = None,
     timeout: int = 300,
+    adb_args: Optional[List[str]] = None,
 ) -> Tuple[int, str]:
     adb_bin = _find_adb_binary()
     if not adb_bin:
         raise RuntimeError("ADB binary is not installed or not found on PATH.")
 
+    cmd = [adb_bin] + (adb_args if adb_args is not None else ["-s", target_serial, "bugreport", target_base])
     master_fd, slave_fd = pty.openpty()
     try:
         proc = subprocess.Popen(
-            [adb_bin, "-s", target_serial, "bugreport", target_base],
+            cmd,
             shell=False,
             stdin=subprocess.DEVNULL,
             stdout=slave_fd,
@@ -177,8 +179,9 @@ def _run_adb_bugreport_with_progress(
             pass
 
     ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+    prog_re = re.compile(r"PROGRESS:(\d+)/(\d+)")
     pct_re = re.compile(r"(?:\[\s*(\d{1,3})%\]|\b(\d{1,3})%)")
-    lines_tail: deque = deque(maxlen=25)
+    lines_tail: deque = deque(maxlen=40)
     buf = b""
     last_pct = -1
     deadline = time.monotonic() + timeout
@@ -189,6 +192,16 @@ def _run_adb_bugreport_with_progress(
         if not line:
             return
         lines_tail.append(line)
+        pm = prog_re.search(line)
+        if pm:
+            cur_v = int(pm.group(1))
+            max_v = max(1, int(pm.group(2)))
+            pct = max(0, min(100, int((cur_v * 100) / max_v)))
+            if pct != last_pct:
+                last_pct = pct
+                if on_progress:
+                    on_progress(pct, line)
+            return
         m = pct_re.search(line)
         if m:
             pct = max(0, min(100, int(m.group(1) or m.group(2))))
@@ -718,20 +731,61 @@ def capture_bugreport_from_device(
         out_dir = tempfile.mkdtemp()
 
     base_target = os.path.join(out_dir, f"{ts_tag}_bugreport")
+    zip_path = f"{base_target}.zip"
     try:
         if _run_adb_raw is not _ORIG_RUN_ADB_RAW:
             res = _run_adb_raw(["-s", target_serial, "bugreport", base_target], timeout=300)
             rc = res.returncode
             out_msg = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
         else:
+            # Prefer `shell bugreportz -p` so Android streams live `PROGRESS:cur/max` lines,
+            # then pull the generated zip and clean up the temporary copy on the device.
             rc, out_msg = _run_adb_bugreport_with_progress(
                 target_serial,
                 base_target,
-                on_progress=lambda pct, _line: _emit_progress(pct, f"Capturing bugreport: {pct}%..."),
+                on_progress=lambda pct, _line: _emit_progress(
+                    min(95, int(pct * 0.95)),
+                    f"Capturing bugreport: {min(95, int(pct * 0.95))}%...",
+                ),
                 timeout=300,
+                adb_args=["-s", target_serial, "shell", "bugreportz", "-p"],
             )
+            remote_zip = None
+            for line in out_msg.splitlines():
+                s_line = line.strip()
+                if s_line.startswith("OK:"):
+                    remote_zip = s_line[3:].strip()
+                    break
 
-        zip_path = f"{base_target}.zip"
+            if rc == 0 and remote_zip:
+                _emit_progress(95, "Pulling bugreport archive (95%)...")
+                rc, pull_out = _run_adb_bugreport_with_progress(
+                    target_serial,
+                    base_target,
+                    on_progress=lambda pct, _line: _emit_progress(
+                        95 + int(pct * 0.04),
+                        f"Pulling bugreport archive: {95 + int(pct * 0.04)}%...",
+                    ),
+                    timeout=180,
+                    adb_args=["-s", target_serial, "pull", remote_zip, zip_path],
+                )
+                out_msg = pull_out
+                try:
+                    _run_adb_raw(["-s", target_serial, "shell", "rm", "-f", remote_zip], timeout=10)
+                except Exception:
+                    pass
+            elif "not found" in out_msg.lower() or "inaccessible" in out_msg.lower():
+                # Fallback for legacy devices without bugreportz
+                rc, out_msg = _run_adb_bugreport_with_progress(
+                    target_serial,
+                    base_target,
+                    on_progress=lambda pct, _line: _emit_progress(pct, f"Capturing bugreport: {pct}%..."),
+                    timeout=300,
+                )
+            elif rc == 0 and not remote_zip:
+                rc = 1
+                out_msg = out_msg or "bugreportz did not return an archive path."
+
         if not os.path.isfile(zip_path) and os.path.isfile(base_target):
             zip_path = base_target
         if rc != 0 or not os.path.isfile(zip_path) or os.path.getsize(zip_path) == 0:
