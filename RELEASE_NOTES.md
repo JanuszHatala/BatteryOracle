@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.27 - 2026-12-06
+
+### Improvements & Fixes
+- **Redesigned ADB Panel Layout:** Increased the Live & Wireless ADB drawer height with a fixed top header and inline responsive device toolbar (`Test`, `Capture Profile`, `Capture Bugreport`, `Disconnect`), while keeping only the bottom **Activity Log** scrollable. Made the **Wireless Pair / Connect** form an expandable/collapsible section (automatically collapsed once connected) and added live `"Connected"` status entries inside the Activity Log.
+- **Input Masks for Wireless ADB Fields:** Restricted **Phone IP** to valid IPv4 characters (`0-9` and `.`, max 15 chars, keeping smart `IP:Port` paste support), **Pair/Connect Ports** to digits `1-65535`, and **6-digit Pairing Code** to numeric digits only.
+- **Focused Overlay Drawer Contrast (Light & Dark Modes):** Added an elevated surface, stronger indigo accent border, and soft outer ring/shadow to all dismissible Device Advisor overlay panels (`ADB`, `Artifacts`, `Experiments`, `Models`, `Tools`, `Brain`, `Context`, and `More` menu) so they clearly stand out as temporary overlays on top of the conversation in both Light and Dark themes.
+
+---
+
 ## Version 2.0.26 - 2026-12-06
 
 ### Improvements & Fixes

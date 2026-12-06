@@ -37,6 +37,7 @@ import {
   Minimize2,
   FileText,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   FolderOpen,
   ExternalLink,
@@ -363,6 +364,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [adbBusy, setAdbBusy] = useState(false);
   const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport'>('idle');
   const [adbMessage, setAdbMessage] = useState<string | null>(null);
+  const [adbSetupOpen, setAdbSetupOpen] = useState<boolean>(false);
+  const adbSetupTouchedRef = useRef<boolean>(false);
   const [adbToast, setAdbToast] = useState<{ kind: 'connected' | 'restored' | 'lost'; text: string } | null>(null);
   const prevAdbConnectedRef = useRef<boolean | null>(null);
   const hadAdbConnectedRef = useRef<boolean>(false);
@@ -1021,28 +1024,44 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   }, []);
 
+  const sanitizeIpInput = (raw: string): string => {
+    const cleaned = raw.replace(/[^0-9.]/g, '').replace(/\.{2,}/g, '.').replace(/^\./, '');
+    const parts = cleaned.split('.').slice(0, 4).map((seg) => seg.slice(0, 3));
+    return parts.join('.').slice(0, 15);
+  };
+
+  const sanitizePortInput = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '').slice(0, 5);
+    if (!digits) return '';
+    const num = parseInt(digits, 10);
+    if (num > 65535) return '65535';
+    return digits;
+  };
+
+  const sanitizeCodeInput = (raw: string): string => raw.replace(/\D/g, '').slice(0, 6);
+
   const handleAdbFieldChange = (raw: string, field: 'host' | 'pairPort' | 'connectPort') => {
     const val = raw.trim();
     if (val.includes(':') && !val.startsWith('[')) {
       const idx = val.lastIndexOf(':');
-      const hostPart = val.slice(0, idx).trim();
-      const portPart = val.slice(idx + 1).trim();
+      const hostPart = sanitizeIpInput(val.slice(0, idx));
+      const portPart = sanitizePortInput(val.slice(idx + 1));
       if (hostPart) updateAdbHostIp(hostPart);
       if (field === 'pairPort') setAdbPairPort(portPart);
       else if (field === 'connectPort') setAdbConnectPort(portPart);
       return;
     }
-    if (field === 'host') updateAdbHostIp(raw);
-    else if (field === 'pairPort') setAdbPairPort(raw);
-    else setAdbConnectPort(raw);
+    if (field === 'host') updateAdbHostIp(sanitizeIpInput(raw));
+    else if (field === 'pairPort') setAdbPairPort(sanitizePortInput(raw));
+    else setAdbConnectPort(sanitizePortInput(raw));
   };
 
-  const loadAdbStatus = useCallback(async (ping = false, manual = false) => {
+  const loadAdbStatus = useCallback(async (ping = false, manual = false, logStatus = false) => {
     if (ping) {
       setAdbAction((cur) => (cur === 'idle' ? 'refresh' : cur));
     }
     try {
-      const st = await api.getAdbStatus(ping);
+      const st = await api.getAdbStatus(ping, logStatus);
       setAdbStatus(st);
       if (st?.last_endpoint && st.last_endpoint.includes(':')) {
         const idx = st.last_endpoint.lastIndexOf(':');
@@ -1051,16 +1070,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         setAdbHostIp((prev) => prev || h);
         setAdbConnectPort((prev) => prev || p);
       }
+      const online = (st?.devices || []).filter((d) => d.state === 'device');
+      if (!adbSetupTouchedRef.current) {
+        setAdbSetupOpen(online.length === 0);
+      }
       if (manual) {
-        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        const devs = st?.devices || [];
-        const online = devs.filter((d) => d.state === 'device');
         if (online.length > 0) {
-          setAdbMessage(`✓ Refreshed at ${nowStr} — ${online.length} device(s) online (${online.map((d) => d.serial).join(', ')}).`);
-        } else if (devs.length > 0) {
-          setAdbMessage(`Refreshed at ${nowStr} — ${devs.length} device(s) listed as ${devs.map((d) => `${d.serial} (${d.state})`).join(', ')}.`);
+          setAdbMessage(null);
         } else {
-          setAdbMessage(`Refreshed at ${nowStr} — No ADB devices connected.`);
+          setAdbMessage(null);
         }
       }
     } catch (err: any) {
@@ -1075,6 +1093,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   }, []);
 
   useEffect(() => {
+    if (activePanel === 'adb') {
+      adbSetupTouchedRef.current = false;
+      loadAdbStatus(false, false, (adbStatus?.logs || []).length === 0);
+      return;
+    }
     loadAdbStatus(false);
   }, [loadAdbStatus, activePanel]);
 
@@ -1275,7 +1298,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     try {
       updateAdbHostIp(host);
       const res = await api.connectAdbDevice(ep, deviceKey);
-      setAdbMessage(res.output);
+      if (res.success) {
+        setAdbMessage(null);
+        adbSetupTouchedRef.current = false;
+        setAdbSetupOpen(false);
+      } else {
+        setAdbMessage(`✗ ${res.output}`);
+      }
       if (res.status) setAdbStatus(res.status);
     } catch (err: any) {
       setAdbMessage(err?.message || 'Connection failed');
@@ -1290,10 +1319,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setAdbAction('disconnect');
     try {
       const res = await api.disconnectAdbDevice(endpoint);
-      setAdbMessage(res.output);
+      setAdbMessage(null);
       if (res.status) setAdbStatus(res.status);
     } catch (err: any) {
-      setAdbMessage(err?.message || 'Disconnect failed');
+      setAdbMessage(`✗ ${err?.message || 'Disconnect failed'}`);
     } finally {
       setAdbBusy(false);
       setAdbAction('idle');
@@ -1305,8 +1334,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setAdbAction('capture_profile');
     setAdbMessage('Capturing live device profile over ADB (Settings, AppOps, Doze, Packages)... (~5-15s)');
     try {
-      const prof = await api.captureLiveAdbProfile({ device_key: deviceKey });
-      setAdbMessage(`✓ Captured live profile "${prof.profile_name}" (ID #${prof.id}). View it under Profiles -> Device Profile & Audit.`);
+      await api.captureLiveAdbProfile({ device_key: deviceKey });
+      setAdbMessage(null);
       await loadAdbStatus(false);
     } catch (err: any) {
       setAdbMessage(`✗ ${err?.message || 'Capture failed'}`);
@@ -1322,7 +1351,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setAdbMessage('Testing live ADB connectivity (model, Android version, battery, latency)...');
     try {
       const res = await api.testAdbConnection({ device_key: deviceKey, serial });
-      setAdbMessage(res.success ? `✓ ${res.message || 'ADB connection verified.'}` : `✗ ${res.error || 'ADB test failed.'}`);
+      setAdbMessage(res.success ? null : `✗ ${res.error || 'ADB test failed.'}`);
       await loadAdbStatus(false);
     } catch (err: any) {
       setAdbMessage(`✗ ${err?.message || 'ADB test failed.'}`);
@@ -1338,9 +1367,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     setAdbMessage('Capturing full bugreport over Wireless/USB ADB (this usually takes 30-120 seconds)...');
     try {
       const res = await api.captureAdbBugreport({ device_key: deviceKey, serial });
-      setAdbMessage(
-        `✓ ${res.duplicate ? 'Matched existing' : 'Imported'} "${res.custom_name}" (#${res.report_id}, ${res.size_mb} MB) from ${res.serial}.`
-      );
+      setAdbMessage(null);
       await loadAdbStatus(false);
       onReportImported?.(res.report_id);
     } catch (err: any) {
@@ -2549,7 +2576,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
       {/* Always-Visible Docked Panel Area (above bottom toolbar, never hidden by scroll) */}
       {activePanel && (
-        <div className="shrink-0 max-h-[45vh] overflow-y-auto rounded-lg bg-slate-900/95 border border-indigo-500/35 p-3 space-y-2.5 shadow-lg">
+        <div
+          className={`shrink-0 advisor-drawer-panel rounded-xl p-3 ${
+            activePanel === 'adb'
+              ? 'h-[440px] max-h-[60vh] flex flex-col overflow-hidden'
+              : 'max-h-[48vh] overflow-y-auto space-y-2.5'
+          }`}
+        >
           {activePanel === 'models' && (() => {
             const defaultAgentProv = globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
             const defaultAgentMod = globalSettings?.agent_llm_model || globalSettings?.active_llm_model || '';
@@ -3149,208 +3182,251 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           {activePanel === 'adb' && (() => {
             const onlineDevices = (adbStatus?.devices || []).filter((d) => d.state === 'device');
             const isOnline = onlineDevices.length > 0;
+            const showStatusBanner = Boolean(adbBusy || (adbMessage && adbMessage.startsWith('✗')));
             return (
-            <div className="space-y-3 text-xs">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-                  <Terminal className={`w-3.5 h-3.5 ${isOnline ? 'text-emerald-400' : 'text-slate-400'}`} />
-                  <span>Live & Wireless ADB Connection</span>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-medium ${
-                    isOnline
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      : 'bg-slate-800/80 text-slate-400 border-slate-700'
-                  }`}>
-                    {isOnline ? `Connected (${onlineDevices.length})` : 'Not Connected'}
-                  </span>
+            <div className="flex flex-col h-full min-h-0 gap-2 text-xs">
+              {/* Pinned Top Section */}
+              <div className="shrink-0 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-200 min-w-0">
+                    <Terminal className={`w-3.5 h-3.5 shrink-0 ${isOnline ? 'text-emerald-400' : 'text-slate-400'}`} />
+                    <span className="truncate">Live & Wireless ADB</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-medium shrink-0 ${
+                      isOnline
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-slate-800/80 text-slate-400 border-slate-700'
+                    }`}>
+                      {isOnline ? `Connected (${onlineDevices.length})` : 'Not Connected'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      variant={adbSetupOpen ? 'primary' : 'outline'}
+                      size="sm"
+                      onClick={() => {
+                        adbSetupTouchedRef.current = true;
+                        setAdbSetupOpen((v) => !v);
+                      }}
+                      title="Expand or collapse Wireless Pair & Connect form"
+                    >
+                      {adbSetupOpen ? <ChevronUp className="w-3 h-3 mr-1" /> : <ChevronDown className="w-3 h-3 mr-1" />}
+                      Pair / Connect
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => loadAdbStatus(true, true, true)}
+                      disabled={adbBusy}
+                      title="Re-scan ADB server, ping devices, and log status"
+                    >
+                      <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy || adbAction === 'refresh' ? 'animate-spin' : ''}`} />
+                      {adbAction === 'refresh' ? 'Refreshing...' : 'Refresh'}
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel(null)}
+                      className="p-1 text-slate-400 hover:text-slate-200 rounded cursor-pointer"
+                      title="Close ADB panel"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => loadAdbStatus(true, true)}
-                    disabled={adbBusy}
-                    title="Re-scan ADB server and ping connected devices"
-                  >
-                    <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy || adbAction === 'refresh' ? 'animate-spin' : ''}`} />
-                    {adbAction === 'refresh' ? 'Refreshing...' : 'Refresh'}
-                  </Button>
-                  <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+
+                {!adbStatus?.available ? (
+                  <div className="p-2.5 rounded bg-slate-950/70 border border-slate-800 text-slate-400">
+                    ADB binary is not available in this runtime ({adbStatus?.error || 'not installed'}).
+                  </div>
+                ) : (
+                  <>
+                    {(adbStatus.devices || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        {adbStatus.devices.map((d) => (
+                          <div key={d.serial} className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${d.state === 'device' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                              <span className="font-mono text-slate-200 truncate">{d.serial}</span>
+                              {d.model && <span className="text-slate-400 truncate">({d.model})</span>}
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 shrink-0">{d.state}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {d.state === 'device' && (
+                                <>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => handleTestAdbConnection(d.serial)}
+                                    disabled={adbBusy}
+                                    title="Verify live ADB shell connectivity, battery level, and latency"
+                                  >
+                                    {adbAction === 'test' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                    {adbAction === 'test' ? 'Testing...' : 'Test'}
+                                  </Button>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={handleCaptureLiveProfile}
+                                    disabled={adbBusy}
+                                    title="Capture live Settings, AppOps, and Doze config into Device Profiles"
+                                  >
+                                    {adbAction === 'capture_profile' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                    {adbAction === 'capture_profile' ? 'Capturing Profile...' : 'Capture Profile'}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => handleCaptureAdbBugreport(d.serial)}
+                                    disabled={adbBusy}
+                                    title="Capture full Android bugreport zip over Wireless/USB ADB and import it"
+                                  >
+                                    {adbAction === 'capture_bugreport' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                    {adbAction === 'capture_bugreport' ? 'Capturing Bugreport...' : 'Capture Bugreport'}
+                                  </Button>
+                                </>
+                              )}
+                              {d.is_wireless && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleAdbDisconnect(d.serial)}
+                                  disabled={adbBusy}
+                                  className="text-rose-300 border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
+                                  title={`Disconnect ${d.serial}`}
+                                >
+                                  {adbAction === 'disconnect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                  Disconnect
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {adbSetupOpen && (
+                      <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-[11px] font-medium text-slate-300 shrink-0">Phone IP (shared):</label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            maxLength={15}
+                            value={adbHostIp}
+                            onChange={(e) => handleAdbFieldChange(e.target.value, 'host')}
+                            placeholder="e.g. 192.168.2.124 (or paste IP:Port)"
+                            className="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <form onSubmit={handleAdbPair} className="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
+                            <div className="text-[11px] font-medium text-slate-300">1. Wireless Pair (one-time)</div>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={5}
+                                value={adbPairPort}
+                                onChange={(e) => handleAdbFieldChange(e.target.value, 'pairPort')}
+                                placeholder="Pair port"
+                                className="w-24 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                              />
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={adbPairCode}
+                                onChange={(e) => setAdbPairCode(sanitizeCodeInput(e.target.value))}
+                                placeholder="6-digit code"
+                                className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                              />
+                              <Button type="submit" variant="outline" size="sm" disabled={adbBusy || !adbHostIp.trim() || !adbPairPort.trim() || !adbPairCode.trim()}>
+                                {adbAction === 'pair' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                {adbAction === 'pair' ? 'Pairing...' : 'Pair'}
+                              </Button>
+                            </div>
+                          </form>
+
+                          <form onSubmit={handleAdbConnect} className="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
+                            <div className="text-[11px] font-medium text-slate-300">2. Wireless Connect</div>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={5}
+                                value={adbConnectPort}
+                                onChange={(e) => handleAdbFieldChange(e.target.value, 'connectPort')}
+                                placeholder="Connect port (e.g. 5555)"
+                                className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                              />
+                              <Button type="submit" variant="primary" size="sm" disabled={adbBusy || !adbHostIp.trim() || !adbConnectPort.trim()}>
+                                {adbAction === 'connect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                                {adbAction === 'connect' ? 'Connecting...' : 'Connect'}
+                              </Button>
+                            </div>
+                          </form>
+                        </div>
+                      </div>
+                    )}
+
+                    {showStatusBanner && adbMessage && (
+                      <div className={`px-2.5 py-1.5 rounded border text-[11px] font-mono flex items-center gap-2 ${
+                        adbMessage.startsWith('✗')
+                          ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                          : 'bg-slate-900 border-slate-700 text-slate-300'
+                      }`}>
+                        {adbBusy && <Loader2 className="w-3 h-3 animate-spin shrink-0 text-indigo-400" />}
+                        <span className="truncate" title={adbMessage}>{adbMessage}</span>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
-              {!adbStatus?.available ? (
-                <div className="p-2.5 rounded bg-slate-950/70 border border-slate-800 text-slate-400">
-                  ADB binary is not available in this runtime ({adbStatus?.error || 'not installed'}).
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-1.5">
-                    {(adbStatus.devices || []).length === 0 ? (
-                      <div className="text-slate-400">No ADB devices connected. Pair and connect via Wireless Debugging below.</div>
+              {/* Scrollable Bottom Activity Log */}
+              {adbStatus?.available && (
+                <div className="flex-1 min-h-0 flex flex-col rounded-lg bg-slate-950 border border-slate-800 overflow-hidden">
+                  <div className="shrink-0 flex items-center justify-between px-2.5 py-1.5 border-b border-slate-800/80 bg-slate-900/60">
+                    <span className="text-[11px] font-medium text-slate-300">
+                      Activity Log ({(adbStatus.logs || []).length})
+                    </span>
+                    {(adbStatus.logs || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await api.clearAdbLogs();
+                            await loadAdbStatus(false);
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 font-mono text-[11px] space-y-1.5">
+                    {(adbStatus.logs || []).length === 0 ? (
+                      <div className="text-slate-500 py-2">
+                        No ADB commands recorded yet. Click Refresh or Connect to view activity.
+                      </div>
                     ) : (
-                      adbStatus.devices.map((d) => (
-                        <div key={d.serial} className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-slate-950/70 border border-slate-800">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${d.state === 'device' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                            <span className="font-mono text-slate-200 truncate">{d.serial}</span>
-                            {d.model && <span className="text-slate-400 truncate">({d.model})</span>}
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300">{d.state}</span>
+                      [...(adbStatus.logs || [])].reverse().map((entry, idx) => (
+                        <div key={`${entry.ts}-${idx}`} className="border-b border-slate-800/60 pb-1.5 last:border-b-0 last:pb-0 space-y-0.5 leading-snug">
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-slate-500 shrink-0">[{entry.ts}]</span>
+                            <span className="text-indigo-300 break-words min-w-0">$ {entry.command}</span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            {d.state === 'device' && (
-                              <>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => handleTestAdbConnection(d.serial)}
-                                  disabled={adbBusy}
-                                  title="Verify live ADB shell connectivity, battery level, and latency"
-                                >
-                                  {adbAction === 'test' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                                  {adbAction === 'test' ? 'Testing...' : 'Test'}
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={handleCaptureLiveProfile}
-                                  disabled={adbBusy}
-                                  title="Capture live Settings, AppOps, and Doze config into Device Profiles"
-                                >
-                                  {adbAction === 'capture_profile' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                                  {adbAction === 'capture_profile' ? 'Capturing Profile...' : 'Capture Profile'}
-                                </Button>
-                                <Button
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={() => handleCaptureAdbBugreport(d.serial)}
-                                  disabled={adbBusy}
-                                  title="Capture full Android bugreport zip over Wireless/USB ADB and import it"
-                                >
-                                  {adbAction === 'capture_bugreport' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                                  {adbAction === 'capture_bugreport' ? 'Capturing Bugreport...' : 'Capture Bugreport'}
-                                </Button>
-                              </>
-                            )}
-                            {d.is_wireless && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleAdbDisconnect(d.serial)}
-                                disabled={adbBusy}
-                                className="text-rose-300 border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
-                                title={`Disconnect ${d.serial}`}
-                              >
-                                {adbAction === 'disconnect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                                Disconnect
-                              </Button>
-                            )}
+                          <div className={`pl-4 break-words ${entry.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            → {entry.summary}
                           </div>
                         </div>
                       ))
                     )}
                   </div>
-
-                  <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="text-[11px] font-medium text-slate-300 shrink-0">Phone IP (shared):</label>
-                      <input
-                        type="text"
-                        value={adbHostIp}
-                        onChange={(e) => handleAdbFieldChange(e.target.value, 'host')}
-                        placeholder="e.g. 192.168.2.124 (or paste IP:Port)"
-                        className="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <form onSubmit={handleAdbPair} className="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
-                        <div className="text-[11px] font-medium text-slate-300">1. Wireless Pair (one-time)</div>
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            value={adbPairPort}
-                            onChange={(e) => handleAdbFieldChange(e.target.value, 'pairPort')}
-                            placeholder="Pair port"
-                            className="w-24 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
-                          />
-                          <input
-                            type="text"
-                            value={adbPairCode}
-                            onChange={(e) => setAdbPairCode(e.target.value)}
-                            placeholder="6-digit code"
-                            className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
-                          />
-                          <Button type="submit" variant="outline" size="sm" disabled={adbBusy || !adbHostIp.trim() || !adbPairPort.trim() || !adbPairCode.trim()}>
-                            {adbAction === 'pair' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                            {adbAction === 'pair' ? 'Pairing...' : 'Pair'}
-                          </Button>
-                        </div>
-                      </form>
-
-                      <form onSubmit={handleAdbConnect} className="p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1.5">
-                        <div className="text-[11px] font-medium text-slate-300">2. Wireless Connect</div>
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            value={adbConnectPort}
-                            onChange={(e) => handleAdbFieldChange(e.target.value, 'connectPort')}
-                            placeholder="Connect port (e.g. 5555)"
-                            className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
-                          />
-                          <Button type="submit" variant="primary" size="sm" disabled={adbBusy || !adbHostIp.trim() || !adbConnectPort.trim()}>
-                            {adbAction === 'connect' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
-                            {adbAction === 'connect' ? 'Connecting...' : 'Connect'}
-                          </Button>
-                        </div>
-                      </form>
-                    </div>
-                  </div>
-
-                  {adbMessage && (
-                    <div className="p-2 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">
-                      {adbMessage}
-                    </div>
-                  )}
-
-                  {(adbStatus.logs || []).length > 0 && (
-                    <div className="rounded-lg bg-slate-950 border border-slate-800 overflow-hidden">
-                      <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-800/80 bg-slate-900/60">
-                        <span className="text-[11px] font-medium text-slate-300">
-                          Activity Log ({adbStatus.logs!.length})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await api.clearAdbLogs();
-                              await loadAdbStatus(false);
-                            } catch {
-                              // ignore
-                            }
-                          }}
-                          className="text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                      <div className="max-h-36 overflow-y-auto overflow-x-hidden p-2 font-mono text-[11px] space-y-1.5">
-                        {[...(adbStatus.logs || [])].reverse().map((entry, idx) => (
-                          <div key={`${entry.ts}-${idx}`} className="border-b border-slate-800/60 pb-1.5 last:border-b-0 last:pb-0 space-y-0.5 leading-snug">
-                            <div className="flex items-baseline gap-1.5 min-w-0">
-                              <span className="text-slate-500 shrink-0">[{entry.ts}]</span>
-                              <span className="text-indigo-300 break-words min-w-0">$ {entry.command}</span>
-                            </div>
-                            <div className={`pl-4 break-words ${entry.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
-                              → {entry.summary}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
+                </div>
               )}
             </div>
             );
@@ -3484,7 +3560,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               </button>
 
               {showMoreMenu && (
-                <div className="absolute bottom-full left-0 mb-1.5 z-40 w-52 rounded-lg bg-slate-900 border border-slate-700 shadow-xl py-1 text-xs">
+                <div className="absolute bottom-full left-0 mb-1.5 z-40 w-52 rounded-lg advisor-drawer-panel py-1 text-xs">
                   <button
                     type="button"
                     onClick={() => togglePanel('artifacts')}

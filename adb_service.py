@@ -18,12 +18,17 @@ import telemetry_service
 _ADB_ACTIVITY_LOG: deque = deque(maxlen=40)
 
 
-def _record_adb_log(command: str, ok: bool, summary: str) -> None:
+def _record_adb_log(command: str, ok: bool, summary: str, dedupe_consecutive: bool = False) -> None:
+    clean_summary = (summary or "").strip()[:220]
+    if dedupe_consecutive and _ADB_ACTIVITY_LOG:
+        last = _ADB_ACTIVITY_LOG[-1]
+        if last.get("command") == command and last.get("summary") == clean_summary and last.get("ok") == bool(ok):
+            return
     _ADB_ACTIVITY_LOG.append({
         "ts": datetime.now().strftime("%H:%M:%S"),
         "command": command,
         "ok": bool(ok),
-        "summary": (summary or "").strip()[:220],
+        "summary": clean_summary,
     })
 
 
@@ -114,7 +119,7 @@ def _run_adb_raw(args: List[str], timeout: int = 15) -> subprocess.CompletedProc
     )
 
 
-def get_adb_status(ping: bool = False) -> Dict[str, Any]:
+def get_adb_status(ping: bool = False, log_status: bool = False) -> Dict[str, Any]:
     adb_bin = _find_adb_binary()
     if not adb_bin:
         return {
@@ -183,6 +188,22 @@ def get_adb_status(ping: bool = False) -> Dict[str, Any]:
             "devices": [],
             "error": str(e),
         }
+
+    online = [d for d in devices if d.get("state") == "device"]
+    if log_status:
+        if online:
+            summary = "Connected: " + ", ".join(
+                f"{d['serial']} ({d['model']})" if d.get("model") else d["serial"]
+                for d in online
+            )
+            _record_adb_log("adb devices -l", True, summary, dedupe_consecutive=True)
+        elif devices:
+            summary = "Devices listed (not ready): " + ", ".join(
+                f"{d['serial']} ({d.get('state', '?')})" for d in devices
+            )
+            _record_adb_log("adb devices -l", False, summary, dedupe_consecutive=True)
+        else:
+            _record_adb_log("adb devices -l", False, "No ADB devices connected", dedupe_consecutive=True)
 
     return {
         "available": True,

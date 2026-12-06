@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.27] - 2026-12-06
+- **Elevated Advisor Overlay Drawers (`index.css`, `InteractiveInvestigationPanel.tsx`):** Added `.advisor-drawer-panel` styling with distinct elevated surface, 1.5px indigo accent border, and outer ring/shadow in both Dark and `html[data-theme="light"]` modes across `activePanel` drawers and the `showMoreMenu` popover.
+- **ADB Panel Layout, Collapsible Setup & Input Masks (`InteractiveInvestigationPanel.tsx`, `adb_service.py`, `api_server.py`, `client.ts`):** Converted the ADB drawer to a fixed-height (`h-[440px] max-h-[60vh]`) flex column with pinned header + inline responsive device actions, collapsible `Pair / Connect` form (auto-collapsed on connect), `log_status=True` support on `GET /api/v1/adb/status` to record `"Connected:"` in Activity Log, and strict IPv4/port/6-digit-code input sanitizers (`sanitizeIpInput`, `sanitizePortInput`, `sanitizeCodeInput`).
+
 ## [2.0.26] - 2026-12-06
 - **ADB Activity Log Layout (`InteractiveInvestigationPanel.tsx`):** Switched Activity Log rows to two-line terminal blocks with `overflow-x-hidden` and `break-words` so long commands never collapse into character columns or spawn horizontal scrollbars.
 - **TopConsumersChart Proportions & Y-Axis Tooltips (`TopConsumersChart.tsx`):** Added custom SVG `renderYAxisTick` with `<title>` tooltips and single-line `width={165}` labels on `BarChart`, and replaced Recharts' internal `<Legend>` with a responsive `@container` side/bottom HTML legend so the `PieChart` renders at full proportional size (`outerRadius="88%"`) with hover tooltips on every slice/legend item.

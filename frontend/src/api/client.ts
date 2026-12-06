@@ -928,7 +928,13 @@ export const api = {
       method: 'DELETE'
     }),
 
-  getAdbStatus: (ping = false) => request<AdbStatus>(ping ? '/adb/status?ping=true' : '/adb/status'),
+  getAdbStatus: (ping = false, logStatus = false) => {
+    const params = new URLSearchParams();
+    if (ping) params.set('ping', 'true');
+    if (logStatus) params.set('log_status', 'true');
+    const qs = params.toString();
+    return request<AdbStatus>(qs ? `/adb/status?${qs}` : '/adb/status');
+  },
 
   clearAdbLogs: () =>
     request<{ cleared: boolean }>('/adb/logs/clear', {
