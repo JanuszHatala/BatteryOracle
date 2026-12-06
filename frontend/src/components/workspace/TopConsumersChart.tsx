@@ -10,7 +10,6 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  Legend,
   Cell
 } from 'recharts';
 import { PowerComponent } from '../../types/api';
@@ -63,8 +62,37 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
     mahRounded: Math.round((c.mah || 0) * 10) / 10
   }));
 
+  const formatShortAxisLabel = (val: string) => {
+    const clean = (val || '').trim();
+    if (clean.length <= 24) return clean;
+    const withoutUid = clean.replace(/\s*\(UID\s+\d+\)$/i, '').trim();
+    if (withoutUid.length <= 24) return withoutUid;
+    return `${withoutUid.slice(0, 22)}…`;
+  };
+
+  const renderYAxisTick = (props: any) => {
+    const { x, y, payload } = props;
+    const fullVal = String(payload?.value || '');
+    const displayVal = formatShortAxisLabel(fullVal);
+    return (
+      <g transform={`translate(${x},${y})`} className="cursor-default">
+        <title>{fullVal}</title>
+        <text
+          x={-6}
+          y={0}
+          dy={4}
+          textAnchor="end"
+          fill={isLight ? '#475569' : '#94a3b8'}
+          fontSize={11}
+        >
+          {displayVal}
+        </text>
+      </g>
+    );
+  };
+
   return (
-    <Card className="p-4 flex flex-col h-[340px] min-w-0">
+    <Card className="@container p-4 flex flex-col h-[340px] min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
           <h3 title={chartTitle} className="text-sm font-semibold text-slate-200 truncate">{chartTitle}</h3>
@@ -111,12 +139,12 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
       </div>
 
       <div className="flex-1 w-full min-h-0">
-        <ResponsiveContainer width="100%" height="100%">
-          {chartType === 'bar' ? (
+        {chartType === 'bar' ? (
+          <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={topItems}
               layout="vertical"
-              margin={{ top: 4, right: 24, left: 4, bottom: 4 }}
+              margin={{ top: 4, right: 20, left: 4, bottom: 4 }}
             >
               <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} unit={` ${unitLabel}`} />
               <YAxis
@@ -125,10 +153,8 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 stroke={isLight ? '#475569' : '#94a3b8'}
                 fontSize={11}
                 tickLine={false}
-                width={155}
-                tickFormatter={(val: string) =>
-                  val && val.length > 22 ? `${val.slice(0, 20)}…` : val || ''
-                }
+                width={165}
+                tick={renderYAxisTick}
               />
               <Tooltip
                 contentStyle={{
@@ -148,44 +174,61 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 ))}
               </Bar>
             </BarChart>
-          ) : (
-            <PieChart>
-              <Pie
-                data={topItems}
-                dataKey="mahRounded"
-                nameKey="component"
-                cx="50%"
-                cy="40%"
-                innerRadius="40%"
-                outerRadius="66%"
-                paddingAngle={2}
-              >
-                {topItems.map((_entry, index) => (
-                  <Cell key={`pie-cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: isLight ? '#ffffff' : '#0f172a',
-                  borderColor: isLight ? '#cbd5e1' : '#334155',
-                  borderRadius: '0.5rem',
-                  fontSize: '12px',
-                  color: isLight ? '#0f172a' : '#f8fafc'
-                }}
-                itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
-                labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
-                formatter={(val: any) => [`${val} ${unitLabel}`, isEvents ? 'Activity' : 'Drain']}
-              />
-              <Legend
-                iconSize={8}
-                wrapperStyle={{ fontSize: '10px', lineHeight: '14px', paddingTop: '6px', color: isLight ? '#475569' : '#94a3b8' }}
-                formatter={(value: string) =>
-                  value && value.length > 20 ? `${value.slice(0, 18)}…` : value
-                }
-              />
-            </PieChart>
-          )}
-        </ResponsiveContainer>
+          </ResponsiveContainer>
+        ) : (
+          <div className="flex flex-col @[440px]:flex-row items-center gap-3 h-full min-h-0">
+            <div className="flex-1 w-full h-full min-h-[165px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={topItems}
+                    dataKey="mahRounded"
+                    nameKey="component"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius="46%"
+                    outerRadius="88%"
+                    paddingAngle={2}
+                  >
+                    {topItems.map((_entry, index) => (
+                      <Cell key={`pie-cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                      borderColor: isLight ? '#cbd5e1' : '#334155',
+                      borderRadius: '0.5rem',
+                      fontSize: '12px',
+                      color: isLight ? '#0f172a' : '#f8fafc'
+                    }}
+                    itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+                    labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
+                    formatter={(val: any) => [`${val} ${unitLabel}`, isEvents ? 'Activity' : 'Drain']}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="w-full @[440px]:w-[48%] shrink-0 grid grid-cols-2 @[440px]:grid-cols-1 gap-x-3 gap-y-1.5 text-[11px] overflow-y-auto max-h-[84px] @[440px]:max-h-full pr-1">
+              {topItems.map((item, idx) => (
+                <div
+                  key={`${item.component}-${idx}`}
+                  title={`${item.component}: ${item.mahRounded} ${unitLabel} (${item.percentage}%)`}
+                  className="flex items-center justify-between gap-1.5 min-w-0"
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: COLORS[idx % COLORS.length] }}
+                    />
+                    <span className="truncate text-slate-300">{item.component}</span>
+                  </span>
+                  <span className="text-slate-400 font-mono text-[10px] shrink-0">{item.percentage}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </Card>
   );

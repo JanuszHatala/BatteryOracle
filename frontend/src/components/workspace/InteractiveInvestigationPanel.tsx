@@ -3335,14 +3335,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                           Clear
                         </button>
                       </div>
-                      <div className="max-h-36 overflow-y-auto p-2 font-mono text-[11px] space-y-1">
+                      <div className="max-h-36 overflow-y-auto overflow-x-hidden p-2 font-mono text-[11px] space-y-1.5">
                         {[...(adbStatus.logs || [])].reverse().map((entry, idx) => (
-                          <div key={`${entry.ts}-${idx}`} className="flex items-start gap-1.5 leading-snug">
-                            <span className="text-slate-500 shrink-0">[{entry.ts}]</span>
-                            <span className="text-indigo-300 break-all">$ {entry.command}</span>
-                            <span className={`shrink-0 ${entry.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          <div key={`${entry.ts}-${idx}`} className="border-b border-slate-800/60 pb-1.5 last:border-b-0 last:pb-0 space-y-0.5 leading-snug">
+                            <div className="flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 shrink-0">[{entry.ts}]</span>
+                              <span className="text-indigo-300 break-words min-w-0">$ {entry.command}</span>
+                            </div>
+                            <div className={`pl-4 break-words ${entry.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
                               → {entry.summary}
-                            </span>
+                            </div>
                           </div>
                         ))}
                       </div>

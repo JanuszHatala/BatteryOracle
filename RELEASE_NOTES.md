@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.26 - 2026-12-06
+
+### Improvements & Fixes
+- **ADB Activity Log Layout:** Redesigned each Activity Log entry as a clean two-line block (`$ command` on line 1, `-> result` on line 2) with zero horizontal scrollbar or wrapped command fragments.
+- **Bar & Pie Chart Proportions & Tooltips:** Added single-line Y-axis labels with full hover tooltips on the Bar Chart, and replaced the cramped Pie Chart legend with a responsive side/bottom legend so the donut stays large and every label shows its full name and value on hover.
+
+---
+
 ## Version 2.0.25 - 2026-12-06
 
 ### Improvements & Fixes

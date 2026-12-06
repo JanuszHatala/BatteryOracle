@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.26] - 2026-12-06
+- **ADB Activity Log Layout (`InteractiveInvestigationPanel.tsx`):** Switched Activity Log rows to two-line terminal blocks with `overflow-x-hidden` and `break-words` so long commands never collapse into character columns or spawn horizontal scrollbars.
+- **TopConsumersChart Proportions & Y-Axis Tooltips (`TopConsumersChart.tsx`):** Added custom SVG `renderYAxisTick` with `<title>` tooltips and single-line `width={165}` labels on `BarChart`, and replaced Recharts' internal `<Legend>` with a responsive `@container` side/bottom HTML legend so the `PieChart` renders at full proportional size (`outerRadius="88%"`) with hover tooltips on every slice/legend item.
+
 ## [2.0.25] - 2026-12-06
 - **ADB Activity Log (`adb_service.py`, `api_server.py`, `api.ts`, `client.ts`, `InteractiveInvestigationPanel.tsx`):** Added an in-memory 40-entry `_ADB_ACTIVITY_LOG` ring buffer recording ADB commands and outcomes (excluding background `devices -l` / `get-state` pings), exposed `POST /api/v1/adb/logs/clear`, and rendered a terminal-style Activity Log console in the ADB drawer.
 - **TopConsumersChart Layout Fixes (`TopConsumersChart.tsx`):** Tightened `BarChart` margins (`left: 4`) and widened `YAxis` (`width={155}`, 22-char formatter) to prevent premature ellipsis truncation, and shifted `PieChart` upward (`cy="40%"`, `innerRadius="40%"`, `outerRadius="66%"`) with compact legend styling so bottom legends never overlap the donut.
