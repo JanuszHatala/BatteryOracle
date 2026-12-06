@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.28] - 2026-12-06
+- **TopConsumersChart Bar List & Pie Sizing (`TopConsumersChart.tsx`):** Replaced the Recharts `BarChart` SVG axis (which dropped alternating Y-axis ticks and truncated labels) with a full-width responsive horizontal bar list showing full component names, values, and percentages on every row, and removed the `max-h-[84px]` legend cap while expanding the `PieChart` container (`outerRadius="92%"`) and using `min-h-[340px]` on the card.
+- **ADB Refresh Repeat Logging (`adb_service.py`, `test_multi_device_advisor_adb.py`):** Disabled consecutive deduplication when `log_status=True` in `get_adb_status` so every manual `Refresh` click logs a fresh entry.
+
 ## [2.0.27] - 2026-12-06
 - **Elevated Advisor Overlay Drawers (`index.css`, `InteractiveInvestigationPanel.tsx`):** Added `.advisor-drawer-panel` styling with distinct elevated surface, 1.5px indigo accent border, and outer ring/shadow in both Dark and `html[data-theme="light"]` modes across `activePanel` drawers and the `showMoreMenu` popover.
 - **ADB Panel Layout, Collapsible Setup & Input Masks (`InteractiveInvestigationPanel.tsx`, `adb_service.py`, `api_server.py`, `client.ts`):** Converted the ADB drawer to a fixed-height (`h-[440px] max-h-[60vh]`) flex column with pinned header + inline responsive device actions, collapsible `Pair / Connect` form (auto-collapsed on connect), `log_status=True` support on `GET /api/v1/adb/status` to record `"Connected:"` in Activity Log, and strict IPv4/port/6-digit-code input sanitizers (`sanitizeIpInput`, `sanitizePortInput`, `sanitizeCodeInput`).

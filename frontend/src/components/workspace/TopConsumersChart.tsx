@@ -3,12 +3,8 @@ import { Card } from '../ui/Card';
 import { useTheme } from '../ui/ThemeContext';
 import {
   ResponsiveContainer,
-  BarChart,
-  Bar,
   PieChart,
   Pie,
-  XAxis,
-  YAxis,
   Tooltip,
   Cell
 } from 'recharts';
@@ -62,37 +58,10 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
     mahRounded: Math.round((c.mah || 0) * 10) / 10
   }));
 
-  const formatShortAxisLabel = (val: string) => {
-    const clean = (val || '').trim();
-    if (clean.length <= 24) return clean;
-    const withoutUid = clean.replace(/\s*\(UID\s+\d+\)$/i, '').trim();
-    if (withoutUid.length <= 24) return withoutUid;
-    return `${withoutUid.slice(0, 22)}…`;
-  };
-
-  const renderYAxisTick = (props: any) => {
-    const { x, y, payload } = props;
-    const fullVal = String(payload?.value || '');
-    const displayVal = formatShortAxisLabel(fullVal);
-    return (
-      <g transform={`translate(${x},${y})`} className="cursor-default">
-        <title>{fullVal}</title>
-        <text
-          x={-6}
-          y={0}
-          dy={4}
-          textAnchor="end"
-          fill={isLight ? '#475569' : '#94a3b8'}
-          fontSize={11}
-        >
-          {displayVal}
-        </text>
-      </g>
-    );
-  };
+  const maxVal = Math.max(...topItems.map((i) => i.mahRounded), 1);
 
   return (
-    <Card className="@container p-4 flex flex-col h-[340px] min-w-0">
+    <Card className="@container p-4 flex flex-col min-h-[340px] min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
           <h3 title={chartTitle} className="text-sm font-semibold text-slate-200 truncate">{chartTitle}</h3>
@@ -138,46 +107,37 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
         </div>
       </div>
 
-      <div className="flex-1 w-full min-h-0">
+      <div className="flex-1 w-full min-h-0 flex flex-col">
         {chartType === 'bar' ? (
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart
-              data={topItems}
-              layout="vertical"
-              margin={{ top: 4, right: 20, left: 4, bottom: 4 }}
-            >
-              <XAxis type="number" stroke="#64748b" fontSize={11} tickLine={false} unit={` ${unitLabel}`} />
-              <YAxis
-                type="category"
-                dataKey="component"
-                stroke={isLight ? '#475569' : '#94a3b8'}
-                fontSize={11}
-                tickLine={false}
-                width={165}
-                tick={renderYAxisTick}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: isLight ? '#ffffff' : '#0f172a',
-                  borderColor: isLight ? '#cbd5e1' : '#334155',
-                  borderRadius: '0.5rem',
-                  fontSize: '12px',
-                  color: isLight ? '#0f172a' : '#f8fafc'
-                }}
-                itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
-                labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
-                formatter={(val: any) => [`${val} ${unitLabel}`, isEvents ? 'Activity' : 'Drain']}
-              />
-              <Bar dataKey="mahRounded" radius={[0, 4, 4, 0]}>
-                {topItems.map((_entry, index) => (
-                  <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+          <div className="flex-1 flex flex-col justify-between gap-2 py-1">
+            {topItems.map((item, idx) => {
+              const barPct = Math.max(2, (item.mahRounded / maxVal) * 100);
+              const color = COLORS[idx % COLORS.length];
+              return (
+                <div
+                  key={`${item.component}-${idx}`}
+                  title={`${item.component}: ${item.mahRounded.toLocaleString()} ${unitLabel} (${item.percentage}%)`}
+                  className="space-y-1 min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs min-w-0">
+                    <span className="font-medium text-slate-200 truncate">{item.component}</span>
+                    <span className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
+                      {item.mahRounded.toLocaleString()} {unitLabel} · {item.percentage}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-800/80 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${barPct}%`, backgroundColor: color }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
-          <div className="flex flex-col @[440px]:flex-row items-center gap-3 h-full min-h-0">
-            <div className="flex-1 w-full h-full min-h-[165px]">
+          <div className="flex flex-col @[420px]:flex-row items-center gap-3 flex-1 min-h-0">
+            <div className="w-full @[420px]:w-[52%] h-[200px] @[420px]:h-[245px] shrink-0">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -186,8 +146,8 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                     nameKey="component"
                     cx="50%"
                     cy="50%"
-                    innerRadius="46%"
-                    outerRadius="88%"
+                    innerRadius="48%"
+                    outerRadius="92%"
                     paddingAngle={2}
                   >
                     {topItems.map((_entry, index) => (
@@ -209,11 +169,11 @@ export const TopConsumersChart: React.FC<TopConsumersChartProps> = ({ consumers,
                 </PieChart>
               </ResponsiveContainer>
             </div>
-            <div className="w-full @[440px]:w-[48%] shrink-0 grid grid-cols-2 @[440px]:grid-cols-1 gap-x-3 gap-y-1.5 text-[11px] overflow-y-auto max-h-[84px] @[440px]:max-h-full pr-1">
+            <div className="w-full @[420px]:w-[48%] grid grid-cols-2 @[420px]:grid-cols-1 gap-x-3 gap-y-1.5 text-[11px] pr-1">
               {topItems.map((item, idx) => (
                 <div
                   key={`${item.component}-${idx}`}
-                  title={`${item.component}: ${item.mahRounded} ${unitLabel} (${item.percentage}%)`}
+                  title={`${item.component}: ${item.mahRounded.toLocaleString()} ${unitLabel} (${item.percentage}%)`}
                   className="flex items-center justify-between gap-1.5 min-w-0"
                 >
                   <span className="flex items-center gap-1.5 min-w-0">

@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.28 - 2026-12-06
+
+### Improvements & Fixes
+- **Bar & Pie Chart Readability:** Replaced the cramped SVG Bar Chart in **Top Energy Drainers / Top Active Wakeup Drivers** with a full-width horizontal bar list so every app/subsystem displays its full name, exact value, and percentage without skipped or clipped labels. Updated the Pie Chart container and legend sizing so the donut fills the available space and every legend item stays unclipped.
+- **ADB Refresh Activity Log:** Fixed manual **Refresh** clicks in the ADB panel so every click appends a fresh timestamped status entry to the Activity Log even when the connection state has not changed.
+
+---
+
 ## Version 2.0.27 - 2026-12-06
 
 ### Improvements & Fixes

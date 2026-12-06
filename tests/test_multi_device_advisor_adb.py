@@ -447,6 +447,8 @@ def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, 
     assert len(st_logged["logs"]) == 1
     assert st_logged["logs"][0]["ok"] is True
     assert "Connected:" in st_logged["logs"][0]["summary"]
+    st_logged_2 = adb_service.get_adb_status(ping=False, log_status=True)
+    assert len(st_logged_2["logs"]) == 2
     adb_service.clear_adb_logs()
 
 

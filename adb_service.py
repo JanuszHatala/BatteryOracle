@@ -196,14 +196,14 @@ def get_adb_status(ping: bool = False, log_status: bool = False) -> Dict[str, An
                 f"{d['serial']} ({d['model']})" if d.get("model") else d["serial"]
                 for d in online
             )
-            _record_adb_log("adb devices -l", True, summary, dedupe_consecutive=True)
+            _record_adb_log("adb devices -l", True, summary, dedupe_consecutive=False)
         elif devices:
             summary = "Devices listed (not ready): " + ", ".join(
                 f"{d['serial']} ({d.get('state', '?')})" for d in devices
             )
-            _record_adb_log("adb devices -l", False, summary, dedupe_consecutive=True)
+            _record_adb_log("adb devices -l", False, summary, dedupe_consecutive=False)
         else:
-            _record_adb_log("adb devices -l", False, "No ADB devices connected", dedupe_consecutive=True)
+            _record_adb_log("adb devices -l", False, "No ADB devices connected", dedupe_consecutive=False)
 
     return {
         "available": True,
