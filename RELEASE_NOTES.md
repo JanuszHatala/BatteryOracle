@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.30 - 2026-12-06
+
+### Improvements & Fixes
+- **Real-Time ADB Bugreport Percentage Streaming:** Updated the backend `adb bugreport` runner to allocate a pseudo-terminal (PTY) with non-blocking `select` reads so `adb` flushes `[XX%]` progress immediately instead of buffering until completion, updating the Activity Log and progress bar live from `0%` to `100%`.
+
+---
+
 ## Version 2.0.29 - 2026-12-06
 
 ### Improvements & Fixes

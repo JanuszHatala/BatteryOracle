@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.30] - 2026-12-06
+- **PTY-Backed ADB Bugreport Progress Streaming (`adb_service.py`, `InteractiveInvestigationPanel.tsx`, `test_multi_device_advisor_adb.py`):** Switched `_run_adb_bugreport_with_progress` from `subprocess.PIPE` (`read(256)`) to `pty.openpty()` + `select.select` + `os.read(master_fd, 4096)` with ANSI stripping so `adb bugreport` emits live `[XX%]` progress immediately without stdio buffering, and guarded frontend completion handling with `sawActiveCaptureJobRef`.
+
 ## [2.0.29] - 2026-12-06
 - **Bugreports Volume Mapping & Local-TZ Naming (`docker-compose.yml`, `adb_service.py`):** Mounted `./bugreports:/app/bugreports` (`BATTERY_ORACLE_BUGREPORTS_DIR=/app/bugreports`) so `capture_bugreport_from_device` writes and preserves `<YYYYMMDDHHMM>_bugreport.zip` (using `device_timezone` via `ZoneInfo`) directly in the project `bugreports/` folder.
 - **Live Streaming ADB Capture Job & Auto-Select (`adb_service.py`, `api_server.py`, `types/api.ts`, `client.ts`, `InteractiveInvestigationPanel.tsx`, `App.tsx`):** Added `_run_adb_bugreport_with_progress` (`subprocess.Popen` parsing `[XX%]`), `start_bugreport_capture_job` (`POST /api/v1/adb/capture-bugreport/start`), and `capture_job` status polling every 1.5s updating the Activity Log in place and awaiting `loadData()` before `setSelectedReportId(newReportId)`.

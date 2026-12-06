@@ -456,3 +456,34 @@ def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, 
     adb_service.clear_adb_logs()
 
 
+def test_adb_bugreport_pty_progress_streaming(monkeypatch, tmp_path):
+    import sys
+
+    fake_adb = tmp_path / "fake_adb.py"
+    fake_adb.write_text(
+        "import sys, time\n"
+        "sys.stdout.write('[  5%] starting\\r')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(0.05)\n"
+        "sys.stdout.write('[ 42%] dumping\\r')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(0.05)\n"
+        "sys.stdout.write('[100%] done\\n')\n"
+        "sys.stdout.flush()\n"
+    )
+    wrapper = tmp_path / "adb"
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {fake_adb} \"$@\"\n")
+    wrapper.chmod(0o755)
+    monkeypatch.setattr(adb_service, "_find_adb_binary", lambda: str(wrapper))
+
+    seen = []
+    rc, _tail = adb_service._run_adb_bugreport_with_progress(
+        "192.168.2.124:40283",
+        str(tmp_path / "out"),
+        on_progress=lambda pct, _line: seen.append(pct),
+        timeout=15,
+    )
+    assert rc == 0
+    assert seen == [5, 42, 100]
+
+

@@ -1,5 +1,7 @@
 import os
+import pty
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -156,63 +158,88 @@ def _run_adb_bugreport_with_progress(
     adb_bin = _find_adb_binary()
     if not adb_bin:
         raise RuntimeError("ADB binary is not installed or not found on PATH.")
-    proc = subprocess.Popen(
-        [adb_bin, "-s", target_serial, "bugreport", target_base],
-        shell=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        bufsize=0,
-        env=_adb_env(),
-    )
-    pct_re = re.compile(r"\[\s*(\d{1,3})%\]")
+
+    master_fd, slave_fd = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            [adb_bin, "-s", target_serial, "bugreport", target_base],
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+            env=_adb_env(),
+        )
+    finally:
+        try:
+            os.close(slave_fd)
+        except OSError:
+            pass
+
+    ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+    pct_re = re.compile(r"(?:\[\s*(\d{1,3})%\]|\b(\d{1,3})%)")
     lines_tail: deque = deque(maxlen=25)
     buf = b""
     last_pct = -1
     deadline = time.monotonic() + timeout
 
+    def _process_line(raw_line: bytes) -> None:
+        nonlocal last_pct
+        line = ansi_re.sub("", raw_line.decode("utf-8", errors="replace")).strip()
+        if not line:
+            return
+        lines_tail.append(line)
+        m = pct_re.search(line)
+        if m:
+            pct = max(0, min(100, int(m.group(1) or m.group(2))))
+            if pct != last_pct:
+                last_pct = pct
+                if on_progress:
+                    on_progress(pct, line)
+
     try:
-        assert proc.stdout is not None
         while True:
             if time.monotonic() > deadline:
                 proc.kill()
                 raise RuntimeError(f"adb bugreport timed out after {timeout}s.")
-            chunk = proc.stdout.read(256)
-            if not chunk:
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-                continue
-            buf += chunk
-            parts = re.split(rb"[\r\n]+", buf)
-            buf = parts[-1]
-            for raw_line in parts[:-1]:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line:
+            rlist, _, _ = select.select([master_fd], [], [], 0.25)
+            if rlist:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    if proc.poll() is not None:
+                        break
                     continue
-                lines_tail.append(line)
-                m = pct_re.search(line)
-                if m:
-                    pct = max(0, min(100, int(m.group(1))))
-                    if pct != last_pct:
-                        last_pct = pct
-                        if on_progress:
-                            on_progress(pct, line)
+                buf += chunk
+                parts = re.split(rb"[\r\n]+", buf)
+                buf = parts[-1]
+                for raw_line in parts[:-1]:
+                    _process_line(raw_line)
+            elif proc.poll() is not None:
+                # Drain any remaining bytes after process exit
+                while True:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        break
+                    buf += chunk
+                    parts = re.split(rb"[\r\n]+", buf)
+                    buf = parts[-1]
+                    for raw_line in parts[:-1]:
+                        _process_line(raw_line)
+                break
         if buf:
-            line = buf.decode("utf-8", errors="replace").strip()
-            if line:
-                lines_tail.append(line)
-                m = pct_re.search(line)
-                if m:
-                    pct = max(0, min(100, int(m.group(1))))
-                    if pct != last_pct and on_progress:
-                        on_progress(pct, line)
+            _process_line(buf)
         rc = proc.wait(timeout=10)
     finally:
-        if proc.stdout:
-            try:
-                proc.stdout.close()
-            except Exception:
-                pass
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
     return rc, "\n".join(lines_tail)
 
 
