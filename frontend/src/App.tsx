@@ -617,6 +617,7 @@ function AppContent({
         onClose={() => setIsUploadOpen(false)}
         onUploadSuccess={handleUploadSuccess}
         defaultTimezone={settings?.device_timezone || 'Europe/Warsaw'}
+        activeDeviceKey={activeDeviceKey}
         autoDiagnoseDefault={Boolean(settings?.auto_diagnose_on_import)}
         onAutoDiagnoseChange={async (enabled) => {
           setSettings((prev) => (prev ? { ...prev, auto_diagnose_on_import: enabled } : prev));

@@ -636,6 +636,7 @@ export interface AdbCaptureJob {
   job_id?: string | null;
   serial?: string | null;
   filename?: string | null;
+  phase?: string | null;
   pct: number;
   stage: string;
   report_id?: number | null;

@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.31"
+APP_VERSION = "2.0.32"
 
 
 @asynccontextmanager
@@ -2367,6 +2367,7 @@ def capture_adb_bugreport_endpoint(req: Optional[schemas.AdbCaptureBugreportRequ
             serial=req.serial if req else None,
             custom_name=req.custom_name if req else None,
             description=req.description if req else None,
+            auto_diagnose=bool(req.auto_diagnose) if req else False,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2382,6 +2383,7 @@ def start_adb_bugreport_capture_endpoint(req: Optional[schemas.AdbCaptureBugrepo
             serial=req.serial if req else None,
             custom_name=req.custom_name if req else None,
             description=req.description if req else None,
+            auto_diagnose=bool(req.auto_diagnose) if req else False,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.32] - 2026-12-09
+- **Import Modal Direct ADB Capture & Pipeline Progress (`UploadModal.tsx`, `App.tsx`, `adb_service.py`, `schemas.py`, `api_server.py`, `client.ts`, `types/api.ts`):** Added `auto_diagnose` and `phase` tracking (`capturing`, `pulling`, `unpacking`, `telemetry`, `history`, `ai_diagnose`, `saving`, `completed`) to `start_bugreport_capture_job` and `capture_bugreport_from_device`, and updated `UploadModal.tsx` to detect connected ADB devices, offer **Capture via ADB** vs **Upload ZIP / TXT**, and render the same unified progress bar and Import Pipeline checklist.
+
 ## [2.0.31] - 2026-12-06
 - **Direct `bugreportz -p` + `adb pull` Progress Pipeline (`adb_service.py`, `test_multi_device_advisor_adb.py`):** Updated `capture_bugreport_from_device` to run `adb shell bugreportz -p` (parsing `PROGRESS:cur/max` for `0%-95%`) and `adb pull` (`95%-99%`) with remote `rm -f` cleanup and legacy `adb bugreport` fallback, fixing `adb 34.0.5-debian` silently hiding progress until completion.
 

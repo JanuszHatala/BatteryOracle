@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.32 - 2026-12-09
+
+### Improvements & Fixes
+- **Direct ADB Capture in Import Modal:** When an ADB device is connected, the **Import Android Bugreport** modal now offers a **Capture via ADB** source alongside **Upload ZIP / TXT** (supporting custom report naming, device selection, and the optional immediate AI diagnostic plan toggle) with the same live progress bar and step-by-step **Import Pipeline** checklist (`Capturing bugreport on device` -> `Pulling archive` -> `Unpacking` -> `Telemetry` -> `History` -> `Saving`).
+
+---
+
 ## Version 2.0.31 - 2026-12-06
 
 ### Improvements & Fixes

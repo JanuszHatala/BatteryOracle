@@ -388,7 +388,7 @@ def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_e
     monkeypatch.setattr(
         telemetry_service,
         "process_bugreport_upload",
-        lambda filename, file_bytes, timezone="UTC", auto_diagnose=False: {
+        lambda filename, file_bytes, timezone="UTC", auto_diagnose=False, progress_callback=None: {
             "file_hash": "adbhash123",
             "filename": filename,
             "custom_name": "Captured ADB",
@@ -406,7 +406,7 @@ def test_adb_test_connection_and_bugreport_capture_and_known_packages(isolated_e
         },
     )
     monkeypatch.setenv("BATTERY_ORACLE_BUGREPORTS_DIR", str(tmp_path / "bugreports"))
-    res_cap = client.post("/api/v1/adb/capture-bugreport", json={"device_key": "Google Blazer"})
+    res_cap = client.post("/api/v1/adb/capture-bugreport", json={"device_key": "Google Blazer", "auto_diagnose": False})
     assert res_cap.status_code == 200
     assert res_cap.json()["success"] is True
     assert res_cap.json()["report_id"] > 0
@@ -453,6 +453,7 @@ def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, 
     st_logged_2 = adb_service.get_adb_status(ping=False, log_status=True)
     assert len(st_logged_2["logs"]) == 2
     assert "capture_job" in st_logged_2
+    assert "phase" in st_logged_2["capture_job"]
     adb_service.clear_adb_logs()
 
 

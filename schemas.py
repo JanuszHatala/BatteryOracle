@@ -593,3 +593,4 @@ class AdbCaptureBugreportRequest(BaseModel):
     serial: Optional[str] = None
     custom_name: Optional[str] = None
     description: Optional[str] = None
+    auto_diagnose: bool = False

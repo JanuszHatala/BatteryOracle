@@ -26,6 +26,7 @@ _ADB_CAPTURE_JOB: Dict[str, Any] = {
     "job_id": None,
     "serial": None,
     "filename": None,
+    "phase": "idle",
     "pct": 0,
     "stage": "",
     "report_id": None,
@@ -698,7 +699,9 @@ def capture_bugreport_from_device(
     serial: Optional[str] = None,
     custom_name: Optional[str] = None,
     description: Optional[str] = None,
+    auto_diagnose: bool = False,
     on_progress: Optional[Callable[[int, str], None]] = None,
+    on_phase_progress: Optional[Callable[[str, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Capture a full Android bugreport zip over ADB and import it directly into BatteryOracle."""
     target_serial, err = resolve_target_serial(device_key=device_key, explicit_serial=serial)
@@ -719,11 +722,15 @@ def capture_bugreport_from_device(
         "Capturing bugreport (0%)...",
     )
 
-    def _emit_progress(pct: int, stage_text: str) -> None:
+    def _emit_progress(pct: int, stage_text: str, phase: str = "capturing") -> None:
         log_entry["ts"] = datetime.now().strftime("%H:%M:%S")
         log_entry["summary"] = stage_text[:220]
         if on_progress:
             on_progress(pct, stage_text)
+        if on_phase_progress:
+            on_phase_progress(phase, pct, stage_text)
+
+    _emit_progress(2, "Capturing bugreport on device (0%)...", phase="capturing")
 
     try:
         out_dir = _bugreports_dir()
@@ -744,8 +751,9 @@ def capture_bugreport_from_device(
                 target_serial,
                 base_target,
                 on_progress=lambda pct, _line: _emit_progress(
-                    min(95, int(pct * 0.95)),
-                    f"Capturing bugreport: {min(95, int(pct * 0.95))}%...",
+                    max(2, min(55, 2 + int(pct * 0.53))),
+                    f"Capturing bugreport on device: {pct}%...",
+                    phase="capturing",
                 ),
                 timeout=300,
                 adb_args=["-s", target_serial, "shell", "bugreportz", "-p"],
@@ -758,13 +766,14 @@ def capture_bugreport_from_device(
                     break
 
             if rc == 0 and remote_zip:
-                _emit_progress(95, "Pulling bugreport archive (95%)...")
+                _emit_progress(56, "Pulling bugreport archive over ADB (0%)...", phase="pulling")
                 rc, pull_out = _run_adb_bugreport_with_progress(
                     target_serial,
                     base_target,
                     on_progress=lambda pct, _line: _emit_progress(
-                        95 + int(pct * 0.04),
-                        f"Pulling bugreport archive: {95 + int(pct * 0.04)}%...",
+                        min(65, 56 + int(pct * 0.09)),
+                        f"Pulling bugreport archive over ADB: {pct}%...",
+                        phase="pulling",
                     ),
                     timeout=180,
                     adb_args=["-s", target_serial, "pull", remote_zip, zip_path],
@@ -779,7 +788,11 @@ def capture_bugreport_from_device(
                 rc, out_msg = _run_adb_bugreport_with_progress(
                     target_serial,
                     base_target,
-                    on_progress=lambda pct, _line: _emit_progress(pct, f"Capturing bugreport: {pct}%..."),
+                    on_progress=lambda pct, _line: _emit_progress(
+                        max(2, min(65, 2 + int(pct * 0.63))),
+                        f"Capturing bugreport: {pct}%...",
+                        phase="capturing",
+                    ),
                     timeout=300,
                 )
             elif rc == 0 and not remote_zip:
@@ -799,14 +812,22 @@ def capture_bugreport_from_device(
         raise
 
     size_mb = round(len(content) / (1024 * 1024), 2)
-    _emit_progress(100, f"Parsing & importing {filename} ({size_mb} MB)...")
+    _emit_progress(66, f"Unpacking & parsing {filename} ({size_mb} MB)...", phase="unpacking")
 
-    processed = telemetry_service.process_bugreport_upload(
-        filename=filename,
-        file_bytes=content,
-        timezone=effective_tz,
-        auto_diagnose=False,
-    )
+    def _upload_progress_cb(phase: str, pct: int, msg: str) -> None:
+        mapped_pct = min(94, 66 + int(max(0, min(100, pct)) * 0.28))
+        _emit_progress(mapped_pct, msg or f"Processing ({phase})...", phase=phase)
+
+    upload_kwargs: Dict[str, Any] = {
+        "filename": filename,
+        "file_bytes": content,
+        "timezone": effective_tz,
+        "auto_diagnose": bool(auto_diagnose),
+    }
+    if on_phase_progress is not None:
+        upload_kwargs["progress_callback"] = _upload_progress_cb
+
+    processed = telemetry_service.process_bugreport_upload(**upload_kwargs)
 
     existing = db.get_report_by_hash(processed["file_hash"])
     if existing:
@@ -818,7 +839,7 @@ def capture_bugreport_from_device(
                 bugreport_archive.prune_device_archives(dk_ex)
             except Exception:
                 pass
-        _emit_progress(100, f"Matched existing #{existing['id']} ({size_mb} MB) -> {os.path.basename(zip_path)}")
+        _emit_progress(100, f"Matched existing #{existing['id']} ({size_mb} MB) -> {os.path.basename(zip_path)}", phase="completed")
         return {
             "success": True,
             "duplicate": True,
@@ -836,6 +857,7 @@ def capture_bugreport_from_device(
         prior_count = len(db.get_all_reports_summary(device_key=dev_key))
         resolved_name = f"Day {prior_count + 1} - {ts_tag}_bugreport"
 
+    _emit_progress(96, "Saving report to database...", phase="saving")
     report_id = db.save_report(
         file_hash=processed["file_hash"],
         filename=processed["filename"],
@@ -860,7 +882,7 @@ def capture_bugreport_from_device(
     except Exception:
         pass
 
-    _emit_progress(100, f"Imported #{report_id} ({size_mb} MB) -> {os.path.basename(zip_path)}")
+    _emit_progress(100, f"Imported #{report_id} ({size_mb} MB) -> {os.path.basename(zip_path)}", phase="completed")
     return {
         "success": True,
         "duplicate": False,
@@ -878,8 +900,9 @@ def start_bugreport_capture_job(
     serial: Optional[str] = None,
     custom_name: Optional[str] = None,
     description: Optional[str] = None,
+    auto_diagnose: bool = False,
 ) -> Dict[str, Any]:
-    """Start an asynchronous ADB bugreport capture job with live percentage progress."""
+    """Start an asynchronous ADB bugreport capture job with live percentage and phase progress."""
     target_serial, err = resolve_target_serial(device_key=device_key, explicit_serial=serial)
     if err or not target_serial:
         raise RuntimeError(err or "No connected ADB device.")
@@ -893,8 +916,9 @@ def start_bugreport_capture_job(
             "job_id": job_id,
             "serial": target_serial,
             "filename": None,
-            "pct": 0,
-            "stage": "Starting bugreport capture (0%)...",
+            "phase": "capturing",
+            "pct": 2,
+            "stage": "Starting bugreport capture on device (0%)...",
             "report_id": None,
             "custom_name": None,
             "size_mb": None,
@@ -904,9 +928,10 @@ def start_bugreport_capture_job(
         snapshot = dict(_ADB_CAPTURE_JOB)
 
     def _runner() -> None:
-        def _on_prog(pct: int, stage_text: str) -> None:
+        def _on_phase_prog(phase: str, pct: int, stage_text: str) -> None:
             with _ADB_CAPTURE_LOCK:
                 if _ADB_CAPTURE_JOB.get("job_id") == job_id:
+                    _ADB_CAPTURE_JOB["phase"] = phase
                     _ADB_CAPTURE_JOB["pct"] = pct
                     _ADB_CAPTURE_JOB["stage"] = stage_text
 
@@ -916,12 +941,14 @@ def start_bugreport_capture_job(
                 serial=target_serial,
                 custom_name=custom_name,
                 description=description,
-                on_progress=_on_prog,
+                auto_diagnose=auto_diagnose,
+                on_phase_progress=_on_phase_prog,
             )
             with _ADB_CAPTURE_LOCK:
                 if _ADB_CAPTURE_JOB.get("job_id") == job_id:
                     _ADB_CAPTURE_JOB.update({
                         "active": False,
+                        "phase": "completed",
                         "pct": 100,
                         "stage": f"Imported #{res['report_id']} ({res['size_mb']} MB)",
                         "filename": res.get("filename"),

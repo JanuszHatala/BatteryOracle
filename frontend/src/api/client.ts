@@ -981,7 +981,7 @@ export const api = {
       body: JSON.stringify(payload || {})
     }),
 
-  captureAdbBugreport: (payload?: { device_key?: string; serial?: string; custom_name?: string; description?: string }) =>
+  captureAdbBugreport: (payload?: { device_key?: string; serial?: string; custom_name?: string; description?: string; auto_diagnose?: boolean }) =>
     request<{
       success: boolean;
       duplicate?: boolean;
@@ -995,11 +995,12 @@ export const api = {
       body: JSON.stringify(payload || {})
     }),
 
-  startAdbBugreportCapture: (payload?: { device_key?: string; serial?: string; custom_name?: string; description?: string }) =>
+  startAdbBugreportCapture: (payload?: { device_key?: string; serial?: string; custom_name?: string; description?: string; auto_diagnose?: boolean }) =>
     request<{
       active: boolean;
       job_id?: string | null;
       serial?: string | null;
+      phase?: string | null;
       pct: number;
       stage: string;
     }>('/adb/capture-bugreport/start', {
