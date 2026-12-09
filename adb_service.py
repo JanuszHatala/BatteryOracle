@@ -380,6 +380,7 @@ def connect_device(host_port: str, device_key: Optional[str] = None) -> Dict[str
     ok = res.returncode == 0 and ("connected to" in low or "already connected" in low)
     if ok:
         db.set_setting("adb_last_endpoint", endpoint)
+        db.set_setting("adb_should_reconnect", "1")
         if device_key:
             db.upsert_device(device_key, adb_endpoint=endpoint, adb_serial=endpoint)
     _record_adb_log(f"adb connect {endpoint}", ok, out or ("Connected." if ok else "Connection failed."))
@@ -400,12 +401,51 @@ def disconnect_device(host_port: Optional[str] = None) -> Dict[str, Any]:
         res = _run_adb_raw(["disconnect"], timeout=10)
         cmd_label = "adb disconnect"
     out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+    if res.returncode == 0:
+        db.set_setting("adb_should_reconnect", "0")
     _record_adb_log(cmd_label, res.returncode == 0, out or "Disconnected.")
     return {
         "success": res.returncode == 0,
         "output": out or "Disconnected.",
         "status": get_adb_status(),
     }
+
+
+def auto_reconnect_last_device(timeout: int = 6) -> Optional[Dict[str, Any]]:
+    """Reconnect to the last known wireless ADB endpoint on server startup if enabled."""
+    last_ep = (db.get_setting("adb_last_endpoint", "") or "").strip()
+    if not last_ep:
+        return None
+    should_reconnect = db.get_setting("adb_should_reconnect", "1")
+    if should_reconnect == "0":
+        return None
+    if not _find_adb_binary():
+        return None
+    try:
+        endpoint = validate_host_port(last_ep)
+        res = _run_adb_raw(["connect", endpoint], timeout=timeout)
+        out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+        low = out.lower()
+        ok = res.returncode == 0 and ("connected to" in low or "already connected" in low)
+        _record_adb_log(
+            f"adb connect {endpoint} (startup auto-reconnect)",
+            ok,
+            out or ("Connected." if ok else "Auto-reconnect failed."),
+        )
+        return {"attempted": True, "success": ok, "endpoint": endpoint, "output": out}
+    except Exception as exc:
+        _record_adb_log(
+            f"adb connect {last_ep} (startup auto-reconnect)",
+            False,
+            str(exc) or "Auto-reconnect error.",
+        )
+        return {"attempted": True, "success": False, "endpoint": last_ep, "output": str(exc)}
+
+
+def start_background_auto_reconnect() -> None:
+    """Trigger startup wireless ADB auto-reconnect in a non-blocking daemon thread."""
+    t = threading.Thread(target=auto_reconnect_last_device, daemon=True)
+    t.start()
 
 
 def resolve_target_serial(

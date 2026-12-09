@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.34 - 2026-12-09
+
+### Improvements & Fixes
+- **Automatic Wireless ADB Reconnect on Startup:** BatteryOracle now remembers whether your last Wireless ADB session was active (`adb_should_reconnect`) and automatically runs `adb connect` in the background to your saved endpoint (`adb_last_endpoint`) when the Docker container boots. Manually clicking **Disconnect** pauses auto-reconnect until you connect again, while keeping your saved IP and port pre-filled.
+
+---
+
 ## Version 2.0.33 - 2026-12-09
 
 ### Improvements & Fixes

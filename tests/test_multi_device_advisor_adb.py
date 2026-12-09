@@ -508,3 +508,44 @@ def test_adb_bugreport_pty_progress_streaming(monkeypatch, tmp_path):
     assert "OK:/bugreports/b.zip" in out_bz
 
 
+def test_adb_startup_auto_reconnect_respects_manual_disconnect(isolated_env, monkeypatch):
+    import types
+
+    calls = []
+    monkeypatch.setattr(adb_service, "_find_adb_binary", lambda: "/usr/bin/adb")
+
+    def fake_raw(args, timeout=15):
+        calls.append(args)
+        if args == ["version"]:
+            return types.SimpleNamespace(returncode=0, stdout="Android Debug Bridge version 1.0.41\n", stderr="")
+        if args[:1] == ["connect"]:
+            return types.SimpleNamespace(returncode=0, stdout=f"connected to {args[1]}\n", stderr="")
+        if args[:1] == ["disconnect"]:
+            return types.SimpleNamespace(returncode=0, stdout="disconnected everything\n", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb_service, "_run_adb_raw", fake_raw)
+    adb_service.clear_adb_logs()
+
+    res_conn = adb_service.connect_device("192.168.2.124:40283")
+    assert res_conn["success"] is True
+    assert db.get_setting("adb_last_endpoint") == "192.168.2.124:40283"
+    assert db.get_setting("adb_should_reconnect") == "1"
+
+    calls.clear()
+    res_auto = adb_service.auto_reconnect_last_device()
+    assert res_auto is not None and res_auto["success"] is True
+    assert ["connect", "192.168.2.124:40283"] in calls
+    assert any("startup auto-reconnect" in e["command"] for e in adb_service.get_adb_status()["logs"])
+
+    # Manual disconnect disables auto-reconnect on next startup while preserving last endpoint
+    adb_service.disconnect_device("192.168.2.124:40283")
+    assert db.get_setting("adb_should_reconnect") == "0"
+    assert db.get_setting("adb_last_endpoint") == "192.168.2.124:40283"
+
+    calls.clear()
+    assert adb_service.auto_reconnect_last_device() is None
+    assert calls == []
+    adb_service.clear_adb_logs()
+
+

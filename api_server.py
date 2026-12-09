@@ -23,13 +23,14 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.33"
+APP_VERSION = "2.0.34"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Non-destructive database initialization
     db.init_db()
+    adb_service.start_background_auto_reconnect()
     yield
 
 

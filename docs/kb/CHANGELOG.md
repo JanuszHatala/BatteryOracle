@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.34] - 2026-12-09
+- **Startup Wireless ADB Auto-Reconnect (`adb_service.py`, `api_server.py`, `test_multi_device_advisor_adb.py`):** Added `adb_should_reconnect` persistence (`1` on `connect_device`, `0` on `disconnect_device` while preserving `adb_last_endpoint`), `auto_reconnect_last_device` / `start_background_auto_reconnect`, and non-blocking invocation inside FastAPI's `lifespan` startup hook.
+
 ## [2.0.33] - 2026-12-09
 - **Interactive Advisor Separation & Fresh-Scope Guardrail (`agent_service.py`, `InteractiveInvestigationPanel.tsx`, `test_agent_service.py`):** Upgraded `_ADVISOR_PRESETS` (`investigate` now runs conversational triage without forcing `synthesize_report`; added `live_adb_probe` and `propose_experiment`), tagged `tool_result` trace entries with `focus_report_id` + `focus_scope`, enforced a one-time retry when `synthesize_report` is attempted with 0 fresh focus tools on multi-report devices, replaced the `"Run Agent"` strip with `Investigate` / `ADB Probe` / `Write Report`, renamed the composer button to `Write Report` / `Update Report`, and added contextual follow-up chips under the latest reply.
 - **UID 1051 & ADB Sanitizer Fixes (`parser.py`, `test_parser.py`):** Mapped `1051` / `uid 1051` to `Network Daemon / netd (UID 1051)`, corrected `adb shell dumpsys deviceidle deep` to `force-idle deep`, and annotated `dumpsys batterystats --reset` with a caution comment.
