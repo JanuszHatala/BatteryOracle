@@ -82,6 +82,8 @@ STANDARD_COMPONENTS = {
     "uid 1046": "Media Codec (UID 1046)",
     "1047": "Camera Server (UID 1047)",
     "uid 1047": "Camera Server (UID 1047)",
+    "1051": "Network Daemon / netd (UID 1051)",
+    "uid 1051": "Network Daemon / netd (UID 1051)",
     "1067": "Statsd Service (UID 1067)",
     "uid 1067": "Statsd Service (UID 1067)",
     "1068": "Incident Daemon (UID 1068)",
@@ -514,6 +516,12 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
     # 2. Fix common LLM ADB command syntax errors & ensure host 'adb shell' prefix
     # Android shell does not have a standalone 'deviceidle' binary; it belongs to 'dumpsys deviceidle'
     text = re.sub(r'\badb\s+shell\s+deviceidle\b', 'adb shell dumpsys deviceidle', text)
+    text = re.sub(r'\badb\s+shell\s+dumpsys\s+deviceidle\s+deep\b', 'adb shell dumpsys deviceidle force-idle deep', text)
+    text = re.sub(
+        r'(?m)^(\s*adb\s+shell\s+dumpsys\s+batterystats\s+--reset\b[^\n#]*)$',
+        r'\1  # CAUTION: resets batterystats counters (use only right before a controlled test)',
+        text,
+    )
     text = re.sub(r'\bcmd\s+package\s+unsuspended\b', 'cmd package unsuspend', text)
     text = re.sub(r'\bdumpsys\s+wifi\s+multicalists?\b', 'dumpsys wifi', text)
 

@@ -1057,6 +1057,8 @@ def _run_agent_loop_stream(
             "model": model_id,
             "created_at": db.utc_now_iso(),
             "compacted": False,
+            "focus_report_id": report["id"],
+            "focus_scope": scope,
         })
         session = db.update_agent_session(session_id, status="investigating", pending_tool_approval={}, trace=trace)
         ctx_stats = compute_context_stats(session, system_prompt, model_id)
@@ -1080,6 +1082,7 @@ def _run_agent_loop_stream(
     called_tool_sigs: set = set()
     max_compare_by_scope: Dict[str, int] = {}
     synthesis_retried = False
+    retried_missing_tools = False
     retry_directive_override = ""
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
@@ -1119,7 +1122,12 @@ def _run_agent_loop_stream(
         elif force_finalize or (not conversation_mode and qa_rounds >= MAX_SAFETY_ROUNDS):
             directive = "\n\nDIRECTIVE: You MUST now output action 'synthesize_report' with a complete, grounded final report and memory_updates."
         elif request_new_report:
-            directive = "\n\nDIRECTIVE: The user explicitly requested a revised/updated report version. Gather any missing info with tools if needed, then emit 'synthesize_report' to produce the next report version."
+            directive = (
+                f"\n\nDIRECTIVE: The user explicitly requested a revised/updated Canvas report for the ACTIVE FOCUS "
+                f"(Report #{report['id']}, scope='{scope}'). Verify exact metrics for scope='{scope}' using tools if not yet fetched "
+                "for this focus (never mix Night KPIs into Full Timeline or full-window wakeup counts into Custom Window, and never cite "
+                "app multicast locks unless verified in the current bugreport's raw wifi dump), then emit 'synthesize_report' to produce the next report version."
+            )
         elif conversation_mode:
             if tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
                 directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output 'reply_user' now with your grounded findings (or 'synthesize_report' only if a formal Canvas report was explicitly requested)."
@@ -1183,6 +1191,8 @@ def _run_agent_loop_stream(
             "model": model_id,
             "created_at": db.utc_now_iso(),
             "compacted": False,
+            "focus_report_id": report["id"],
+            "focus_scope": scope,
         })
 
         if act == "tool_call" and not force_finalize and tool_calls_this_turn < MAX_TOOL_CALLS_PER_TURN:
@@ -1259,6 +1269,8 @@ def _run_agent_loop_stream(
                 "model": model_id,
                 "created_at": db.utc_now_iso(),
                 "compacted": False,
+                "focus_report_id": report["id"],
+                "focus_scope": scope,
             })
             db.update_agent_session(session_id, trace=trace)
             ctx_stats = compute_context_stats(db.get_agent_session(session_id), system_prompt, model_id)
@@ -1378,6 +1390,30 @@ def _run_agent_loop_stream(
 
         else:
             # Synthesize final or revised report
+            if (
+                request_new_report
+                and tool_calls_this_turn == 0
+                and not force_finalize
+                and not retried_missing_tools
+            ):
+                has_focus_tool = any(
+                    t.get("type") == "tool_result"
+                    and not t.get("dedup")
+                    and t.get("focus_report_id") == report["id"]
+                    and t.get("focus_scope") == scope
+                    for t in trace
+                )
+                device_reports = db.get_all_reports_summary(device_key=dev_key)
+                has_archive = bool(report.get("archive_path"))
+                if not has_focus_tool and (len(device_reports) >= 2 or has_archive):
+                    retried_missing_tools = True
+                    retry_directive_override = (
+                        f"\n\nDIRECTIVE: Before synthesizing a Canvas report for Report #{report['id']} (scope='{scope}'), "
+                        f"call at least one verification tool for this exact focus (such as `compare_with_previous_reports` with scope='{scope}', "
+                        "`get_scope_telemetry`, `inspect_bugreport_service`, or `adb_inspect` if Live ADB is connected) so every metric and root cause is freshly verified."
+                    )
+                    continue
+
             raw_md = action_obj.get("report_markdown") or raw_resp
             protected_pkgs = agent_brain.get_protected_packages(dev_key)
             clean_md = parser.sanitize_ai_output(
@@ -1758,19 +1794,35 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
 
 _ADVISOR_PRESETS = {
     "investigate": (
-        "Investigate the currently focused bugreport and time window. Use telemetry tools and raw dumpsys inspection "
-        "(if archived) to pinpoint root causes, compare against prior nights, and recommend concrete next actions."
+        "Run a live interactive forensic investigation for the currently focused bugreport and time window. "
+        "Do NOT emit `synthesize_report` yet. First call `compare_with_previous_reports` (and `get_scope_telemetry` / "
+        "`inspect_bugreport_service` if raw archive is available, plus `adb_inspect` if Live ADB is Connected). "
+        "If an unexplained >35% drain swing, radio change, or open hypothesis appears, use `ask_user` (1-2 sharp multiple-choice questions). "
+        "If a controllable isolation test is needed, log/score it via `manage_experiment`. Otherwise reply via `reply_user` with crisp, "
+        "evidence-backed findings and clear next-step options."
+    ),
+    "live_adb_probe": (
+        "Live ADB probe requested: call `adb_inspect` on the connected device to inspect live `dumpsys wifi`, `dumpsys deviceidle`, "
+        "`dumpsys power`, or `cmd appops` relevant to the currently focused bugreport. Compare the live device state against the bugreport "
+        "config snapshot to spot any OS reverts or active locks, and reply concisely via `reply_user` (proposing an approval-gated `adb_execute` "
+        "remediation only if safe and warranted)."
+    ),
+    "propose_experiment": (
+        "Review recent multi-night trends (`compare_with_previous_reports`) and existing experiments, then propose and record ONE concrete, "
+        "testable overnight isolation experiment (such as Airplane Mode ON + Wi-Fi ON vs Normal) using `manage_experiment(action='propose')`. "
+        "Explain the hypothesis, exact setup steps, and success criteria via `reply_user`."
     ),
     "review_one_shot": (
         "Read the latest One-Shot diagnostic report(s) for the current focus using `inspect_saved_diagnoses`, "
-        "cross-check every claim against raw telemetry/config/dumpsys, and highlight anything missed, overstated, or confirmed."
+        "cross-check every claim against raw telemetry/config/dumpsys, and highlight anything missed, overstated, or confirmed via `reply_user`."
     ),
     "evaluate_experiments": (
         "Review all active and proposed experiments for this device against the currently focused bugreport. "
-        "Score active experiments (`passed`, `partial`, or `failed`) using `manage_experiment`, and propose the next experiment."
+        "Score active experiments (`passed`, `partial`, or `failed`) using `manage_experiment`, and propose the next experiment via `reply_user`."
     ),
     "write_report": (
-        "Synthesize a complete 4-section Canvas diagnostic report for the currently focused bugreport and scope, "
+        "Verify the exact active scope metrics using tools (`compare_with_previous_reports` / `get_scope_telemetry`) if not yet fetched for this focus, "
+        "then synthesize a complete 4-section Canvas diagnostic report for the currently focused bugreport and scope, "
         "incorporating our investigation findings, One-Shot verification, and active Brain rules."
     ),
 }
@@ -1964,6 +2016,8 @@ def start_or_continue_device_advisor_stream(
             "content": clean_text,
             "created_at": db.utc_now_iso(),
             "compacted": False,
+            "focus_report_id": report["id"],
+            "focus_scope": scope,
         })
         db.update_agent_session(session["id"], status="investigating", messages=messages, last_error={})
     elif created_new:

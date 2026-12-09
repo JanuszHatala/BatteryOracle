@@ -1142,13 +1142,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const handleAdvisorAction = async (opts: {
     message?: string;
-    actionPreset?: 'investigate' | 'review_one_shot' | 'evaluate_experiments' | 'write_report';
+    actionPreset?: 'investigate' | 'review_one_shot' | 'evaluate_experiments' | 'write_report' | 'live_adb_probe' | 'propose_experiment';
     requestNewReport?: boolean;
   }) => {
     const trimmed = (opts.message ?? '').trim();
     const shortFocus = formatReportShortLabel(reportId, reportName);
     const presetLabels: Record<string, string> = {
       investigate: `Investigate current focus (${shortFocus} · ${SCOPE_LABELS[scope] || scope})`,
+      live_adb_probe: `Run live ADB state probe against ${shortFocus}`,
+      propose_experiment: `Propose next isolation experiment for ${shortFocus}`,
       review_one_shot: `Verify One-Shot report(s) for ${shortFocus} · ${SCOPE_LABELS[scope] || scope}`,
       evaluate_experiments: `Evaluate open experiments against ${shortFocus}`,
       write_report: `Write Canvas report for ${shortFocus} · ${SCOPE_LABELS[scope] || scope}`
@@ -1582,8 +1584,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
 
     const defaultReportPrompt = hasAgentForScope
-      ? `Investigate the ${SCOPE_LABELS[scope] || scope} scope (compare with prior reports and inspect live ADB if connected; ask clarifying questions if any major unexplained change appears) and then generate an updated diagnostic report incorporating our discussion.`
-      : `Investigate the ${SCOPE_LABELS[scope] || scope} scope thoroughly (compare with prior reports and inspect live ADB if connected; ask clarifying questions if any major unexplained change or test appears) before generating a complete standalone Canvas report.`;
+      ? `Verify exact metrics for the ${SCOPE_LABELS[scope] || scope} scope first (using tools if not yet fetched for this scope), and generate an updated standalone Canvas report incorporating our investigation and discussion.`
+      : `Verify exact metrics for the ${SCOPE_LABELS[scope] || scope} scope first (compare with prior reports and inspect raw dumpsys or live ADB if connected) before generating a complete standalone Canvas report for this exact scope.`;
     const finalMsg = text || defaultReportPrompt;
     if (!explicitMessage) setFollowupInput('');
 
@@ -2354,6 +2356,36 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 <div className={`prose ${theme === 'dark' ? 'prose-invert' : ''} prose-xs max-w-none`}>
                   <MarkdownView content={msg.content || ''} />
                 </div>
+                {!isSummary && idx === messages.length - 1 && status !== 'running' && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/70">
+                    <button
+                      type="button"
+                      onClick={() => handleSendFollowup(true)}
+                      className="text-[11px] px-2 py-1 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 inline-flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Save as Canvas Report</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAdvisorAction({ actionPreset: 'propose_experiment' })}
+                      className="text-[11px] px-2 py-1 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 inline-flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <FlaskConical className="w-3 h-3" />
+                      <span>Log Experiment</span>
+                    </button>
+                    {(adbStatus?.devices || []).some((d) => d.state === 'device') && (
+                      <button
+                        type="button"
+                        onClick={() => handleAdvisorAction({ actionPreset: 'live_adb_probe' })}
+                        className="text-[11px] px-2 py-1 rounded-md bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Usb className="w-3 h-3" />
+                        <span>Live ADB Probe</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 </div>
               </div>
             );
@@ -2381,6 +2413,16 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               <Sparkles className="w-3.5 h-3.5 mr-1.5" />
               Investigate Focus
             </Button>
+            {(adbStatus?.devices || []).some((d) => d.state === 'device') && (
+              <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'live_adb_probe' })}>
+                <Usb className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+                Live ADB Probe
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'propose_experiment' })}>
+              <FlaskConical className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
+              Propose Experiment
+            </Button>
             <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'review_one_shot' })}>
               <FileText className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
               Verify One-Shot
@@ -2393,7 +2435,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             )}
             <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'write_report' })}>
               <FolderOpen className="w-3.5 h-3.5 mr-1.5 text-indigo-400" />
-              Write Canvas Brief
+              Write Canvas Report
             </Button>
             {artifacts.length > 0 && (
               <Button variant="ghost" size="sm" onClick={() => setActivePanel('artifacts')}>
@@ -3690,6 +3732,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   </button>
                   <button
                     type="button"
+                    onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'propose_experiment' }); }}
+                    disabled={status === 'running'}
+                    className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Propose Experiment</span>
+                  </button>
+                  {adbConnected && (
+                    <button
+                      type="button"
+                      onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'live_adb_probe' }); }}
+                      disabled={status === 'running'}
+                      className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                    >
+                      <Usb className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Live ADB Probe</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
                     onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'review_one_shot' }); }}
                     disabled={status === 'running'}
                     className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
@@ -3720,18 +3782,41 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
             {sessionId && status !== 'running' && !hasAgentForScope && (
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
                 <span className="truncate">
-                  No Interactive Agent report for <strong>{SCOPE_LABELS[scope] || scope}</strong> yet.
+                  Active focus: <strong>{SCOPE_LABELS[scope] || scope}</strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleSendFollowup(true)}
-                  className="shrink-0 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Run Agent ({SHORT_SCOPE_LABELS[scope] || scope})</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
+                    title="Run live conversational investigation, ask clarifying questions, and inspect telemetry/ADB"
+                    className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Investigate</span>
+                  </button>
+                  {adbConnected && (
+                    <button
+                      type="button"
+                      onClick={() => handleAdvisorAction({ actionPreset: 'live_adb_probe' })}
+                      title="Probe live device state over connected ADB and compare with bugreport"
+                      className="px-2 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Usb className="w-3 h-3" />
+                      <span>ADB Probe</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSendFollowup(true)}
+                    title={`Synthesize a formal 4-section Canvas report for ${SCOPE_LABELS[scope] || scope}`}
+                    className="px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <FileText className="w-3 h-3 text-indigo-400" />
+                    <span>Write Report</span>
+                  </button>
+                </div>
               </div>
             )}
             {latestScopeArtifact && (
@@ -3788,14 +3873,14 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     disabled={status === 'running'}
                     title={
                       hasAgentForScope
-                        ? `Generate a new Interactive Agent report version for ${SCOPE_LABELS[scope] || scope}`
-                        : `Generate an Interactive Agent report for ${SCOPE_LABELS[scope] || scope}`
+                        ? `Synthesize an updated 4-section Canvas report for ${SCOPE_LABELS[scope] || scope}`
+                        : `Synthesize a formal 4-section Canvas report for ${SCOPE_LABELS[scope] || scope}`
                     }
                     className="h-7 w-7 @[420px]:w-auto @[420px]:px-2 @[600px]:px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Sparkles className="w-3 h-3 text-indigo-400 shrink-0" />
-                    <span className="hidden @[600px]:inline">{hasAgentForScope ? 'Re-run Report' : `Run (${SHORT_SCOPE_LABELS[scope] || scope})`}</span>
-                    <span className="hidden @[420px]:inline @[600px]:hidden">{hasAgentForScope ? 'Re-run' : 'Run'}</span>
+                    <span className="hidden @[600px]:inline">{hasAgentForScope ? 'Update Report' : 'Write Report'}</span>
+                    <span className="hidden @[420px]:inline @[600px]:hidden">Report</span>
                   </button>
                   <button
                     type="button"

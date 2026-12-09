@@ -462,6 +462,17 @@ def test_sanitize_ai_output_appops_safety_and_redundancy():
     assert "adb shell cmd package unsuspend pl.allegro" in cleaned
     assert "unsuspended" not in cleaned
 
+    assert parser.STANDARD_COMPONENTS["1051"] == "Network Daemon / netd (UID 1051)"
+    raw2 = (
+        "```bash\n"
+        "adb shell deviceidle deep\n"
+        "adb shell dumpsys batterystats --reset\n"
+        "```"
+    )
+    cleaned2 = parser.sanitize_ai_output(raw2, {}, config_snapshot=cfg)
+    assert "adb shell dumpsys deviceidle force-idle deep" in cleaned2
+    assert "# CAUTION: resets batterystats counters" in cleaned2
+
 
 def test_extract_batterystats_extras_wifi_multicast_and_wlan_rx(tmp_path):
     dump_txt = """DUMP OF SERVICE batterystats:

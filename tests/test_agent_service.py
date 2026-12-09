@@ -948,6 +948,76 @@ def test_synthesize_report_completeness_retry(monkeypatch):
     assert "Prioritized Action Plan" in arts[0]["content_md"]
 
 
+def test_fresh_scope_tool_verification_guardrail_and_presets(monkeypatch):
+    assert "live_adb_probe" in agent_service._ADVISOR_PRESETS
+    assert "propose_experiment" in agent_service._ADVISOR_PRESETS
+    assert "Do NOT emit `synthesize_report` yet" in agent_service._ADVISOR_PRESETS["investigate"]
+
+    # Seed two reports for the same device so fresh-scope tool verification applies
+    rid1 = _seed_report()
+    rid2 = db.save_report(
+        file_hash="hash_scope_guard_2",
+        filename="bugreport_2.zip",
+        custom_name="Night 2",
+        description="",
+        timestamp_str="2026-12-02 08:00",
+        device_info="Google Blazer | Build: TEST1 | Capacity: 4822 mAh",
+        summary_text="Estimated power use (mAh):\n  CPU: 100 mAh",
+        chart_df=pd.DataFrame([{"Component": "CPU", "mAh": 100.0}]),
+        history_df=pd.DataFrame([{"Time": pd.Timestamp("2026-12-01 23:00:00"), "Level": 95, "Screen": "off"}]),
+        initial_analysis="Pending",
+        reasoning_trace="Initial",
+        device_key="Google Blazer",
+    )
+    assert rid2 > rid1
+
+    full_body = (
+        "### 1. Executive Summary & Drain Profile\nFull summary.\n\n"
+        "### 2. Root-Cause Analysis & Telemetry Evidence\nRoot cause.\n\n"
+        "### 3. Historical Comparison & Pinned Monitoring Rules\nComparison.\n\n"
+        "### 4. Prioritized Action Plan & Trade-Offs\nActions."
+    )
+    responses = [
+        # 1st attempt: jumps straight to synthesize_report with 0 tools -> should be rejected once
+        json.dumps({
+            "action": "synthesize_report",
+            "report_title": "Unverified Report",
+            "report_markdown": full_body,
+            "memory_updates": [],
+        }),
+        # 2nd attempt: calls compare_with_previous_reports
+        json.dumps({
+            "action": "tool_call",
+            "tool": "compare_with_previous_reports",
+            "args": {"count": 4, "scope": "all"},
+            "thought": "Verify exact scope metrics first",
+        }),
+        # 3rd attempt: now synthesize_report succeeds
+        json.dumps({
+            "action": "synthesize_report",
+            "report_title": "Verified Full Report",
+            "report_markdown": full_body,
+            "memory_updates": [],
+        }),
+    ]
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: responses.pop(0))
+    events = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=rid2,
+                scope="all",
+                action_preset="write_report",
+                request_new_report=True,
+            )
+        )
+    )
+    tool_events = [e for e in events if e.get("type") == "tool_result"]
+    assert len(tool_events) == 1
+    assert tool_events[0]["tool"] == "compare_with_previous_reports"
+    assert any(e.get("type") == "completed" for e in events)
+
+
 
 
 

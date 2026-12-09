@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.33 - 2026-12-09
+
+### Improvements & Fixes
+- **Interactive Live Forensic Advisor:** Separated live investigation, ADB state probing, and experiment tracking from formal Canvas report writing. Clicking **Investigate** now runs an interactive triage loop (cross-report comparison, live ADB inspection, clarifying questions, and experiment proposals) instead of immediately generating a report, while **Write Report / Update Report** explicitly synthesizes a Canvas document.
+- **Fresh-Scope Verification Guardrail:** Before synthesizing a Canvas report for a new report or scope, the Advisor now enforces at least one fresh verification tool call for that exact `(report, scope)` focus so it cannot recycle stale memory or mix metrics across scopes.
+- **Contextual Follow-Up Chips & Parser Hygiene:** Added one-click **Save as Canvas Report**, **Log Experiment**, and **Live ADB Probe** action chips under the latest Advisor reply, added `UID 1051` (`Network Daemon / netd`) mapping, and updated the ADB command sanitizer to fix `deviceidle deep` -> `deviceidle force-idle deep` and flag `batterystats --reset` with a caution comment.
+
+---
+
 ## Version 2.0.32 - 2026-12-09
 
 ### Improvements & Fixes

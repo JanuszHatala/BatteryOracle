@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.33] - 2026-12-09
+- **Interactive Advisor Separation & Fresh-Scope Guardrail (`agent_service.py`, `InteractiveInvestigationPanel.tsx`, `test_agent_service.py`):** Upgraded `_ADVISOR_PRESETS` (`investigate` now runs conversational triage without forcing `synthesize_report`; added `live_adb_probe` and `propose_experiment`), tagged `tool_result` trace entries with `focus_report_id` + `focus_scope`, enforced a one-time retry when `synthesize_report` is attempted with 0 fresh focus tools on multi-report devices, replaced the `"Run Agent"` strip with `Investigate` / `ADB Probe` / `Write Report`, renamed the composer button to `Write Report` / `Update Report`, and added contextual follow-up chips under the latest reply.
+- **UID 1051 & ADB Sanitizer Fixes (`parser.py`, `test_parser.py`):** Mapped `1051` / `uid 1051` to `Network Daemon / netd (UID 1051)`, corrected `adb shell dumpsys deviceidle deep` to `force-idle deep`, and annotated `dumpsys batterystats --reset` with a caution comment.
+
 ## [2.0.32] - 2026-12-09
 - **Import Modal Direct ADB Capture & Pipeline Progress (`UploadModal.tsx`, `App.tsx`, `adb_service.py`, `schemas.py`, `api_server.py`, `client.ts`, `types/api.ts`):** Added `auto_diagnose` and `phase` tracking (`capturing`, `pulling`, `unpacking`, `telemetry`, `history`, `ai_diagnose`, `saving`, `completed`) to `start_bugreport_capture_job` and `capture_bugreport_from_device`, and updated `UploadModal.tsx` to detect connected ADB devices, offer **Capture via ADB** vs **Upload ZIP / TXT**, and render the same unified progress bar and Import Pipeline checklist.
 
