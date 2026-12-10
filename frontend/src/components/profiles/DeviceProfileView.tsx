@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../api/client';
 import {
   DeviceProfile,
@@ -136,6 +136,14 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
   const [discoveringRouter, setDiscoveringRouter] = useState(false);
   const [editingRouter, setEditingRouter] = useState<Partial<WifiRouter>>({});
   const [savingRouter, setSavingRouter] = useState(false);
+  const routerNotesRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = routerNotesRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(96, Math.min(el.scrollHeight + 6, 360))}px`;
+  }, [editingRouter?.id, editingRouter?.notes, activeSubTab]);
 
   const loadProfilesAndRouters = async (preferredId?: number) => {
     setLoading(true);
@@ -1648,12 +1656,13 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
                           Custom Configuration Notes & Standby Observations
                         </label>
                         <textarea
+                          ref={routerNotesRef}
                           rows={3}
                           value={editingRouter.notes || ''}
                           onChange={(e) =>
                             setEditingRouter({ ...editingRouter, notes: e.target.value })
                           }
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 leading-relaxed resize-y overflow-y-auto"
                         />
                       </div>
                     </Card>

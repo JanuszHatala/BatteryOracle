@@ -4,6 +4,19 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.43 - 2026-12-10
+
+### Improvements & Fixes
+- **Wi-Fi Router Context & UI (`DeviceProfileView.tsx`, `telemetry_service.py`, `parser.py`):**
+  - Forwarded router `custom_properties`, `notes`, `band_steering`, `twt_support`, and `wifi_standard` into the Agent's executive digest (previously only sent to One-Shot reports), and removed fallback `"Wi-Fi 6"` defaults when router specs omit them.
+  - Added automatic height adjustment (96px-360px) to the Router Profile `Custom Configuration Notes & Standby Observations` textarea so longer multi-line notes are visible without manual resizing.
+- **Diagnostic & Agent Guardrails (`parser.py`, `agent_service.py`, `llm_manager.py`):**
+  - Repaired malformed `cmd appops set <package> allow|ignore` commands missing the op name (inserting `RUN_IN_BACKGROUND`) before running the GMS/protected-app safety guard.
+  - Added a 2-hit consecutive `[Dedup]` retry cap in `agent_service.py` so duplicate tool calls force immediate finalization instead of burning the remaining tool budget.
+  - Clarified `(% battery drop)` in screen-off digest KPIs and instructed One-Shot reports to compare `screen_off` mAh vs `total` mAh before classifying foreground apps as standby drainers.
+- **Test Isolation (`tests/test_telemetry_service.py`):**
+  - Added an `autouse` temporary DB fixture so telemetry tests never write to the live `data/battery_oracle.db`.
+
 ## Version 2.0.42 - 2026-12-10
 
 ### Improvements & Fixes

@@ -1085,6 +1085,7 @@ def _run_agent_loop_stream(
     synthesis_retried = False
     retried_missing_tools = False
     empty_reply_retries = 0
+    consecutive_dedups = 0
     retry_directive_override = ""
 
     # Detect active turn preset attached to the trailing user message (if no assistant reply followed it yet)
@@ -1254,6 +1255,21 @@ def _run_agent_loop_stream(
                 and cmp_cnt <= max_compare_by_scope.get(cmp_scope, 0)
             )
             if sig in called_tool_sigs or is_dup_compare:
+                consecutive_dedups += 1
+                if consecutive_dedups >= 2:
+                    dedup_out = (
+                        f"[Dedup] '{t_name}' was already fetched earlier in this turn (repeated {consecutive_dedups} times). "
+                        "Do NOT call any more tools. Immediately output 'reply_user' (or 'synthesize_report' if a report was requested)."
+                    )
+                    trace.append({"type": "tool_result", "tool": t_name, "args": t_args, "output": dedup_out, "compacted": False, "dedup": True})
+                    db.update_agent_session(session_id, trace=trace)
+                    tool_calls_this_turn = MAX_TOOL_CALLS_PER_TURN
+                    target_act = "synthesize_report" if (request_new_report or not conversation_mode) else "reply_user"
+                    retry_directive_override = (
+                        f"\n\nDIRECTIVE: Repeated duplicate tool calls detected. Stop calling tools and immediately emit '{target_act}' "
+                        "using the grounded evidence already collected in context."
+                    )
+                    continue
                 dedup_out = (
                     f"[Dedup] '{t_name}' with equivalent or broader data was already fetched earlier in this turn. "
                     "Use the existing results in context and output 'reply_user', 'ask_user', or 'synthesize_report' now."
@@ -1291,6 +1307,7 @@ def _run_agent_loop_stream(
                 "model": model_id,
             })
             out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
+            consecutive_dedups = 0
             called_tool_sigs.add(sig)
             if t_name == "compare_with_previous_reports":
                 max_compare_by_scope[cmp_scope] = max(max_compare_by_scope.get(cmp_scope, 0), cmp_cnt)

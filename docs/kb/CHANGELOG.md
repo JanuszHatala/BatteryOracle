@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.43] - 2026-12-10
+- **Router Digest Forwarding & Auto-Resizing Notes (`telemetry_service.py`, `parser.py`, `DeviceProfileView.tsx`):** Forwarded router `wifi_standard`, `band_steering`, `twt_support`, `custom_properties`, and `notes` into `build_executive_digest_for_agent`, replaced Wi-Fi 6 fallback strings in `format_router_context_for_llm` with `"Unspecified"`, clarified `(% battery drop)` in screen-off KPIs, and auto-sized the Router Notes `<textarea>` (`96px-360px`) on mount/edit/tab switch.
+- **Parser, Agent & Prompt Guardrails (`parser.py`, `agent_service.py`, `llm_manager.py`, `tests/`):** Inserted `RUN_IN_BACKGROUND` when `cmd appops set <pkg> allow|ignore` omits the op name (prior to the GMS/protected safety guard), capped consecutive `[Dedup]` tool retries at 2 to force immediate finalization, instructed One-Shot `diagnosis` to compare `screen_off` vs `total` mAh, and isolated `tests/test_telemetry_service.py` with an `autouse` temp `db.DB_PATH` fixture.
+
 ## [2.0.42] - 2026-12-10
 - **Telemetry Safety Alerts, Digest Clarity & Threshold Alignment (`telemetry_service.py`, `parser.py`, `llm_manager.py`):** Added `_build_config_safety_alerts` (flagging active GMS and protected-family AppOps restrictions), removed router `dtim_support` `[:45]` truncation, separated `Full-Window Awake` / `Screen-Off Awake ONLY` / `Cellular Radio ON` / `Cumulative Cycle` labels, unified `< 0.8%/hr` optimal standby threshold, and added prompt guardrails (no SoC vendor guesses from router chips, no core messenger restrictions for `< 10 mAh`, no filler ADB commands, isolate IoT devices on Guest SSID rather than the phone).
 - **ADB Dedup, Investigate Comparison Guard & Brain Consolidation (`agent_tools.py`, `agent_service.py`, `agent_brain.py`):** Normalized `adb_inspect` dedup signatures ignoring `max_lines`, rewrote `dumpsys wifi multicast` to filtered `dumpsys wifi`, enforced `compare_with_previous_reports` on `investigate` regardless of prior ADB turns, and tightened Brain `environment_fact` consolidation.

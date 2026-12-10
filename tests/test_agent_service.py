@@ -1178,6 +1178,45 @@ def test_adb_inspect_dedup_ignores_max_lines_and_rewrites_wifi_multicast(monkeyp
     assert "Verified comparison and live ADB." in msg_events[0]["message"]["content"]
 
 
+def test_consecutive_dedups_force_immediate_reply_without_looping(monkeypatch):
+    """Two consecutive [Dedup] tool calls must cap tool_calls_this_turn and force immediate finalization."""
+    import agent_tools
+
+    report_id = _seed_report()
+    db.set_setting("agent_tool_policies", json.dumps({"adb_inspect": "auto"}))
+    monkeypatch.setattr(agent_tools, "execute_tool", lambda *a, **kw: "Multicaster{localWifi uid=10480}")
+
+    captured_directives = []
+    responses = [
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi"}, "thought": "1st"}),
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi"}, "thought": "dup 1"}),
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi"}, "thought": "dup 2"}),
+        json.dumps({"action": "reply_user", "thought": "Final", "message_markdown": "Tuya Smart holds localWifi multicast lock."}),
+    ]
+
+    def fake_call_llm(messages, **kwargs):
+        captured_directives.append(messages[-1]["content"])
+        return responses.pop(0)
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_call_llm)
+    events = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=report_id,
+                scope="night",
+                action_preset="live_adb_probe",
+            )
+        )
+    )
+    tool_results = [e for e in events if e.get("type") == "tool_result"]
+    assert [e["tool"] for e in tool_results] == ["adb_inspect"]
+    assert any("Repeated duplicate tool calls detected" in d for d in captured_directives)
+    msg_events = [e for e in events if e.get("type") == "assistant_message"]
+    assert "Tuya Smart holds localWifi multicast lock." in msg_events[0]["message"]["content"]
+
+
+
 
 
 

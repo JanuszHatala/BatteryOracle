@@ -203,7 +203,7 @@ STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 - **Drain Balance**: Active screen-on consumption vs background idle loss. If Cellular Radio OFF covers a large share of the window (Airplane Mode / SIM off), NEVER present cumulative session `mobile_radio` mAh as overnight screen-off drain.
 
 ### 2. 🔍 Root-Cause Analysis (Actionable Culprits)
-- **Top Verified Consumers**: Breakdown of real apps, radio subsystems, and hardware modules with measured consumption (mAh).
+- **Top Verified Consumers**: Breakdown of real apps, radio subsystems, and hardware modules with measured consumption (mAh). Always compare `screen_off` mAh vs `total` mAh (and foreground time) before blaming an app for standby drain: NEVER classify an app whose energy came overwhelmingly from foreground/screen-on work (e.g. `total > 20 mAh` with `screen_off < 1 mAh`) as a background drainer or recommend restricting it for standby.
 - **Pinned Monitoring Rules Compliance (MANDATORY if any `[monitoring_rule]` is listed in Tier-1 Core Device Card)**: Explicitly evaluate every watched package (`<watched_package>`) with its exact in-window activity, wakeups, GPS/jobs, and Doze whitelist status. Never omit this check.
 - **Wakelocks & Deep Sleep Blockers**: Specific partial wakelocks or alarms keeping the CPU awake.
 - **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling.

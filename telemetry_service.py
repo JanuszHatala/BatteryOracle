@@ -861,7 +861,7 @@ def build_executive_digest_for_agent(
     if kpis.get("charging_detected"):
         lines.append(f"• Charging Detected: YES (Cumulative discharge: {kpis.get('cumulative_discharge_pct')}%)")
     if kpis.get("screen_on_minutes", 0) > 0 and scope in ["night", "custom"]:
-        lines.append(f"• Screen-On in Window: {kpis.get('screen_on_minutes')}m | Screen-Off Rate: {kpis.get('screen_off_rate_per_hr')}%/hr ({kpis.get('screen_off_drop_pct')}% drop)")
+        lines.append(f"• Screen-On in Window: {kpis.get('screen_on_minutes')}m | Screen-Off Rate: {kpis.get('screen_off_rate_per_hr')}%/hr ({kpis.get('screen_off_drop_pct')}% battery drop)")
 
     rollup_summary = parser.summarize_rollups_in_window(
         st.get("timeline_rollups"), s_dt, e_dt, uid_map=uid_map
@@ -946,14 +946,47 @@ def build_executive_digest_for_agent(
         r_strs = []
         for r in routers[:2]:
             specs = r.get("specs") or {}
-            dtim_full = str(specs.get("dtim_support") or "?").strip()
+            wifi_std = str(specs.get("wifi_standard") or specs.get("wifi_generation") or "").strip()
+            dtim_full = str(specs.get("dtim_support") or specs.get("dtim_period") or specs.get("dtim_default") or "?").strip()
             fw_path = str(specs.get("firmware_path") or "").strip()
             fr_state = str(specs.get("fast_roaming") or "").strip()
-            parts = [f"DTIM={dtim_full}"]
+            bs_state = str(specs.get("band_steering") or "").strip()
+            twt_state = str(specs.get("twt_support") or "").strip()
+            parts = []
+            if wifi_std:
+                parts.append(f"Standard={wifi_std}")
+            parts.append(f"DTIM={dtim_full}")
             if fr_state:
                 parts.append(f"FastRoaming={fr_state}")
+            if bs_state:
+                parts.append(f"BandSteering={bs_state}")
+            if twt_state:
+                parts.append(f"TWT={twt_state}")
             if fw_path:
                 parts.append(f"Firmware={fw_path}")
+            custom_props = specs.get("custom_properties")
+            custom_pairs = []
+            if isinstance(custom_props, list):
+                for prop in custom_props:
+                    if isinstance(prop, dict):
+                        k = str(prop.get("key") or "").strip()
+                        v = str(prop.get("value") or "").strip()
+                        if k:
+                            custom_pairs.append(f"{k}={v}")
+            elif isinstance(custom_props, dict):
+                for k_raw, v_raw in custom_props.items():
+                    k = str(k_raw or "").strip()
+                    v = str(v_raw or "").strip()
+                    if k:
+                        custom_pairs.append(f"{k}={v}")
+            if custom_pairs:
+                parts.append(f"Custom=[{'; '.join(custom_pairs)}]")
+            notes_raw = str(r.get("notes") or "").strip()
+            if notes_raw:
+                notes_collapsed = " | ".join(ln.strip() for ln in notes_raw.splitlines() if ln.strip())
+                if len(notes_collapsed) > 600:
+                    notes_collapsed = notes_collapsed[:597] + "..."
+                parts.append(f"Notes={notes_collapsed}")
             r_strs.append(f"{r['router_name']} ({r['brand']} {r['model']} | {'; '.join(parts)})")
         lines.append("• Active Wi-Fi Routers: " + " || ".join(r_strs))
 

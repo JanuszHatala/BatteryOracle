@@ -52,3 +52,19 @@ def test_sanitize_ai_output_converts_unicode_bullets_to_markdown_lists():
     assert "\n- **Next**: Test Wi-Fi." in sanitized
     assert "\n  - **Nested**: Keep indented." in sanitized
     assert "| Item • Note | Value |" in sanitized
+
+
+def test_sanitize_ai_output_fixes_missing_appops_op_and_still_guards_gms():
+    import parser
+
+    raw = (
+        "```bash\n"
+        "adb shell cmd appops set com.garmin.android.apps.explore allow\n"
+        "adb shell cmd appops set com.google.android.gms ignore\n"
+        "```"
+    )
+    sanitized = parser.sanitize_ai_output(raw)
+    assert "adb shell cmd appops set com.garmin.android.apps.explore RUN_IN_BACKGROUND allow" in sanitized
+    assert "# BLOCKED (unsafe on Google Play Services" in sanitized
+    assert "RUN_IN_BACKGROUND ignore" in sanitized
+

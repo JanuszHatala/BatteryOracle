@@ -6,6 +6,18 @@ from datetime import datetime, timedelta
 
 import telemetry_service
 import schemas
+import db
+import parser
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    """Isolate tests in this module from the production data/battery_oracle.db."""
+    test_db = str(tmp_path / "test_telemetry.db")
+    monkeypatch.setenv("BATTERY_ORACLE_DB_PATH", test_db)
+    monkeypatch.setattr(db, "DB_PATH", test_db)
+    db.init_db()
+    return test_db
 
 
 def create_synthetic_bugreport_zip(filename="bugreport-test-2026-09-04-06-47-00.zip"):
@@ -422,13 +434,29 @@ def test_config_safety_alerts_and_full_router_dtim_in_digest():
     assert "CONFIG MISMATCH (Protected App Restricted): com.garmin.android.apps.connectmobile" in joined
     assert "com.android.vending" not in joined
 
-    long_dtim = "Not user-configurable in stock firmware. The Qualcomm Atheros driver locks DTIM at 1 or 2."
-    db.save_wifi_router("Deco", "TP-Link", "M4R", {"dtim_support": long_dtim, "fast_roaming": "disabled"}, location_tag="Home")
+    long_dtim = "Not user-configurable in stock firmware (locked at DTIM 1-2)."
+    db.save_wifi_router(
+        "Deco",
+        "TP-Link",
+        "M4R",
+        {
+            "wifi_standard": "Wi-Fi 5 (802.11ac Wave 2)",
+            "dtim_support": long_dtim,
+            "fast_roaming": "disabled",
+            "twt_support": "unsupported",
+            "custom_properties": [
+                {"key": "UPnP", "value": "Disabled"},
+                {"key": "", "value": ""},
+            ],
+        },
+        location_tag="Home",
+        notes="Line 1: UPnP disabled.\nLine 2: Tuya plugs on :6667.",
+    )
     now = datetime(2026, 9, 4, 0, 0, 0)
     df_history = pd.DataFrame({
-        "Time": [now, now + timedelta(hours=4)],
-        "Level": [90, 86],
-        "Screen": ["off", "off"],
+        "Time": [now, now + timedelta(minutes=30), now + timedelta(hours=4)],
+        "Level": [90, 88, 84],
+        "Screen": ["on", "off", "off"],
     })
     rep = {
         "id": 99,
@@ -440,9 +468,19 @@ def test_config_safety_alerts_and_full_router_dtim_in_digest():
         "history_data": df_history,
         "config_snapshot": cfg,
     }
-    digest, _ = telemetry_service.build_executive_digest_for_agent(rep, scope="all")
+    digest, _ = telemetry_service.build_executive_digest_for_agent(rep, scope="custom", custom_start="00:00", custom_end="04:00")
     assert long_dtim in digest
     assert "CONFIG SAFETY ALERT (GMS Restricted)" in digest
+    assert "Custom=[UPnP=Disabled]" in digest
+    assert "Notes=Line 1: UPnP disabled. | Line 2: Tuya plugs on :6667." in digest
+    assert "% battery drop)" in digest
+
+    # Minimal router without wifi_standard/twt_support must not fabricate Wi-Fi 6
+    minimal_ctx = parser.format_router_context_for_llm([
+        {"router_name": "Plain", "brand": "Test", "model": "R1", "specs": {"fast_roaming": "disabled"}}
+    ])
+    assert "Wi-Fi 6" not in minimal_ctx
+    assert "Unspecified" in minimal_ctx
 
 
 

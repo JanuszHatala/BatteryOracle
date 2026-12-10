@@ -527,6 +527,13 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
     )
     text = re.sub(r'\bcmd\s+package\s+unsuspended\b', 'cmd package unsuspend', text)
     text = re.sub(r'\bdumpsys\s+wifi\s+multicalists?\b', 'dumpsys wifi', text)
+    # Fix malformed 'cmd appops set <package> <mode>' missing the op name (insert RUN_IN_BACKGROUND)
+    text = re.sub(
+        r'\b(cmd\s+appops\s+set\s+[a-zA-Z0-9_]+\.[a-zA-Z0-9\._]+)\s+(allow|ignore|default|deny)\b',
+        r'\1 RUN_IN_BACKGROUND \2',
+        text,
+        flags=re.IGNORECASE,
+    )
 
     # Prefix bare on-device commands (cmd appops, dumpsys, settings, pm, am) with 'adb shell '
     pattern_lines = r'(?m)^(\s*)(?!(?:adb\s+shell|#|\/\/))\b(cmd\s+appops|cmd\s+package|dumpsys|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend|grant|revoke)|am\s+broadcast)\b'
@@ -3296,13 +3303,13 @@ def format_router_context_for_llm(active_routers):
     
     for idx, r in enumerate(active_routers, 1):
         specs = r.get("specs", {})
-        dtim_info = specs.get("dtim_support", "Configurable (Typical default: 1; Recommended: 3 for lower standby wakeups)")
+        dtim_info = specs.get("dtim_support") or "Unspecified"
         dtim_val = specs.get("dtim_period") or specs.get("dtim_default")
         beacon_val = specs.get("beacon_interval")
-        twt_val = specs.get("twt_support", "Wi-Fi 6 Target Wake Time supported")
+        twt_val = specs.get("twt_support") or "Unspecified"
         uapsd_val = specs.get("uapsd_support")
         fw_path = specs.get("firmware_path", "Wireless > Advanced / Professional settings")
-        wifi_gen = specs.get("wifi_standard") or specs.get("wifi_generation", "Wi-Fi 6 (802.11ax)")
+        wifi_gen = specs.get("wifi_standard") or specs.get("wifi_generation") or "Unspecified"
         bands_val = specs.get("bands")
         fast_roaming = specs.get("fast_roaming", "").lower().strip()
         band_steering = specs.get("band_steering", "").lower().strip()
