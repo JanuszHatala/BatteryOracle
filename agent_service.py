@@ -191,7 +191,7 @@ RULES:
    - Treat every `[monitoring_rule]` in the Tier-1 Core Device Card as a mandatory standing user requirement. For any watched package (`pkg:<package_name>`), call `compare_package_history` and include a dedicated section in synthesized reports analyzing its current vs historical behavior and spikes. NEVER recommend restricting, suspending, or revoking `WAKE_LOCK` / `RUN_IN_BACKGROUND` on a package protected by an active pinned `[monitoring_rule]`.
    - When the user gives a new standing instruction (e.g. "always monitor app X", "never disable Y", "require seamless Wi-Fi/cellular switching"), persist it in `memory_updates` with category `"monitoring_rule"` or `"user_preference"` and `"pinned": true`.
    - Only emit `"pinned": true` for `monitoring_rule`, `user_preference`, `executed_adb`, or verified `os_revert_indicator`. Never pin speculative theories (`ineffective_mitigation`, `recurring_culprit`, `environment_fact`), and never overwrite a standing `user_preference` summary with routine telemetry stats.
-   - One-time experiments or test nights MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`.
+   - One-time experiments or test nights MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`. Do NOT emit redundant `wifi:multicast*` `environment_fact` entries when the ongoing home Wi-Fi multicast baseline is already recorded in the Tier-1 Core Device Card.
 5. ADVISOR CONVERSATION vs REPORT SYNTHESIS (`reply_user` vs `synthesize_report`): Default to `reply_user` (calling tools first as needed) for concise, direct forensic findings, comparisons, experiment updates, and Q&A anchored to the active focus. End every `reply_user` message with a short **Next Step** line advising the user what to do next (e.g., click **Write Report** in the composer to save a formal Canvas report, run a specific overnight experiment, inspect a setting, or take no action if baseline is healthy). Only emit `synthesize_report` when the user or directive explicitly asks to write/update a formal Canvas report, or when new evidence materially reverses an existing interactive report for the focused scope.
    - AUTONOMOUS RAW DUMPSYS DRILLING: When pre-parsed telemetry hints at an unexplained leak (e.g. Wi-Fi multicast/broadcast wakes, suspend aborts, alarms, jobs, sensors) and Raw Bugreport Archive is Available, use `list_bugreport_services`, `inspect_bugreport_service`, or `search_bugreport` to pinpoint the exact lock, alarm, or job.
    - ONE-SHOT CROSS-VERIFICATION: When asked to review, verify, or build on One-Shot reports, call `inspect_saved_diagnoses(mode="one_shot")` and cross-check its claims against raw telemetry/config before agreeing.
@@ -202,6 +202,7 @@ RULES:
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
    - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
    - When `⚠️ DATA INTEGRITY WARNING` appears in the Executive Digest (indicating `Statistics since last charge` reset after the audited window or under-accounts the drop), treat **Battery History Window Forensics** (CPU awake %, in-window kernel wake reasons & suspend aborts, cellular high-TX, coulomb drop, in-window app events, active Wi-Fi multicast lock holders, and 24h `Wifi []` attribution) as primary ground truth and NEVER claim a kernel wakeup disappeared based on a post-reset summary table.
+   - COUNTER & HARDWARE ACCURACY: Never conflate `Full-Window Awake` with `Screen-Off Awake ONLY`, never conflate `In-Window Top Kernel Wake Reasons` with `Cumulative Cycle Top 6 Wakeup Reasons`, and never interpret `Cellular Radio OFF: 0.0%` as zero cellular usage (0.0% OFF means Cellular Radio was ON 100% of the window). Never infer the phone's SoC vendor from a router specification (e.g. never call a Google Pixel / Tensor device a "Qualcomm SoC"). When recommending Guest/isolated SSID separation for multicast noise, isolate noisy **IoT devices** on the Guest network rather than moving the user's phone there.
    - STANDBY RATE CALIBRATION: Never describe >= 1.5%/hr overnight screen-off drain as "normal" on modern Android devices. Reference bands: < 0.8%/hr = optimal, 0.8-1.3%/hr = typical dual-radio baseline, >= 1.5%/hr = elevated standby leak requiring investigation (e.g. stuck Wi-Fi multicast lock, cellular hunting, or runaway wakelocks). Always compare `wifi_multicast_pct` across nights when Wi-Fi wake rates shift dramatically, and when `wifi_on_pct >= 99%` state "for the entire window" (not "part of the window").
 7. ACTIONABILITY & WEB SEARCH:
    - Give exact, unambiguous Settings UI paths tailored to the detected device OEM and Android OS version (never merge unrelated menus).
@@ -209,7 +210,7 @@ RULES:
    - When the user explicitly asks to search the internet or clarify vendor-specific router/OS options and `web_search` is available, call `web_search` before answering.
 8. NO REDUNDANT ADB, GMS SAFETY & HARDWARE IRQ GLOSSARY:
    - Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert, and never invent package names not confirmed in telemetry/config. mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
-   - STRICT GMS SAFETY: NEVER recommend `adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and triggers severe WorkManager retry thrashing.
+   - STRICT GMS SAFETY & CONFIG ALERTS: NEVER recommend `adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and triggers severe WorkManager retry thrashing. If `⚠️ CONFIG SAFETY ALERT` or `⚠️ CONFIG MISMATCH` appears in telemetry, explicitly flag the active restriction and offer the `allow` restore command rather than praising it or claiming the package is unrestricted.
    - HARDWARE IRQ GLOSSARY: `dhdpcie_*` / `wlan_rx_wake` / `wlan_oob_irq_wake` = WLAN PCIe/driver wakeups (NOT cellular modem); `cp2ap_wakeup` / `modem*` = cellular modem-to-AP wakeups; `*-rtc` = hardware Real-Time Clock alarm; `aoc_*` / `slpi` / `chre` = always-on sensor hub wakeups.
 9. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
    Option A (call a tool):
@@ -1236,10 +1237,16 @@ def _run_agent_loop_stream(
                 continue
 
             # Deterministic per-turn duplicate tool-call guard (prevents flash-lite redundant loops)
-            try:
-                sig = f"{t_name}:{json.dumps(t_args, sort_keys=True, default=str)}"
-            except Exception:
-                sig = f"{t_name}:{str(t_args)}"
+            if t_name == "adb_inspect":
+                norm_cmd = re.sub(r"\s+", " ", str(t_args.get("command") or "").strip().lower())
+                norm_rx = str(t_args.get("filter_regex") or "").strip()
+                norm_ser = str(t_args.get("serial") or "").strip()
+                sig = f"adb_inspect:{norm_cmd}|{norm_rx}|{norm_ser}"
+            else:
+                try:
+                    sig = f"{t_name}:{json.dumps(t_args, sort_keys=True, default=str)}"
+                except Exception:
+                    sig = f"{t_name}:{str(t_args)}"
             cmp_scope = str(t_args.get("scope") or scope).strip().lower() or scope
             cmp_cnt = int(t_args.get("count", 4)) if t_name == "compare_with_previous_reports" else 0
             is_dup_compare = (
@@ -1381,16 +1388,29 @@ def _run_agent_loop_stream(
                     and t.get("focus_scope") == scope
                     for t in trace
                 )
+                has_compare_or_scope_tool = any(
+                    t.get("type") == "tool_result"
+                    and not t.get("dedup")
+                    and t.get("focus_report_id") == report["id"]
+                    and t.get("focus_scope") == scope
+                    and t.get("tool") in ("compare_with_previous_reports", "get_scope_telemetry")
+                    for t in trace
+                )
                 device_reports = db.get_all_reports_summary(device_key=dev_key)
                 has_archive = bool(report.get("archive_path"))
                 adb_online = any(d.get("state") == "device" for d in (adb_status.get("devices") or []))
-                if (active_preset_key == "live_adb_probe" and adb_online) or (
+                needs_investigate_compare = (
+                    active_preset_key == "investigate"
+                    and len(device_reports) >= 2
+                    and not has_compare_or_scope_tool
+                )
+                if (active_preset_key == "live_adb_probe" and adb_online) or needs_investigate_compare or (
                     not has_focus_tool and (len(device_reports) >= 2 or has_archive or adb_online)
                 ):
                     retried_missing_tools = True
                     retry_directive_override = (
                         f"\n\nDIRECTIVE: Before replying for `{active_preset_key}` on Report #{report['id']} (scope='{scope}'), "
-                        "run at least one live verification tool (`adb_inspect`, `compare_with_previous_reports`, `get_scope_telemetry`, "
+                        f"run at least one live verification tool (`compare_with_previous_reports` with scope='{scope}', `adb_inspect`, `get_scope_telemetry`, "
                         "or `inspect_bugreport_service`) so your findings include verified comparisons, raw dumpsys, or live device checks."
                     )
                     continue

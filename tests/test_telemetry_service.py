@@ -401,6 +401,51 @@ def test_night_scope_returns_full_timeline_with_clamped_kpis_and_omits_trivial_r
     assert payload_ev["components"][0]["mah"] == 50.0
 
 
+def test_config_safety_alerts_and_full_router_dtim_in_digest():
+    import db
+    cfg = {
+        "source": "bugreport",
+        "settings": {"global": {"mobile_data_always_on": "0"}, "secure": {}},
+        "doze": {"deep_enabled": True, "whitelist_user_apps": ["online.hatala.whereami"]},
+        "appops": {
+            "run_in_background_ignore": ["com.google.android.gms", "com.garmin.android.apps.connectmobile"],
+            "run_any_in_background_ignore": ["com.google.android.gms", "com.android.vending"],
+            "wake_lock_ignore": [],
+        },
+    }
+    alerts = telemetry_service._build_config_safety_alerts(
+        cfg,
+        protected_packages=["online.hatala.whereami", "com.garmin.connectiq"],
+    )
+    joined = "\n".join(alerts)
+    assert "CONFIG SAFETY ALERT (GMS Restricted): com.google.android.gms" in joined
+    assert "CONFIG MISMATCH (Protected App Restricted): com.garmin.android.apps.connectmobile" in joined
+    assert "com.android.vending" not in joined
+
+    long_dtim = "Not user-configurable in stock firmware. The Qualcomm Atheros driver locks DTIM at 1 or 2."
+    db.save_wifi_router("Deco", "TP-Link", "M4R", {"dtim_support": long_dtim, "fast_roaming": "disabled"}, location_tag="Home")
+    now = datetime(2026, 9, 4, 0, 0, 0)
+    df_history = pd.DataFrame({
+        "Time": [now, now + timedelta(hours=4)],
+        "Level": [90, 86],
+        "Screen": ["off", "off"],
+    })
+    rep = {
+        "id": 99,
+        "custom_name": "Router Digest Test",
+        "timestamp_str": "2026-09-04 08:00",
+        "filename": "test_router.zip",
+        "device_info": "Google Blazer | Build: TEST | Capacity: 4822 mAh",
+        "summary_text": "",
+        "history_data": df_history,
+        "config_snapshot": cfg,
+    }
+    digest, _ = telemetry_service.build_executive_digest_for_agent(rep, scope="all")
+    assert long_dtim in digest
+    assert "CONFIG SAFETY ALERT (GMS Restricted)" in digest
+
+
+
 
 
 

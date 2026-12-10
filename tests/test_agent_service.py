@@ -1087,6 +1087,98 @@ def test_investigate_preset_stores_clean_label_and_guards_empty_reply(monkeypatc
     assert all((m.get("content") or "").strip() for m in assistant_msgs)
 
 
+def test_adb_inspect_dedup_ignores_max_lines_and_rewrites_wifi_multicast(monkeypatch):
+    import adb_service
+    import agent_tools
+
+    # 1. Verify agent_tools rewrites invalid 'dumpsys wifi multicast' to filtered 'dumpsys wifi'
+    captured_cmds = []
+
+    def _fake_inspect(cmd, **kwargs):
+        captured_cmds.append((cmd, kwargs.get("filter_regex")))
+        return {
+            "success": True,
+            "serial": "pixel-serial",
+            "command": cmd,
+            "lines": ["mMulticastEnabled=false"],
+            "total_matched_lines": 1,
+        }
+
+    monkeypatch.setattr(adb_service, "run_inspect", _fake_inspect)
+    monkeypatch.setattr(adb_service, "get_adb_status", lambda *a, **kw: {
+        "available": True,
+        "devices": [{"serial": "pixel-serial", "state": "device"}],
+    })
+    rid1 = _seed_report()
+    rid2 = db.save_report(
+        file_hash="hash_adb_dedup_2",
+        filename="Day82_dedup.zip",
+        custom_name="Day 82",
+        description="",
+        timestamp_str="2026-12-10 10:04",
+        device_info="Google Blazer | Build: TEST1 | Capacity: 4822 mAh",
+        summary_text="Estimated power use (mAh):\n  CPU: 100 mAh",
+        chart_df=pd.DataFrame([{"Component": "CPU", "mAh": 100.0}]),
+        history_df=pd.DataFrame([{"Time": pd.Timestamp("2026-12-10 01:00:00"), "Level": 90, "Screen": "off"}]),
+        initial_analysis="Pending",
+        reasoning_trace="Initial",
+        device_key="Google Blazer",
+    )
+    out = agent_tools.execute_tool(
+        "adb_inspect",
+        {"command": "dumpsys wifi multicast", "max_lines": 50},
+        db.get_report_by_id(rid2),
+    )
+    assert "mMulticastEnabled=false" in out
+    assert captured_cmds[0][0] == "dumpsys wifi"
+    assert "Multicast" in (captured_cmds[0][1] or "")
+
+    # 2. Verify bumping max_lines (50 -> 60) triggers per-turn deduplication in live_adb_probe,
+    #    and subsequent investigate still requires compare_with_previous_reports
+    db.set_setting("agent_tool_policies", json.dumps({"adb_inspect": "auto"}))
+    responses_adb = [
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi", "max_lines": 50}, "thought": "1st"}),
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi", "max_lines": 60}, "thought": "2nd bump"}),
+        json.dumps({"action": "reply_user", "thought": "Done", "message_markdown": "ADB verified."}),
+    ]
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: responses_adb.pop(0))
+    events_adb = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=rid2,
+                scope="night",
+                action_preset="live_adb_probe",
+            )
+        )
+    )
+    tool_events_adb = [e for e in events_adb if e.get("type") == "tool_result"]
+    assert [e["tool"] for e in tool_events_adb] == ["adb_inspect"]
+
+    responses_inv = [
+        # Try replying without compare_with_previous_reports -> rejected once despite earlier adb_inspect
+        json.dumps({"action": "reply_user", "thought": "Skip compare", "message_markdown": "Too early."}),
+        json.dumps({"action": "tool_call", "tool": "compare_with_previous_reports", "args": {"count": 4, "scope": "night"}, "thought": "Compare"}),
+        json.dumps({"action": "reply_user", "thought": "Done", "message_markdown": "Verified comparison and live ADB."}),
+    ]
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: responses_inv.pop(0))
+    events = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=rid2,
+                scope="night",
+                action_preset="investigate",
+            )
+        )
+    )
+    tool_events = [e for e in events if e.get("type") == "tool_result"]
+    assert [e["tool"] for e in tool_events] == ["compare_with_previous_reports"]
+    msg_events = [e for e in events if e.get("type") == "assistant_message"]
+    assert "Verified comparison and live ADB." in msg_events[0]["message"]["content"]
+
+
+
 
 
 

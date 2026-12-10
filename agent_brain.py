@@ -192,7 +192,14 @@ def upsert_memory(
     clean_summary = (summary or "").strip()[:320]
     eff_pinned = pinned
     if from_llm:
-        if clean_cat == "monitoring_rule":
+        if clean_cat == "user_preference" and (
+            re.search(r"\b\d+(?:\.\d+)?%/hr\b", clean_summary)
+            or "dhdpcie_host_wake" in clean_summary.lower()
+            or clean_entity.lower().startswith("wifi:multicast")
+        ):
+            clean_cat = "environment_fact"
+            eff_pinned = False
+        elif clean_cat == "monitoring_rule":
             eff_pinned = True
         elif clean_cat not in AUTO_PIN_ALLOWED_CATEGORIES:
             eff_pinned = False
@@ -203,7 +210,7 @@ def upsert_memory(
             return {w for w in re.findall(r"[a-z0-9_]+", (txt or "").lower()) if len(w) >= 4}
 
         new_words = _word_set(clean_summary)
-        new_low = clean_summary.lower()
+        shared_domain_anchors = {"dhdpcie_host_wake", "multicast", "broadcast", "wifi", "tp_link_deco", "deco"}
         existing_rows = db.list_agent_memory(device_key=device_key, category="environment_fact", status="active")
         for ex in existing_rows:
             if ex.get("pinned"):
@@ -212,7 +219,13 @@ def upsert_memory(
             union = new_words | ex_words
             jaccard = (len(new_words & ex_words) / len(union)) if union else 0.0
             same_rep = bool(report_id and ex.get("last_seen_report_id") == report_id)
-            if jaccard >= 0.50 or (same_rep and jaccard >= 0.28):
+            shared_anchors = new_words & ex_words & shared_domain_anchors
+            if (
+                jaccard >= 0.50
+                or (same_rep and jaccard >= 0.28)
+                or len(shared_anchors) >= 2
+                or ("dhdpcie_host_wake" in shared_anchors)
+            ):
                 clean_entity = ex["entity_key"]
                 break
 

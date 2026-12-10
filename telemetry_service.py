@@ -473,6 +473,76 @@ def _build_window_forensics_dict(
     }
 
 
+_GENERIC_VENDOR_PREFIXES = {
+    "com.google.",
+    "com.android.",
+    "android.",
+    "org.apache.",
+    "com.samsung.",
+    "com.xiaomi.",
+    "com.miui.",
+}
+
+
+def _build_config_safety_alerts(
+    config_snapshot: Optional[Dict[str, Any]],
+    protected_packages: Optional[List[str]] = None,
+) -> List[str]:
+    """Emit explicit safety/mismatch alerts for active GMS or protected-app AppOps restrictions."""
+    if not isinstance(config_snapshot, dict):
+        return []
+    appops = config_snapshot.get("appops") or {}
+    run_bg = set(appops.get("run_in_background_ignore") or [])
+    run_any = set(appops.get("run_any_in_background_ignore") or [])
+    wl_ign = set(appops.get("wake_lock_ignore") or [])
+
+    alerts: List[str] = []
+
+    gms_ops: List[str] = []
+    if "com.google.android.gms" in run_bg:
+        gms_ops.append("RUN_IN_BACKGROUND=ignore")
+    if "com.google.android.gms" in run_any:
+        gms_ops.append("RUN_ANY_IN_BACKGROUND=ignore")
+    if gms_ops:
+        alerts.append(
+            f"⚠️ CONFIG SAFETY ALERT (GMS Restricted): com.google.android.gms currently has AppOps restrictions "
+            f"({', '.join(gms_ops)}). Restricting Google Play Services breaks FCM push and triggers WorkManager "
+            f"retry thrashing; NEVER praise this restriction - flag it and recommend restoring 'allow'."
+        )
+
+    all_restricted = run_bg | run_any | wl_ign
+    seen_pkgs = set()
+    for prot_pkg in (protected_packages or []):
+        prot_clean = str(prot_pkg or "").strip()
+        if not prot_clean:
+            continue
+        parts = prot_clean.split(".")
+        prefix = f"{parts[0]}.{parts[1]}." if len(parts) >= 2 else ""
+        if prefix in _GENERIC_VENDOR_PREFIXES:
+            prefix = ""
+        for pkg in sorted(all_restricted):
+            if pkg in seen_pkgs:
+                continue
+            if pkg == prot_clean or (prefix and pkg.startswith(prefix)):
+                ops: List[str] = []
+                if pkg in run_bg:
+                    ops.append("RUN_IN_BACKGROUND")
+                if pkg in run_any:
+                    ops.append("RUN_ANY_IN_BACKGROUND")
+                if pkg in wl_ign:
+                    ops.append("WAKE_LOCK")
+                if ops:
+                    seen_pkgs.add(pkg)
+                    alerts.append(
+                        f"⚠️ CONFIG MISMATCH (Protected App Restricted): {pkg} currently has AppOps "
+                        f"{', '.join(ops)}=ignore while {prot_clean} is a pinned monitoring rule. "
+                        f"Do NOT claim {pkg} is unrestricted; flag this mismatch clearly and provide "
+                        f"the allow command if unrestricted operation is desired."
+                    )
+
+    return alerts
+
+
 def _format_forensics_for_llm(
     structured_telemetry: Dict[str, Any],
     rollup_summary: Dict[str, Any],
@@ -487,8 +557,9 @@ def _format_forensics_for_llm(
     if rollup_summary:
         out.append("=== 🔬 BATTERY HISTORY WINDOW FORENSICS (100% Full-Window Coverage) ===")
         out.append(
-            f"• CPU Awake: {rollup_summary.get('cpu_awake_minutes')}m ({rollup_summary.get('cpu_awake_pct')}% of window; "
-            f"screen-off awake {rollup_summary.get('screen_off_cpu_awake_pct')}%) | "
+            f"• CPU Awake (In-Window): Full-Window Awake {rollup_summary.get('cpu_awake_minutes')}m "
+            f"({rollup_summary.get('cpu_awake_pct')}% of window) | "
+            f"Screen-Off Awake ONLY: {rollup_summary.get('screen_off_cpu_awake_pct')}% | "
             f"Screen-On: {rollup_summary.get('screen_on_minutes')}m"
         )
         cell_tx_active = rollup_summary.get("cell_high_tx_count") or 0
@@ -515,9 +586,11 @@ def _format_forensics_for_llm(
                 if (both_radios_off_pct or 0.0) >= 20.0
                 else ""
             )
+            cell_off_val = float(cell_off_pct or 0.0)
+            cell_on_val = round(max(0.0, 100.0 - cell_off_val), 1)
             state_line = (
-                f"• Radio & Multicast States: Cellular Radio OFF (Airplane/SIM off): {cell_off_pct or 0.0}% "
-                f"({rollup_summary.get('cellular_off_minutes') or 0.0}m) | "
+                f"• Radio & Multicast States: Cellular Radio ON: {cell_on_val}% "
+                f"(Cellular Radio OFF / Airplane-SIM off: {cell_off_val}%, {rollup_summary.get('cellular_off_minutes') or 0.0}m) | "
                 f"Wi-Fi ON: {wifi_on_pct or 0.0}% (Connected: {wifi_conn_pct or 0.0}%){wifi_off_part}{both_off_part} | "
                 f"Wi-Fi Multicast Lock Held: {mcast_pct or 0.0}% ({rollup_summary.get('wifi_multicast_minutes') or 0.0}m)"
             )
@@ -836,7 +909,10 @@ def build_executive_digest_for_agent(
 
     wrs = st.get("wakeup_reasons") or []
     if wrs:
-        lines.append("• Top 6 Wakeup Reasons: " + "; ".join(f"{r['reason']}={r['duration_str']}({r['count']}x)" for r in wrs[:6]))
+        lines.append(
+            "• Cumulative Cycle Top 6 Wakeup Reasons (since last charge reset - NOT strictly window-clamped): "
+            + "; ".join(f"{r['reason']}={r['duration_str']}({r['count']}x)" for r in wrs[:6])
+        )
 
     if tl_events and scope in ["night", "screen_off", "custom"]:
         agg = parser.aggregate_timeline_events_in_window(tl_events, s_dt, e_dt, uid_map)
@@ -856,11 +932,30 @@ def build_executive_digest_for_agent(
             f"aod={s_sec.get('doze_always_on', '?')}, "
             f"AppOpsIgnoreCount={len(set(appops.get('run_in_background_ignore', []) + appops.get('run_any_in_background_ignore', [])))}"
         )
+        try:
+            import agent_brain
+            dev_key_alert = agent_brain.normalize_device_key(report.get("device_info", ""))
+            prot_alert = agent_brain.get_protected_packages(dev_key_alert)
+        except Exception:
+            prot_alert = []
+        for alert_line in _build_config_safety_alerts(cfg, prot_alert):
+            lines.append(alert_line)
 
     routers = db.get_active_wifi_routers()
     if routers:
-        r_strs = [f"{r['router_name']} ({r['brand']} {r['model']}, DTIM={r.get('specs', {}).get('dtim_support', '?')[:45]})" for r in routers[:2]]
-        lines.append("• Active Wi-Fi Routers: " + "; ".join(r_strs))
+        r_strs = []
+        for r in routers[:2]:
+            specs = r.get("specs") or {}
+            dtim_full = str(specs.get("dtim_support") or "?").strip()
+            fw_path = str(specs.get("firmware_path") or "").strip()
+            fr_state = str(specs.get("fast_roaming") or "").strip()
+            parts = [f"DTIM={dtim_full}"]
+            if fr_state:
+                parts.append(f"FastRoaming={fr_state}")
+            if fw_path:
+                parts.append(f"Firmware={fw_path}")
+            r_strs.append(f"{r['router_name']} ({r['brand']} {r['model']} | {'; '.join(parts)})")
+        lines.append("• Active Wi-Fi Routers: " + " || ".join(r_strs))
 
     if report.get("id"):
         try:
@@ -972,6 +1067,10 @@ def run_single_diagnosis(
             filtered_telemetry = f"{brain_card['card_markdown']}{protected_note}\n\n{filtered_telemetry}"
     except Exception:
         pass
+
+    safety_alerts = _build_config_safety_alerts(report.get("config_snapshot"), protected_pkgs)
+    if safety_alerts:
+        filtered_telemetry = "\n".join(safety_alerts) + "\n\n" + filtered_telemetry
 
     timezone = db.get_setting("device_timezone", "UTC")
     formatted_diag_prompt = diag_prompt_tmpl.format(

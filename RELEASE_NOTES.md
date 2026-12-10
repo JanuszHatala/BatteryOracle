@@ -4,6 +4,22 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.42 - 2026-12-10
+
+### Improvements & Fixes
+- **Telemetry Digest & Safety Accuracy ([telemetry_service.py](telemetry_service.py), [parser.py](parser.py)):**
+  - Removed the 45-character truncation on Wi-Fi router DTIM/firmware notes so full TP-Link Deco specifications reach every One-Shot and Agent report.
+  - Added automatic `⚠️ CONFIG SAFETY ALERT` (flags active `com.google.android.gms` background restrictions instead of praising them) and `⚠️ CONFIG MISMATCH` (flags restricted companion packages like `com.garmin.android.apps.connectmobile` when a pinned monitoring rule covers the app family).
+  - Clarified `CPU Awake (In-Window)` vs `Screen-Off Awake ONLY`, `Cellular Radio ON` vs `Cellular Radio OFF`, and `Cumulative Cycle Top 6 Wakeup Reasons` vs in-window wakeup counts, and aligned the optimal standby band to `< 0.8%/hr` across One-Shot and Agent reports.
+- **One-Shot & Agent Prompt Guardrails ([llm_manager.py](llm_manager.py), [agent_service.py](agent_service.py)):**
+  - Added explicit guardrails forbidding SoC vendor guesses from router hardware (e.g. Qualcomm vs Google Tensor), forbidding background restrictions on primary encrypted messengers (Signal/WhatsApp/Messages) for trivial `< 10 mAh` drain, forbidding filler/no-op ADB commands, and clarifying that Guest/isolated SSID separation should isolate noisy IoT devices rather than your phone.
+- **ADB Tooling & Brain Hygiene ([agent_tools.py](agent_tools.py), [agent_service.py](agent_service.py), [agent_brain.py](agent_brain.py)):**
+  - Auto-rewrote invalid `adb_inspect` `dumpsys wifi multicast` calls to filtered `dumpsys wifi` and deduplicated `adb_inspect` calls ignoring `max_lines` bumps.
+  - Ensured `Investigate` always verifies `compare_with_previous_reports` even if `ADB Probe` already ran in an earlier turn.
+  - Tightened Brain deduplication for repetitive `wifi:multicast*` `environment_fact` entries and demoted misclassified `%/hr` telemetry stats from `user_preference` to unpinned `environment_fact`.
+
+---
+
 ## Version 2.0.41 - 2026-12-10
 
 ### Improvements & Fixes

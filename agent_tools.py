@@ -157,7 +157,7 @@ TOOL_REGISTRY: Dict[str, Dict[str, Any]] = {
     "adb_inspect": {
         "id": "adb_inspect",
         "name": "Live ADB Read-Only Inspect",
-        "description": "Run a read-only ADB shell diagnostic command (dumpsys, settings get/list, cmd appops get, cmd wifi status, getprop) on the connected Android device.",
+        "description": "Run a read-only ADB shell diagnostic command (dumpsys, settings get/list, cmd appops get, cmd wifi status, getprop) on the connected Android device. Note: for Wi-Fi multicast/lock checks, use command='dumpsys wifi' with filter_regex='Multicast|mInIdleMode|StaFrequency' (never 'dumpsys wifi multicast').",
         "category": "adb",
         "requires_network": False,
         "default_policy": "ask",
@@ -934,12 +934,17 @@ def execute_tool(
     elif tool_id == "adb_inspect":
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         cmd = str(args.get("command") or "").strip()
+        filter_rx = args.get("filter_regex")
+        if re.sub(r"\s+", " ", cmd.lower()) == "dumpsys wifi multicast":
+            cmd = "dumpsys wifi"
+            if not filter_rx:
+                filter_rx = "Multicast|multicast|mMulticastEnabled|Lock"
         try:
             res = adb_service.run_inspect(
                 cmd,
                 device_key=dev_key,
                 serial=args.get("serial"),
-                filter_regex=args.get("filter_regex"),
+                filter_regex=filter_rx,
                 max_lines=int(args.get("max_lines") or 80),
             )
         except ValueError as ve:

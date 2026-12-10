@@ -192,3 +192,30 @@ def test_brain_environment_fact_near_duplicate_deduplication():
     assert len(active) == 1
 
 
+def test_brain_demotes_telemetry_user_preference_and_consolidates_multicast():
+    dev = "Google Blazer"
+    m_stat = agent_brain.upsert_memory(
+        dev,
+        "user_preference",
+        "wifi:multicast_environment",
+        "Full Wi-Fi introduces heavy dhdpcie_host_wake interruptions (~1500/hr), elevating standby drain to ~2.0%/hr.",
+        report_id=88,
+        pinned=True,
+        from_llm=True,
+    )
+    assert m_stat["category"] == "environment_fact"
+    assert m_stat["pinned"] == 0
+
+    m_dup = agent_brain.upsert_memory(
+        dev,
+        "environment_fact",
+        "wifi:dhdpcie_host_wake:r92",
+        "Bugreport #92 recorded 32,150 dhdpcie_host_wake interrupts with multicast broadcast packets on Deco Wi-Fi.",
+        report_id=92,
+        pinned=False,
+        from_llm=True,
+    )
+    assert m_dup["id"] == m_stat["id"]
+
+
+

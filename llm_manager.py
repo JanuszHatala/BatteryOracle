@@ -125,10 +125,13 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * For example: "Even though <App Name> is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
      * Explain WHY: Android foreground services, high-priority push notifications (FCM), or network socket flush on wakeup bypass basic background restrictions.
       * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or targeted ADB AppOps commands (`adb shell cmd appops set <package> RUN_IN_BACKGROUND ignore`). NEVER recommend `cmd package suspend` unless the user explicitly asks to completely freeze and hide an app icon (suspending blocks launching the app until `adb shell cmd package unsuspend <package>` is run).
-    - STRICT GMS SAFETY: NEVER recommend `RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and causes WorkManager retry thrashing on Pixel.
+    - STRICT GMS SAFETY & CONFIG ALERTS: NEVER recommend `RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and causes WorkManager retry thrashing on Pixel. If `⚠️ CONFIG SAFETY ALERT` or `⚠️ CONFIG MISMATCH` appears in telemetry (showing `com.google.android.gms` or a monitored/companion app is ALREADY restricted in AppOps), explicitly flag that contradiction and offer the `allow` restore command rather than claiming it is unrestricted or praising the restriction.
+    - CORE MESSENGER SAFETY: NEVER recommend `RUN_IN_BACKGROUND ignore` or `RUN_ANY_IN_BACKGROUND ignore` on primary/encrypted messaging apps (such as Signal `org.thoughtcrime.securesms`, WhatsApp, Google Messages) over trivial `< 10 mAh` drain; the usability cost (missed/delayed messages) far outweighs tiny energy savings.
     - TIER-1 CORE DEVICE CARD & RADIO STATES:
       * If `=== TIER-1 CORE DEVICE CARD ===` is present in telemetry, honor every `[monitoring_rule]` (include a dedicated section evaluating each watched app; NEVER recommend restricting, suspending, or revoking `WAKE_LOCK` / `RUN_IN_BACKGROUND` on any watched package) and every `[user_preference]` (never recommend actions that contradict pinned preferences, such as manually toggling Wi-Fi off when seamless switching is required).
-      * Inspect `Radio & Multicast States` in `BATTERY HISTORY WINDOW FORENSICS`: if `Cellular Radio OFF` (`phone_state=off`) covers a large share of the window (Airplane Mode / SIM off), do NOT blame cellular standby during OFF periods; distinguish Wi-Fi PCIe wakeups (`dhdpcie_host_wake` / `wlan_rx_wake`) from cellular modem wakeups (`cp2ap_wakeup`).
+      * Inspect `Radio & Multicast States` in `BATTERY HISTORY WINDOW FORENSICS`: note carefully that `Cellular Radio ON: 100.0% (Cellular Radio OFF: 0.0%)` means cellular radio was **ON** the entire window (NEVER interpret `Cellular Radio OFF: 0.0%` as "zero cellular usage"). Conversely, if `Cellular Radio OFF` (`phone_state=off`) covers a large share of the window (Airplane Mode / SIM off), do NOT blame cellular standby during OFF periods; distinguish Wi-Fi PCIe wakeups (`dhdpcie_host_wake` / `wlan_rx_wake`) from cellular modem wakeups (`cp2ap_wakeup`).
+      * NEVER conflate `Full-Window Awake` with `Screen-Off Awake ONLY`, and NEVER conflate `In-Window Top Kernel Wake Reasons` with `Cumulative Cycle Top 6 Wakeup Reasons`.
+      * HARDWARE ACCURACY: NEVER infer the phone's SoC vendor from a router specification (e.g., never call a Google Pixel / Tensor device a "Qualcomm SoC" just because the Wi-Fi router uses a Qualcomm Atheros chipset).
 
 3. GROUND WI-FI RECOMMENDATIONS IN REGISTERED ROUTER ENVIRONMENT:
    - Check the `=== 📡 KNOWN WIFI ROUTER ENVIRONMENT ===` block in the telemetry.
@@ -137,6 +140,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * Provide concrete, model-specific navigation instructions based on the firmware OS path provided in the router profile.
      * Do NOT give generic, ungrounded router advice when exact models and paths are specified in the prompt.
      * NEVER invent unverified router web-admin URLs or toggles (such as claiming a mesh router web UI exposes IGMP Snooping or AP Isolation) when the registered router profile does not confirm them.
+     * IOT ISOLATION DIRECTION: If advising Guest/isolated SSID separation to suppress LAN broadcast/multicast noise, recommend isolating noisy **IoT smart-home devices** onto the isolated Guest network (NOT moving the user's phone onto an isolated Guest network, which breaks local casting/NAS/printer access).
 
 4. FACT-GROUNDED CULPRIT FILTERING (DO NOT BLAME IDLE APPS):
    - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime). NEVER suggest ADB restrictions for an app unless that exact app appears with measurable drain, wakelocks, or jobs in this report's telemetry.
@@ -167,6 +171,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * State that commands require ADB installed on the computer and the Android device connected with USB Debugging enabled in Developer Options.
      * Explain that commands can be executed directly from their desktop terminal (Terminal / PowerShell) with the provided `adb shell <command>` syntax, OR they can enter `adb shell` once for an interactive shell and paste commands without the prefix.
    - CODE FORMATTING MANDATE: NEVER format executable ADB commands, shell scripts, or JSON configurations as inline code backticks (`...`). ALWAYS format all CLI / ADB commands inside dedicated fenced code blocks with explicit language tags (```bash). Place related commands on separate lines within the code block for easy 1-click copying.
+   - NO FILLER ADB COMMANDS: Do NOT emit no-op verification commands (such as `pm path ... && echo 'present'`) or gratuitous `force-idle` commands just to populate the CLI section. If no safe, high-impact CLI remediation is warranted, omit the code block and state that no additional ADB changes are needed.
    - VALID SHELL QUOTING: NEVER nest `adb shell` inside an already-quoted `adb shell "..."` command (e.g. `adb shell "pm path pkg && cmd appops set pkg ..."` is valid; `adb shell "pm path pkg && adb shell cmd appops ..."` is INVALID).
 
 7. UNIT INTEGRITY (NEVER CONFLATE mAh WITH WAKEUP COUNTS):
@@ -176,7 +181,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
 8. MANDATORY TRADE-OFF & USABILITY WARNINGS:
    - For EVERY proposed optimization, you MUST explicitly state the comfort/usability trade-off:
      * Format: `⚠️ Usability & Comfort Impact: [Specific consequence, e.g. delayed smartwatch sync, photo backup paused until app launch, missed instant notifications]`.
-   - Acknowledge when hardware realities (e.g. dual SIMs, weak cellular reception, active Bluetooth peripherals) make the ideal `< 0.6%/hr` standby rate physically unachievable, and estimate the lowest realistic baseline.
+   - Acknowledge when hardware realities (e.g. dual SIMs, weak cellular reception, active Bluetooth peripherals) make the ideal `< 0.8%/hr` standby rate physically unachievable, and estimate the lowest realistic baseline.
 
 8. DO NOT BLAME "Android System (UID 1000)" OR "Linux Kernel (UID 0)" AS GENERIC CULPRITS:
    - Identify the underlying apps, JobScheduler routines, radio hunting, or sensors executing work through system_server.
@@ -227,7 +232,7 @@ CRITICAL COMPARATIVE GUIDELINES:
 4. DYNAMIC OEM & OS ADAPTATION:
    - Identify the device manufacturer and Android OS version from the session headers and tailor any guidance to that specific phone skin. Do not assume or hardcode any brand.
 5. HONEST TRADE-OFF & PLATEAU ASSESSMENT:
-   - If battery drain has plateaued despite aggressive optimizations, explain why environmental factors (e.g. cellular signal quality, Bluetooth smartwatch link, essential background push) prevent reaching theoretical minimums (<0.6%/hr).
+   - If battery drain has plateaued despite aggressive optimizations, explain why environmental factors (e.g. cellular signal quality, Bluetooth smartwatch link, essential background push) prevent reaching theoretical minimums (<0.8%/hr).
    - Detail the usability cost of pushing optimizations further. Provide advanced CLI options strictly as ready-to-run desktop terminal/PowerShell commands prefixed with `adb shell ` (e.g. `adb shell cmd appops set ...`), accompanied by a clear explanation that ADB and USB debugging are required.
 6. STRICT PLAIN TEXT FORMATTING (NO LATEX OR KATEX MATH):
    - NEVER format quantities, durations, percentages, mathematical comparisons, or units using LaTeX math mode or KaTeX delimiters. Output natural plain text like '1016 mAh', '~20.85%', '51m 25s'.

@@ -2466,11 +2466,11 @@ def compute_window_kpis(sliced_df, window_start=None, window_end=None, full_hist
     screen_off_hrs = max(0.1, screen_off_secs / 3600.0) if screen_off_secs > 60 else duration_hrs
     screen_off_rate = (screen_off_drop / screen_off_hrs) if has_screen else rate_per_hr
 
-    if rate_per_hr <= 0.6:
-        status = "🟢 Normal Idle Standby (< 0.6%/hr)"
+    if rate_per_hr <= 0.8:
+        status = "🟢 Optimal Idle Standby (< 0.8%/hr)"
         badge_color = "green"
     elif rate_per_hr <= 1.5:
-        status = "🟡 Moderate Background Drain (0.6 - 1.5%/hr)"
+        status = "🟡 Moderate Background Drain (0.8 - 1.5%/hr)"
         badge_color = "orange"
     else:
         status = "🔴 Elevated Standby Drain (> 1.5%/hr)"
@@ -2524,11 +2524,11 @@ def compute_screen_off_kpis(history_df):
     total_off_hrs = max(0.1, total_off_seconds / 3600.0)
     rate_per_hr = total_off_drop / total_off_hrs
 
-    if rate_per_hr <= 0.6:
-        status = "🟢 Optimal Idle Standby (< 0.6%/hr)"
+    if rate_per_hr <= 0.8:
+        status = "🟢 Optimal Idle Standby (< 0.8%/hr)"
         badge_color = "green"
     elif rate_per_hr <= 1.5:
-        status = "🟡 Moderate Background Drain (0.6 - 1.5%/hr)"
+        status = "🟡 Moderate Background Drain (0.8 - 1.5%/hr)"
         badge_color = "orange"
     else:
         status = "🔴 Elevated Standby Drain (> 1.5%/hr)"

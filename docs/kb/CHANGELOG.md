@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.42] - 2026-12-10
+- **Telemetry Safety Alerts, Digest Clarity & Threshold Alignment (`telemetry_service.py`, `parser.py`, `llm_manager.py`):** Added `_build_config_safety_alerts` (flagging active GMS and protected-family AppOps restrictions), removed router `dtim_support` `[:45]` truncation, separated `Full-Window Awake` / `Screen-Off Awake ONLY` / `Cellular Radio ON` / `Cumulative Cycle` labels, unified `< 0.8%/hr` optimal standby threshold, and added prompt guardrails (no SoC vendor guesses from router chips, no core messenger restrictions for `< 10 mAh`, no filler ADB commands, isolate IoT devices on Guest SSID rather than the phone).
+- **ADB Dedup, Investigate Comparison Guard & Brain Consolidation (`agent_tools.py`, `agent_service.py`, `agent_brain.py`):** Normalized `adb_inspect` dedup signatures ignoring `max_lines`, rewrote `dumpsys wifi multicast` to filtered `dumpsys wifi`, enforced `compare_with_previous_reports` on `investigate` regardless of prior ADB turns, and tightened Brain `environment_fact` consolidation.
+
 ## [2.0.41] - 2026-12-10
 - **Unicode Bullet List Normalization (`parser.py`, `MarkdownView.tsx`, `agent_service.py`, `test_markdown_audit.py`):** Normalized line-leading and punctuation-delimited Unicode bullets (`•`, `●`, `◦`, `▪`, `▫`) to standard Markdown `- ` list items (outside fenced code blocks and Markdown pipe tables) both at backend sanitization time and dynamically on render in `MarkdownView` so previously saved reports render cleanly on separate lines.
 
