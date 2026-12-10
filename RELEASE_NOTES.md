@@ -4,6 +4,17 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.40 - 2026-12-10
+
+### Improvements & Fixes
+- **Adaptive Next-Step Save CTA & Auto-Switch to Agent Report:**
+  - Updated [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx) so after **Investigate** or **ADB Probe** finishes on a focus without a saved Agent report yet, the action strip promotes a single clear **`Save Agent Report`** button (and hides the composer's duplicate `Write Report` button so the action never appears twice).
+  - Running **ADB Probe** alone no longer marks `Investigate` as already done, keeping `Investigate` available when you still want a full multi-night archive comparison.
+  - Clicking **`Write Report`** with an empty composer now uses the clean **`write_report`** preset label instead of inserting verbose prompt instructions into the chat bubble.
+  - Updated [DiagnosisCard.tsx](frontend/src/components/workspace/DiagnosisCard.tsx) to automatically switch from the `One-Shot` tab to the `Agent` tab as soon as a newly generated interactive Agent report arrives for the active report and scope.
+
+---
+
 ## Version 2.0.39 - 2026-12-10
 
 ### Improvements & Fixes

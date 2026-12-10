@@ -1679,6 +1679,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       return;
     }
 
+    if (!text && requestNewReport) {
+      await handleAdvisorAction({ actionPreset: 'write_report' });
+      return;
+    }
+
     const defaultReportPrompt = hasAgentForScope
       ? `Verify exact metrics for the ${SCOPE_LABELS[scope] || scope} scope first (using tools if not yet fetched for this scope), and generate an updated standalone Canvas report incorporating our investigation and discussion.`
       : `Verify exact metrics for the ${SCOPE_LABELS[scope] || scope} scope first (compare with prior reports and inspect raw dumpsys or live ADB if connected) before generating a complete standalone Canvas report for this exact scope.`;
@@ -1923,35 +1928,30 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const latestScopeArtifact = agentScopeArtifacts[0] || scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
-  const { hasInvestigatedFocus, hasProbedAdbFocus } = React.useMemo(() => {
+  const { hasInvestigatedFocus, hasProbedAdbFocus, hasFocusFindings } = React.useMemo(() => {
     let curRid: number | undefined = undefined;
     let curScope: string | undefined = undefined;
     let investigated = hasAgentForScope;
     let probedAdb = false;
+    let hasFindings = hasAgentForScope;
     let lastUserWasInvestigate = false;
     let lastUserWasAdbProbe = false;
-    let lastUserMatchedFocus = false;
 
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (m.type === 'focus_switch') {
         curRid = m.report_id ?? curRid;
         curScope = m.scope ?? curScope;
-        lastUserMatchedFocus = false;
         lastUserWasInvestigate = false;
         lastUserWasAdbProbe = false;
         continue;
       }
-      const effRid = m.focus_report_id ?? curRid;
-      const effScope = m.focus_scope ?? curScope;
-      const matchesFocus = effRid === reportId && effScope === scope;
 
       if (m.role === 'user') {
         if (m.focus_report_id !== undefined) curRid = m.focus_report_id;
         if (m.focus_scope !== undefined) curScope = m.focus_scope;
         const content = (m.content || '').trim();
         const preset = (m.preset || '').toLowerCase();
-        lastUserMatchedFocus = (m.focus_report_id ?? curRid) === reportId && (m.focus_scope ?? curScope) === scope;
         lastUserWasInvestigate =
           preset === 'investigate' ||
           content.startsWith('Investigate:') ||
@@ -1964,11 +1964,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       }
 
       if (m.role === 'assistant') {
+        const effRid = m.focus_report_id ?? curRid;
+        const effScope = m.focus_scope ?? curScope;
+        const matchesFocus = effRid === reportId && effScope === scope;
         const isNonEmpty =
           m.type === 'artifact' ||
           (m.type === 'reply' && Boolean((m.content || '').trim()));
         if (matchesFocus && isNonEmpty) {
-          if (m.type === 'artifact' || lastUserWasInvestigate || lastUserMatchedFocus) {
+          hasFindings = true;
+          if (m.type === 'artifact' || lastUserWasInvestigate) {
             investigated = true;
           }
           const hasAdbStep = (m.steps || []).some(
@@ -1982,7 +1986,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         lastUserWasAdbProbe = false;
       }
     }
-    return { hasInvestigatedFocus: investigated, hasProbedAdbFocus: probedAdb };
+    return {
+      hasInvestigatedFocus: investigated,
+      hasProbedAdbFocus: probedAdb,
+      hasFocusFindings: hasFindings,
+    };
   }, [messages, reportId, scope, hasAgentForScope]);
 
   const renderStepIcon = (kind: InvestigationStep['kind']) => {
@@ -4048,26 +4056,32 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           );
         }
 
-        const showQuickInvestigate = !hasInvestigatedFocus;
-        const showQuickAdbProbe = adbConnected && !hasProbedAdbFocus;
+        const showQuickInvestigate = !hasAgentForScope && !hasInvestigatedFocus;
+        const showQuickAdbProbe = !hasAgentForScope && adbConnected && !hasProbedAdbFocus;
+        const showQuickSaveAgentReport = !hasAgentForScope && hasFocusFindings;
 
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
-            {sessionId && status !== 'running' && (showQuickInvestigate || showQuickAdbProbe) && (
+            {sessionId && status !== 'running' && (showQuickInvestigate || showQuickAdbProbe || showQuickSaveAgentReport) && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
                 <span
                   className="truncate"
-                  title={`Suggested next check for ${SCOPE_LABELS[scope] || scope} (when ready, click Write Report below to save a Canvas report)`}
+                  title={`Next steps for ${SCOPE_LABELS[scope] || scope}`}
                 >
-                  Suggested for <strong>{SCOPE_LABELS[scope] || scope}</strong>
+                  {showQuickSaveAgentReport ? 'Next for ' : 'Suggested for '}
+                  <strong>{SCOPE_LABELS[scope] || scope}</strong>
                 </span>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                   {showQuickInvestigate && (
                     <button
                       type="button"
                       onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
-                      title="Run first-pass chat triage: compare past bugreports, inspect raw dumpsys/ADB, and summarize findings here"
-                      className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                      title="Run deep chat triage: compare past bugreports, inspect raw dumpsys, and summarize findings here"
+                      className={`px-2 py-1 rounded-md font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                        showQuickSaveAgentReport
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                          : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                      }`}
                     >
                       <Sparkles className="w-3 h-3" />
                       <span>Investigate</span>
@@ -4082,6 +4096,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     >
                       <Usb className="w-3 h-3" />
                       <span>ADB Probe</span>
+                    </button>
+                  )}
+                  {showQuickSaveAgentReport && (
+                    <button
+                      type="button"
+                      onClick={() => handleAdvisorAction({ actionPreset: 'write_report' })}
+                      title={`Save these findings as a formal 4-section Agent Report under the Agent tab & Canvas for ${SCOPE_LABELS[scope] || scope}`}
+                      className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer shadow-sm"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>Save Agent Report</span>
                     </button>
                   )}
                 </div>
@@ -4135,21 +4160,23 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               <div className="flex items-center justify-between gap-1.5 flex-nowrap px-2 pb-1.5 pt-1.5 border-t border-slate-800/60">
                 {leftToolsCluster}
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleSendFollowup(true)}
-                    disabled={status === 'running'}
-                    title={
-                      hasAgentForScope
-                        ? `Synthesize an updated 4-section Canvas report for ${SCOPE_LABELS[scope] || scope}`
-                        : `Synthesize a formal 4-section Canvas report for ${SCOPE_LABELS[scope] || scope}`
-                    }
-                    className="h-7 w-7 @[420px]:w-auto @[420px]:px-2 @[600px]:px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Sparkles className="w-3 h-3 text-indigo-400 shrink-0" />
-                    <span className="hidden @[600px]:inline">{hasAgentForScope ? 'Update Report' : 'Write Report'}</span>
-                    <span className="hidden @[420px]:inline @[600px]:hidden">Report</span>
-                  </button>
+                  {!showQuickSaveAgentReport && (
+                    <button
+                      type="button"
+                      onClick={() => handleSendFollowup(true)}
+                      disabled={status === 'running'}
+                      title={
+                        hasAgentForScope
+                          ? `Synthesize an updated 4-section Agent Report for ${SCOPE_LABELS[scope] || scope}`
+                          : `Synthesize a formal 4-section Agent Report for ${SCOPE_LABELS[scope] || scope}`
+                      }
+                      className="h-7 w-7 @[420px]:w-auto @[420px]:px-2 @[600px]:px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-3 h-3 text-indigo-400 shrink-0" />
+                      <span className="hidden @[600px]:inline">{hasAgentForScope ? 'Update Report' : 'Write Report'}</span>
+                      <span className="hidden @[420px]:inline @[600px]:hidden">Report</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleSendFollowup(false)}

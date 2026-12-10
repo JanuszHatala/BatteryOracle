@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
@@ -96,6 +96,26 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
       setSelectedArtifactId(null);
     }
   }, [latestOneShotId, viewMode]);
+
+  // Auto-switch to the Agent tab only when a brand-new interactive Agent version arrives on the same report/scope
+  const latestAgentId = agentVersions[0]?.id ?? null;
+  const prevFocusAgentRef = useRef<{ focusKey: string; agentId: number | null }>({
+    focusKey: `${reportId ?? ''}:${scope}`,
+    agentId: latestAgentId,
+  });
+  useEffect(() => {
+    const focusKey = `${reportId ?? ''}:${scope}`;
+    const prev = prevFocusAgentRef.current;
+    if (prev.focusKey !== focusKey) {
+      prevFocusAgentRef.current = { focusKey, agentId: latestAgentId };
+      return;
+    }
+    if (latestAgentId !== null && latestAgentId !== prev.agentId && (prev.agentId === null || latestAgentId > prev.agentId)) {
+      setViewMode('interactive');
+      setSelectedArtifactId(null);
+    }
+    prevFocusAgentRef.current = { focusKey, agentId: latestAgentId };
+  }, [reportId, scope, latestAgentId]);
 
   const renderedMarkdown = activeArtifact
     ? activeArtifact.content_md

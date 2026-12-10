@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.40] - 2026-12-10
+- **Post-Investigation Save Agent Report CTA & DiagnosisCard Auto-Switch (`InteractiveInvestigationPanel.tsx`, `DiagnosisCard.tsx`):** Separated `hasFocusFindings` from `hasInvestigatedFocus` and `hasProbedAdbFocus` so running `ADB Probe` hides `ADB Probe` while keeping `Investigate` available; promoted `Save Agent Report` into the `Next for <Scope>` strip whenever chat findings exist without a saved Agent report (`!hasAgentForScope && hasFocusFindings`) while hiding the composer's duplicate `Write Report` button; routed empty-composer `Write Report` clicks through `actionPreset: 'write_report'`; and added `latestAgentId` tracking in `DiagnosisCard.tsx` to switch to the `Agent` tab right beside `One-Shot` when a new Agent report finishes.
+
 ## [2.0.39] - 2026-12-10
 - **Focus-Aware Quick Action Deduplication & `index.html` No-Cache Header (`InteractiveInvestigationPanel.tsx`, `agent_service.py`, `api_server.py`, `types/api.ts`):** Tagged `focus_report_id` / `focus_scope` on all `reply`, `artifact`, and follow-up messages; computed `hasInvestigatedFocus` and `hasProbedAdbFocus` per `(reportId, scope)` in the Advisor UI so `Investigate` and `ADB Probe` hide once executed for the active focus (moving manual re-run to `... More`); added `Cache-Control: no-store, no-cache, must-revalidate` to the SPA `index.html` response in `serve_spa`.
 
