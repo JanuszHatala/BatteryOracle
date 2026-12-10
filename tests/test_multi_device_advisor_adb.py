@@ -449,7 +449,7 @@ def test_adb_status_ping_downgrades_unreachable_device_to_offline(isolated_env, 
     st_logged = adb_service.get_adb_status(ping=False, log_status=True)
     assert len(st_logged["logs"]) == 1
     assert st_logged["logs"][0]["ok"] is True
-    assert "Connected:" in st_logged["logs"][0]["summary"]
+    assert st_logged["logs"][0]["summary"].startswith("Connected (")
     st_logged_2 = adb_service.get_adb_status(ping=False, log_status=True)
     assert len(st_logged_2["logs"]) == 2
     assert "capture_job" in st_logged_2
@@ -546,6 +546,76 @@ def test_adb_startup_auto_reconnect_respects_manual_disconnect(isolated_env, mon
     calls.clear()
     assert adb_service.auto_reconnect_last_device() is None
     assert calls == []
+    adb_service.clear_adb_logs()
+
+
+def test_adb_hybrid_host_bridge_and_local_fallback_and_config_api(isolated_env, monkeypatch):
+    import types
+
+    monkeypatch.setattr(adb_service, "_find_adb_binary", lambda: "/usr/bin/adb")
+    monkeypatch.setattr(adb_service, "_probe_tcp_socket", lambda host, port, timeout=0.45: (True, 8, None))
+
+    host_devices_stdout = (
+        "List of devices attached\n"
+        "adb-63160DLCH000RZ-qkHt8n._adb-tls-connect._tcp device product:blazer model:Pixel_10_Pro device:blazer transport_id:6868\n"
+    )
+    local_devices_stdout = (
+        "List of devices attached\n"
+        "192.168.2.100:41295    device product:blazer model:Pixel_10_Pro device:blazer transport_id:2\n"
+    )
+
+    def fake_raw(args, timeout=15):
+        env_sock = adb_service._adb_env().get("ADB_SERVER_SOCKET")
+        if args == ["version"]:
+            return types.SimpleNamespace(returncode=0, stdout="Android Debug Bridge version 1.0.41\n", stderr="")
+        if args == ["devices", "-l"]:
+            out = host_devices_stdout if env_sock else local_devices_stdout
+            return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if "get-state" in args:
+            return types.SimpleNamespace(returncode=0, stdout="device\n", stderr="")
+        if "shell" in args:
+            return types.SimpleNamespace(returncode=0, stdout="model=Pixel 10 Pro\nandroid=17\nlevel: 85\n", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb_service, "_run_adb_raw", fake_raw)
+    client = TestClient(api_server.app)
+
+    # 1. Auto (Hybrid) prefers Host Bridge when it has an mDNS device
+    st_auto = adb_service.get_adb_status(ping=True)
+    assert st_auto["connection_mode"] == "auto"
+    assert st_auto["active_backend"] == "host_bridge"
+    assert st_auto["host_bridge"]["reachable"] is True
+    assert st_auto["devices"][0]["transport"] == "mdns"
+    assert st_auto["devices"][0]["backend"] == "host_bridge"
+
+    # test_device_connection exposes backend and transport
+    res_test = adb_service.test_device_connection()
+    assert res_test["success"] is True
+    assert res_test["backend"] == "host_bridge"
+    assert res_test["transport"] == "mdns"
+
+    # auto_reconnect skips local connect when Host Bridge mDNS is active
+    db.set_setting("adb_last_endpoint", "192.168.2.100:41295")
+    db.set_setting("adb_should_reconnect", "1")
+    res_auto = adb_service.auto_reconnect_last_device()
+    assert res_auto is not None and res_auto["attempted"] is False and res_auto["success"] is True
+
+    # 2. Switch to explicit local IP mode via API
+    res_cfg = client.post("/api/v1/adb/config", json={"connection_mode": "local"})
+    assert res_cfg.status_code == 200
+    st_local = res_cfg.json()
+    assert st_local["connection_mode"] == "local"
+    assert st_local["active_backend"] == "container_local"
+    assert st_local["devices"][0]["serial"] == "192.168.2.100:41295"
+    assert st_local["devices"][0]["transport"] == "ip"
+
+    # 3. Auto (Hybrid) falls back to container_local when Host Bridge has 0 devices
+    host_devices_stdout = "List of devices attached\n"
+    res_cfg_auto = client.post("/api/v1/adb/config", json={"connection_mode": "auto"})
+    assert res_cfg_auto.status_code == 200
+    st_fb = res_cfg_auto.json()
+    assert st_fb["active_backend"] == "container_local"
+    assert st_fb["devices"][0]["serial"] == "192.168.2.100:41295"
     adb_service.clear_adb_logs()
 
 

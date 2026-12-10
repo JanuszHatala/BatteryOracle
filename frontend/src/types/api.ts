@@ -629,6 +629,8 @@ export interface AdbDeviceInfo {
   product?: string;
   transport_id?: string;
   is_wireless: boolean;
+  transport?: 'mdns' | 'ip' | 'usb' | string;
+  backend?: 'host_bridge' | 'container_local' | string;
 }
 
 export interface AdbCaptureJob {
@@ -650,9 +652,25 @@ export interface AdbStatus {
   available: boolean;
   adb_path?: string | null;
   version?: string | null;
+  connection_mode?: 'auto' | 'host_bridge' | 'local';
+  host_socket?: string;
+  active_backend?: 'host_bridge' | 'container_local';
+  host_bridge?: {
+    reachable: boolean;
+    socket: string;
+    latency_ms?: number | null;
+    device_count: number;
+    online_count: number;
+    error?: string | null;
+  };
+  local_adb?: {
+    device_count: number;
+    online_count: number;
+  };
   devices: AdbDeviceInfo[];
   last_endpoint?: string | null;
   logs?: Array<{ ts: string; command: string; ok: boolean; summary: string }>;
   capture_job?: AdbCaptureJob | null;
+  last_checked_at?: string | null;
   error?: string | null;
 }

@@ -9,11 +9,14 @@ services:
       - BATTERY_ORACLE_DB_PATH=/app/data/battery_oracle.db
       - BATTERY_ORACLE_BUGREPORTS_DIR=/app/bugreports
       - ANDROID_USER_HOME=/app/data/adb
+      - ADB_CONNECTION_MODE=auto
+      - ADB_HOST_SERVER_SOCKET=tcp:host.docker.internal:5037
       - GEMINI_API_KEY=
       - OPENROUTER_API_KEY=
       - OPENAI_API_KEY=
     volumes:
       - ./data:/app/data
+      - ./data/adb:/root/.android
       - ./bugreports:/app/bugreports
     # Wireless ADB works over the LAN from the container; for USB passthrough add:
     # devices:

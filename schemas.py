@@ -594,3 +594,8 @@ class AdbCaptureBugreportRequest(BaseModel):
     custom_name: Optional[str] = None
     description: Optional[str] = None
     auto_diagnose: bool = False
+
+
+class AdbConfigRequest(BaseModel):
+    connection_mode: str = "auto"  # "auto" | "host_bridge" | "local"
+    host_socket: Optional[str] = None

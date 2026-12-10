@@ -13,7 +13,8 @@ import {
   ModelItemDetail,
   ProviderPresetInfo,
   PromptsMap,
-  AgentToolInfo
+  AgentToolInfo,
+  AdbStatus
 } from '../../types/api';
 import {
   Sliders,
@@ -28,7 +29,8 @@ import {
   FileCode,
   RotateCcw,
   ChevronDown,
-  ChevronRight
+  ChevronRight,
+  Usb
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -136,6 +138,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [archiveRetention, setArchiveRetention] = useState(10);
   const [backfilling, setBackfilling] = useState(false);
   const [backfillMsg, setBackfillMsg] = useState<string | null>(null);
+  const [adbSettingsStatus, setAdbSettingsStatus] = useState<AdbStatus | null>(null);
+  const [adbModeInput, setAdbModeInput] = useState<'auto' | 'host_bridge' | 'local'>('auto');
+  const [adbSocketInput, setAdbSocketInput] = useState('tcp:host.docker.internal:5037');
+  const [adbSaving, setAdbSaving] = useState(false);
+  const [adbTestingSettings, setAdbTestingSettings] = useState(false);
+  const [adbSettingsMsg, setAdbSettingsMsg] = useState<string | null>(null);
 
   // Action states
   const [saving, setSaving] = useState(false);
@@ -191,6 +199,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (isOpen && activeTab === 'agent' && agentToolsList.length === 0) {
       api.getAgentTools()
         .then((res) => setAgentToolsList(res.tools || []))
+        .catch(() => {});
+    }
+    if (isOpen && activeTab === 'agent') {
+      api.getAdbStatus(false)
+        .then((st) => {
+          setAdbSettingsStatus(st);
+          if (st.connection_mode) setAdbModeInput(st.connection_mode);
+          if (st.host_socket) setAdbSocketInput(st.host_socket);
+        })
         .catch(() => {});
     }
   }, [isOpen, activeTab, agentToolsList.length]);
@@ -999,6 +1016,119 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                  <Usb className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>ADB Connection & Bridge Mode</span>
+                </div>
+                {adbSettingsStatus && (
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
+                    (adbSettingsStatus.devices || []).some((d) => d.state === 'device')
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}>
+                    Active: {adbSettingsStatus.active_backend === 'host_bridge' ? 'Mac / Host Bridge' : 'Direct IP (Container)'} · {(adbSettingsStatus.devices || []).filter((d) => d.state === 'device').length} online
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {([
+                  { id: 'auto', label: 'Auto (Hybrid)', desc: 'Use Mac Host Bridge (mDNS) if paired, else Container Direct IP' },
+                  { id: 'host_bridge', label: 'Mac / Host Bridge', desc: 'Use host ADB daemon via ADB_SERVER_SOCKET (survives DHCP)' },
+                  { id: 'local', label: 'Direct IP (Container)', desc: 'Self-contained container ADB with persisted ./data/adb keys' }
+                ] as const).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setAdbModeInput(m.id)}
+                    className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                      adbModeInput === m.id
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{m.label}</div>
+                    <div className="text-[10px] opacity-80 mt-0.5">{m.desc}</div>
+                  </button>
+                ))}
+              </div>
+
+              {adbModeInput !== 'local' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-[11px] text-slate-400 shrink-0">Host ADB Socket:</label>
+                  <Input
+                    value={adbSocketInput}
+                    onChange={(e) => setAdbSocketInput(e.target.value)}
+                    placeholder="tcp:host.docker.internal:5037"
+                    className="flex-1 min-w-[200px] text-xs font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="text-[11px] text-slate-400 truncate">
+                  {adbSettingsMsg || (
+                    adbSettingsStatus?.host_bridge
+                      ? `Host Bridge: ${adbSettingsStatus.host_bridge.reachable ? `Reachable (${adbSettingsStatus.host_bridge.online_count} online${adbSettingsStatus.host_bridge.latency_ms != null ? `, ${adbSettingsStatus.host_bridge.latency_ms}ms` : ''})` : 'Not reachable'} · Container Local: ${adbSettingsStatus.local_adb?.online_count || 0} online`
+                      : 'Checking ADB backend status...'
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={adbSaving || adbTestingSettings}
+                    onClick={async () => {
+                      setAdbSaving(true);
+                      setAdbSettingsMsg(null);
+                      try {
+                        const st = await api.updateAdbConfig({
+                          connection_mode: adbModeInput,
+                          host_socket: adbSocketInput.trim() || undefined
+                        });
+                        setAdbSettingsStatus(st);
+                        const onlineCount = (st.devices || []).filter((d) => d.state === 'device').length;
+                        setAdbSettingsMsg(`Applied ${adbModeInput} mode (${st.active_backend === 'host_bridge' ? 'Host Bridge' : 'Direct IP'}, ${onlineCount} online).`);
+                      } catch (err: any) {
+                        setAdbSettingsMsg(`Error: ${err?.message || 'Failed to update ADB config'}`);
+                      } finally {
+                        setAdbSaving(false);
+                      }
+                    }}
+                  >
+                    {adbSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                    <span>Apply ADB Mode</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={adbSaving || adbTestingSettings}
+                    onClick={async () => {
+                      setAdbTestingSettings(true);
+                      setAdbSettingsMsg('Probing live ADB connection...');
+                      try {
+                        const res = await api.testAdbConnection({});
+                        setAdbSettingsMsg(res.success ? `✓ ${res.message}` : `✗ ${res.error || 'No live device responding'}`);
+                        const st = await api.getAdbStatus(true);
+                        setAdbSettingsStatus(st);
+                      } catch (err: any) {
+                        setAdbSettingsMsg(`✗ ${err?.message || 'ADB live test failed'}`);
+                      } finally {
+                        setAdbTestingSettings(false);
+                      }
+                    }}
+                  >
+                    {adbTestingSettings ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                    <span>Test Live ADB</span>
+                  </Button>
+                </div>
+              </div>
             </div>
 
             <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-800 flex flex-wrap items-center justify-between gap-2">

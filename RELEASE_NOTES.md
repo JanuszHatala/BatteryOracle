@@ -4,6 +4,17 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.36 - 2026-12-10
+
+### Improvements & Fixes
+- **True Container ADB Key Persistence (`./data/adb:/root/.android`):** Fixed [docker-compose.yml](docker-compose.yml) so Debian's `adb` inside Docker persists its RSA pairing keys (`adbkey`, `adbkey.pub`, `adb_known_hosts.pb`) across rebuilds and restarts instead of regenerating them in an ephemeral `/root/.android/` layer.
+- **Hybrid ADB Architecture (Mac Host Bridge mDNS + Container Direct IP):** Added configurable ADB modes (`Auto (Hybrid)`, `Mac / Host Bridge`, and `Direct IP (Container)`):
+  - **Auto (Hybrid):** Automatically routes through your Mac's ADB server (`ADB_SERVER_SOCKET=tcp:host.docker.internal:5037`) when a paired device is available over mDNS (`_adb-tls-connect._tcp`, surviving DHCP IP & port changes), and falls back seamlessly to container-local IP pairing/connecting when Host Bridge has no devices.
+  - Configured and switchable both inside the **Live & Wireless ADB** drawer and **Settings -> Agent & Tools -> ADB Connection & Bridge Mode** (`POST /api/v1/adb/config`).
+- **Continuous ADB Health Monitor & Live Test:** Enabled continuous 30-second visibility-aware ADB probing (even while disconnected, with a toggleable `Monitor 30s` badge and toast notifications when devices come online or drop) plus a dedicated **Test Live** check showing verified latency, battery %, backend, and transport (`mDNS TLS` / `Direct IP` / `USB`).
+
+---
+
 ## Version 2.0.35 - 2026-12-10
 
 ### Improvements & Fixes

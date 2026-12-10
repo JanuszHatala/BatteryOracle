@@ -936,6 +936,12 @@ export const api = {
     return request<AdbStatus>(qs ? `/adb/status?${qs}` : '/adb/status');
   },
 
+  updateAdbConfig: (payload: { connection_mode: 'auto' | 'host_bridge' | 'local'; host_socket?: string }) =>
+    request<AdbStatus>('/adb/config', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
   clearAdbLogs: () =>
     request<{ cleared: boolean }>('/adb/logs/clear', {
       method: 'POST'
@@ -969,11 +975,14 @@ export const api = {
     request<{
       success: boolean;
       serial?: string;
+      backend?: string;
+      transport?: string;
       model?: string | null;
       android_version?: string | null;
       battery_level?: number | null;
       powered?: boolean;
       latency_ms?: number;
+      checked_at?: string;
       message?: string;
       error?: string;
     }>('/adb/test', {

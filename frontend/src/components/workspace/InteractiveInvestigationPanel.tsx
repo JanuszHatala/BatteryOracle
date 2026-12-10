@@ -362,10 +362,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [adbPairCode, setAdbPairCode] = useState('');
   const [adbConnectPort, setAdbConnectPort] = useState('');
   const [adbBusy, setAdbBusy] = useState(false);
-  const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport'>('idle');
+  const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport' | 'config'>('idle');
   const [adbMessage, setAdbMessage] = useState<string | null>(null);
   const [adbSetupOpen, setAdbSetupOpen] = useState<boolean>(false);
   const adbSetupTouchedRef = useRef<boolean>(false);
+  const [adbAutoMonitor, setAdbAutoMonitor] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('battery_oracle_adb_auto_monitor') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [adbLastTest, setAdbLastTest] = useState<{
+    serial?: string;
+    ok: boolean;
+    message: string;
+    latency_ms?: number;
+    backend?: string;
+    transport?: string;
+    ts: string;
+  } | null>(null);
   const [adbToast, setAdbToast] = useState<{ kind: 'connected' | 'restored' | 'lost'; text: string } | null>(null);
   const prevAdbConnectedRef = useRef<boolean | null>(null);
   const hadAdbConnectedRef = useRef<boolean>(false);
@@ -1074,7 +1090,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       }
       const online = (st?.devices || []).filter((d) => d.state === 'device');
       if (!adbSetupTouchedRef.current) {
-        setAdbSetupOpen(online.length === 0);
+        const shouldExpandSetup =
+          online.length === 0 && st?.connection_mode !== 'host_bridge';
+        setAdbSetupOpen(shouldExpandSetup);
       }
       if (manual) {
         if (online.length > 0) {
@@ -1097,7 +1115,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   useEffect(() => {
     if (activePanel === 'adb') {
       adbSetupTouchedRef.current = false;
-      loadAdbStatus(false, false, (adbStatus?.logs || []).length === 0);
+      loadAdbStatus(true, false, (adbStatus?.logs || []).length === 0);
       return;
     }
     loadAdbStatus(false);
@@ -1129,16 +1147,27 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     prevAdbConnectedRef.current = isConnectedNow;
   }, [adbStatus, showAdbToast]);
 
+  const toggleAdbAutoMonitor = useCallback(() => {
+    setAdbAutoMonitor((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('battery_oracle_adb_auto_monitor', next ? 'true' : 'false');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
-    const isCurrentlyConnected = (adbStatus?.devices || []).some((d) => d.state === 'device');
-    if (!isCurrentlyConnected && !hadAdbConnectedRef.current) return;
+    if (!adbAutoMonitor) return;
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible' && !adbBusy) {
         loadAdbStatus(true);
       }
     }, 30000);
     return () => window.clearInterval(interval);
-  }, [adbStatus, adbBusy, loadAdbStatus]);
+  }, [adbAutoMonitor, adbBusy, loadAdbStatus]);
 
   const handleAdvisorAction = async (opts: {
     message?: string;
@@ -1349,16 +1378,60 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     }
   };
 
+  const handleChangeAdbMode = async (mode: 'auto' | 'host_bridge' | 'local') => {
+    setAdbBusy(true);
+    setAdbAction('config');
+    setAdbMessage(null);
+    adbSetupTouchedRef.current = false;
+    try {
+      const st = await api.updateAdbConfig({ connection_mode: mode });
+      setAdbStatus(st);
+      const online = (st?.devices || []).filter((d) => d.state === 'device');
+      setAdbSetupOpen(online.length === 0 && mode !== 'host_bridge');
+    } catch (err: any) {
+      setAdbMessage(`✗ ${err?.message || 'Failed to update ADB mode.'}`);
+    } finally {
+      setAdbBusy(false);
+      setAdbAction('idle');
+    }
+  };
+
   const handleTestAdbConnection = async (serial?: string) => {
     setAdbBusy(true);
     setAdbAction('test');
     setAdbMessage('Testing live ADB connectivity (model, Android version, battery, latency)...');
+    const nowTs = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     try {
       const res = await api.testAdbConnection({ device_key: deviceKey, serial });
-      setAdbMessage(res.success ? null : `✗ ${res.error || 'ADB test failed.'}`);
+      if (res.success) {
+        setAdbMessage(null);
+        setAdbLastTest({
+          serial: res.serial,
+          ok: true,
+          message: res.message || 'ADB connection verified.',
+          latency_ms: res.latency_ms,
+          backend: res.backend,
+          transport: res.transport,
+          ts: nowTs
+        });
+      } else {
+        setAdbMessage(`✗ ${res.error || 'ADB test failed.'}`);
+        setAdbLastTest({
+          serial: res.serial || serial,
+          ok: false,
+          message: res.error || 'ADB test failed.',
+          ts: nowTs
+        });
+      }
       await loadAdbStatus(false);
     } catch (err: any) {
       setAdbMessage(`✗ ${err?.message || 'ADB test failed.'}`);
+      setAdbLastTest({
+        serial,
+        ok: false,
+        message: err?.message || 'ADB test failed.',
+        ts: nowTs
+      });
     } finally {
       setAdbBusy(false);
       setAdbAction('idle');
@@ -2655,7 +2728,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         <div
           className={`shrink-0 advisor-drawer-panel rounded-xl p-3 ${
             activePanel === 'adb'
-              ? 'h-[440px] max-h-[60vh] flex flex-col overflow-hidden'
+              ? 'h-[470px] max-h-[65vh] flex flex-col overflow-hidden'
               : 'max-h-[48vh] overflow-y-auto space-y-2.5'
           }`}
         >
@@ -3258,7 +3331,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           {activePanel === 'adb' && (() => {
             const onlineDevices = (adbStatus?.devices || []).filter((d) => d.state === 'device');
             const isOnline = onlineDevices.length > 0;
+            const adbMode = adbStatus?.connection_mode || 'auto';
+            const activeBackend = adbStatus?.active_backend || 'container_local';
+            const hb = adbStatus?.host_bridge;
+            const localInfo = adbStatus?.local_adb;
             const showStatusBanner = Boolean(adbBusy || (adbMessage && adbMessage.startsWith('✗')));
+            const checkedStr = adbStatus?.last_checked_at ? formatDateTime(adbStatus.last_checked_at) : null;
             return (
             <div className="flex flex-col h-full min-h-0 gap-2 text-xs">
               {/* Pinned Top Section */}
@@ -3274,8 +3352,33 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     }`}>
                       {isOnline ? `Connected (${onlineDevices.length})` : 'Not Connected'}
                     </span>
+                    <button
+                      type="button"
+                      onClick={toggleAdbAutoMonitor}
+                      title={adbAutoMonitor ? 'Live 30s ADB heartbeat monitor is ON (click to pause)' : 'Live ADB monitor is paused (click to enable)'}
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full border font-medium inline-flex items-center gap-1 cursor-pointer transition shrink-0 ${
+                        adbAutoMonitor
+                          ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/25'
+                          : 'bg-slate-900 text-slate-500 border-slate-700 hover:text-slate-300'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${adbAutoMonitor ? 'bg-indigo-400 animate-pulse' : 'bg-slate-600'}`} />
+                      <span>Monitor {adbAutoMonitor ? '30s' : 'Off'}</span>
+                    </button>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {isOnline && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleTestAdbConnection(onlineDevices[0]?.serial)}
+                        disabled={adbBusy}
+                        title="Run live ADB shell connectivity test (model, battery %, latency)"
+                      >
+                        {adbAction === 'test' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
+                        {adbAction === 'test' ? 'Testing...' : 'Test Live'}
+                      </Button>
+                    )}
                     <Button
                       variant={adbSetupOpen ? 'primary' : 'outline'}
                       size="sm"
@@ -3283,17 +3386,17 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                         adbSetupTouchedRef.current = true;
                         setAdbSetupOpen((v) => !v);
                       }}
-                      title="Expand or collapse Wireless Pair & Connect form"
+                      title="Expand or collapse Direct IP Pair & Connect form"
                     >
                       {adbSetupOpen ? <ChevronUp className="w-3 h-3 mr-1" /> : <ChevronDown className="w-3 h-3 mr-1" />}
-                      Pair / Connect
+                      IP Setup
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => loadAdbStatus(true, true, true)}
                       disabled={adbBusy}
-                      title="Re-scan ADB server, ping devices, and log status"
+                      title="Re-scan Host Bridge & Container ADB, ping devices, and log status"
                     >
                       <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy || adbAction === 'refresh' ? 'animate-spin' : ''}`} />
                       {adbAction === 'refresh' ? 'Refreshing...' : 'Refresh'}
@@ -3309,21 +3412,111 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   </div>
                 </div>
 
+                {/* Hybrid ADB Connection Mode & Dual-Backend Health Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/90 text-[11px]">
+                  <div className="flex items-center gap-1">
+                    {([
+                      { id: 'auto', label: 'Auto (Hybrid)', tip: 'Prefer Mac Host ADB Bridge (mDNS) when paired, fall back to Container Direct IP' },
+                      { id: 'host_bridge', label: 'Host Bridge', tip: 'Always use Mac / Host ADB server (ADB_SERVER_SOCKET) with mDNS' },
+                      { id: 'local', label: 'Direct IP', tip: 'Always use BatteryOracle container ADB daemon with persisted ./data/adb keys & IP:Port' }
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={adbBusy}
+                        onClick={() => handleChangeAdbMode(opt.id)}
+                        title={opt.tip}
+                        className={`px-2 py-0.5 rounded border font-medium transition cursor-pointer disabled:opacity-50 ${
+                          adbMode === opt.id
+                            ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50'
+                            : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                    <span
+                      title={hb?.error ? `Host Bridge (${hb.socket}): ${hb.error}` : `Host Bridge: ${hb?.socket || 'tcp:host.docker.internal:5037'}`}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                        activeBackend === 'host_bridge'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 font-medium'
+                          : hb?.reachable
+                          ? 'bg-slate-900 text-slate-300 border-slate-700'
+                          : 'bg-slate-900/60 text-slate-500 border-slate-800'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${hb?.reachable ? (hb.online_count > 0 ? 'bg-emerald-400' : 'bg-amber-400') : 'bg-slate-600'}`} />
+                      Host Bridge: {hb?.reachable ? `${hb.online_count} online${hb.latency_ms != null ? ` (${hb.latency_ms}ms)` : ''}` : 'Off'}
+                    </span>
+                    <span
+                      title="Container-local ADB daemon using persisted ./data/adb RSA keys"
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                        activeBackend === 'container_local'
+                          ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35 font-medium'
+                          : 'bg-slate-900/60 text-slate-400 border-slate-800'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${(localInfo?.online_count || 0) > 0 ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                      Local IP: {localInfo?.online_count || 0} online
+                    </span>
+                    {checkedStr && (
+                      <span className="text-slate-500 hidden @[520px]:inline" title={`Last probed: ${checkedStr}`}>
+                        {checkedStr}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {adbLastTest && (
+                  <div className={`flex items-center justify-between gap-2 px-2.5 py-1 rounded border text-[11px] ${
+                    adbLastTest.ok
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                  }`}>
+                    <span className="truncate font-mono">
+                      {adbLastTest.ok ? '✓' : '✗'} {adbLastTest.message}
+                    </span>
+                    <span className="text-[10px] opacity-80 shrink-0">
+                      Tested {adbLastTest.ts}
+                    </span>
+                  </div>
+                )}
+
                 {!adbStatus?.available ? (
                   <div className="p-2.5 rounded bg-slate-950/70 border border-slate-800 text-slate-400">
                     ADB binary is not available in this runtime ({adbStatus?.error || 'not installed'}).
                   </div>
                 ) : (
                   <>
-                    {(adbStatus.devices || []).length > 0 && (
+                    {(adbStatus.devices || []).length === 0 ? (
+                      adbMode === 'host_bridge' && (
+                        <div className="px-2.5 py-2 rounded-lg bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400">
+                          {hb?.reachable
+                            ? 'Mac Host ADB Bridge is reachable, but no phone is connected on your Mac. Connect via Wireless Debugging on Mac or switch to Auto (Hybrid) / Direct IP.'
+                            : 'Mac Host ADB Bridge is unreachable (run "adb start-server" on Mac or switch to Direct IP).'}
+                        </div>
+                      )
+                    ) : (
                       <div className="space-y-1.5">
-                        {adbStatus.devices.map((d) => (
+                        {adbStatus.devices.map((d) => {
+                          const transportLabel = d.transport === 'mdns' ? 'mDNS TLS' : d.transport === 'ip' ? 'Direct IP' : 'USB';
+                          const backendLabel = d.backend === 'host_bridge' ? 'Host Bridge' : 'Local';
+                          return (
                           <div key={d.serial} className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
                               <span className={`w-2 h-2 rounded-full shrink-0 ${d.state === 'device' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                              <span className="font-mono text-slate-200 truncate">{d.serial}</span>
+                              <span className="font-mono text-slate-200 truncate" title={d.serial}>{d.serial}</span>
                               {d.model && <span className="text-slate-400 truncate">({d.model})</span>}
                               <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 shrink-0">{d.state}</span>
+                              <span className={`text-[10px] px-1.5 py-0.2 rounded border shrink-0 ${
+                                d.backend === 'host_bridge'
+                                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                  : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
+                              }`}>
+                                {transportLabel} · {backendLabel}
+                              </span>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                               {d.state === 'device' && (
@@ -3360,7 +3553,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                                   </Button>
                                 </>
                               )}
-                              {d.is_wireless && (
+                              {d.is_wireless && d.backend !== 'host_bridge' && (
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -3375,7 +3568,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                               )}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
