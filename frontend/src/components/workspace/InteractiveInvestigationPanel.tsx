@@ -1923,6 +1923,68 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const latestScopeArtifact = agentScopeArtifacts[0] || scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
+  const { hasInvestigatedFocus, hasProbedAdbFocus } = React.useMemo(() => {
+    let curRid: number | undefined = undefined;
+    let curScope: string | undefined = undefined;
+    let investigated = hasAgentForScope;
+    let probedAdb = false;
+    let lastUserWasInvestigate = false;
+    let lastUserWasAdbProbe = false;
+    let lastUserMatchedFocus = false;
+
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (m.type === 'focus_switch') {
+        curRid = m.report_id ?? curRid;
+        curScope = m.scope ?? curScope;
+        lastUserMatchedFocus = false;
+        lastUserWasInvestigate = false;
+        lastUserWasAdbProbe = false;
+        continue;
+      }
+      const effRid = m.focus_report_id ?? curRid;
+      const effScope = m.focus_scope ?? curScope;
+      const matchesFocus = effRid === reportId && effScope === scope;
+
+      if (m.role === 'user') {
+        if (m.focus_report_id !== undefined) curRid = m.focus_report_id;
+        if (m.focus_scope !== undefined) curScope = m.focus_scope;
+        const content = (m.content || '').trim();
+        const preset = (m.preset || '').toLowerCase();
+        lastUserMatchedFocus = (m.focus_report_id ?? curRid) === reportId && (m.focus_scope ?? curScope) === scope;
+        lastUserWasInvestigate =
+          preset === 'investigate' ||
+          content.startsWith('Investigate:') ||
+          content.startsWith('Run a live interactive forensic investigation');
+        lastUserWasAdbProbe =
+          preset === 'live_adb_probe' ||
+          content.startsWith('Live ADB Probe') ||
+          content.startsWith('Live ADB probe requested:');
+        continue;
+      }
+
+      if (m.role === 'assistant') {
+        const isNonEmpty =
+          m.type === 'artifact' ||
+          (m.type === 'reply' && Boolean((m.content || '').trim()));
+        if (matchesFocus && isNonEmpty) {
+          if (m.type === 'artifact' || lastUserWasInvestigate || lastUserMatchedFocus) {
+            investigated = true;
+          }
+          const hasAdbStep = (m.steps || []).some(
+            (st: any) => st?.tool === 'adb_inspect' || st?.tool === 'adb_execute'
+          );
+          if (lastUserWasAdbProbe || hasAdbStep) {
+            probedAdb = true;
+          }
+        }
+        lastUserWasInvestigate = false;
+        lastUserWasAdbProbe = false;
+      }
+    }
+    return { hasInvestigatedFocus: investigated, hasProbedAdbFocus: probedAdb };
+  }, [messages, reportId, scope, hasAgentForScope]);
+
   const renderStepIcon = (kind: InvestigationStep['kind']) => {
     if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
     if (kind === 'tool') return <Search className="w-3.5 h-3.5 mt-0.5 text-cyan-400 shrink-0" />;
@@ -3921,6 +3983,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div className="my-1 border-t border-slate-800" />
                   <button
                     type="button"
+                    onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'investigate' }); }}
+                    disabled={status === 'running'}
+                    className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>{hasInvestigatedFocus ? 'Re-run Investigation' : 'Investigate Focus'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => { setShowMoreMenu(false); handleNewAdvisorThread(); }}
                     disabled={status === 'running'}
                     className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
@@ -3977,24 +4048,32 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           );
         }
 
+        const showQuickInvestigate = !hasInvestigatedFocus;
+        const showQuickAdbProbe = adbConnected && !hasProbedAdbFocus;
+
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
-            {sessionId && status !== 'running' && !hasAgentForScope && (
+            {sessionId && status !== 'running' && (showQuickInvestigate || showQuickAdbProbe) && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
-                <span className="truncate" title={`Quick chat checks for ${SCOPE_LABELS[scope] || scope} (use Write Report in composer when ready to save to Canvas)`}>
-                  Quick checks for <strong>{SCOPE_LABELS[scope] || scope}</strong>
+                <span
+                  className="truncate"
+                  title={`Suggested next check for ${SCOPE_LABELS[scope] || scope} (when ready, click Write Report below to save a Canvas report)`}
+                >
+                  Suggested for <strong>{SCOPE_LABELS[scope] || scope}</strong>
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
-                    title="Chat triage: compare past bugreports, inspect raw dumpsys/ADB, and summarize findings in chat (no Canvas report created yet)"
-                    className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Investigate</span>
-                  </button>
-                  {adbConnected && (
+                  {showQuickInvestigate && (
+                    <button
+                      type="button"
+                      onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
+                      title="Run first-pass chat triage: compare past bugreports, inspect raw dumpsys/ADB, and summarize findings here"
+                      className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Investigate</span>
+                    </button>
+                  )}
+                  {showQuickAdbProbe && (
                     <button
                       type="button"
                       onClick={() => handleAdvisorAction({ actionPreset: 'live_adb_probe' })}

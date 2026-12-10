@@ -1428,6 +1428,8 @@ def _run_agent_loop_stream(
                 "steps": turn_steps,
                 "created_at": now_iso,
                 "compacted": False,
+                "focus_report_id": report["id"],
+                "focus_scope": scope,
             }
             messages.append(msg_entry)
             existing_mem = list((db.get_agent_session(session_id) or {}).get("memory_updates") or [])
@@ -1573,6 +1575,8 @@ def _run_agent_loop_stream(
                 "steps": turn_steps,
                 "created_at": artifact["created_at"],
                 "compacted": False,
+                "focus_report_id": report["id"],
+                "focus_scope": scope,
             })
             existing_mem = list((db.get_agent_session(session_id) or {}).get("memory_updates") or [])
             merged_mem = existing_mem + applied_memories
@@ -1777,12 +1781,15 @@ def send_followup_message_stream(
         return
 
     messages = list(session.get("messages") or [])
+    eff_scope = scope or session.get("scope") or "night"
     messages.append({
         "role": "user",
         "type": "message",
         "content": clean_text,
         "created_at": db.utc_now_iso(),
         "compacted": False,
+        "focus_report_id": report["id"],
+        "focus_scope": eff_scope,
     })
     upd_kwargs: Dict[str, Any] = {"status": "investigating", "messages": messages, "last_error": {}}
     if scope:

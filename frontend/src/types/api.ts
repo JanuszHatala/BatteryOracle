@@ -55,6 +55,9 @@ export interface AgentMessage {
   report_id?: number;
   report_name?: string;
   scope?: string;
+  focus_report_id?: number;
+  focus_scope?: string;
+  preset?: string;
 }
 
 export interface ReportDetail {

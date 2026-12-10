@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.39] - 2026-12-10
+- **Focus-Aware Quick Action Deduplication & `index.html` No-Cache Header (`InteractiveInvestigationPanel.tsx`, `agent_service.py`, `api_server.py`, `types/api.ts`):** Tagged `focus_report_id` / `focus_scope` on all `reply`, `artifact`, and follow-up messages; computed `hasInvestigatedFocus` and `hasProbedAdbFocus` per `(reportId, scope)` in the Advisor UI so `Investigate` and `ADB Probe` hide once executed for the active focus (moving manual re-run to `... More`); added `Cache-Control: no-store, no-cache, must-revalidate` to the SPA `index.html` response in `serve_spa`.
+
 ## [2.0.38] - 2026-12-10
 - **Advisor Empty-Reply Guard, Tool Enforcement & Clean Prompt Display (`agent_service.py`, `InteractiveInvestigationPanel.tsx`, `test_agent_service.py`):** Prevented `agent_step_repair` from synthesizing hollow `reply_user` payloads on empty LLM responses, added up to 2 retries on empty `raw_resp` / `message_markdown` before raising a retryable error, enforced fresh focus tool execution for `investigate`/`live_adb_probe` presets, fixed `compact_session_context` trace `turn_attached` leakage (`not exclude_current_turn`), separated `_ADVISOR_PRESET_LABELS` display strings from internal LLM directives, removed duplicate bubble/focus-strip action pills (`Save as Canvas Report` / duplicate `Write Report`), and added graceful fallback notice if legacy empty messages exist.
 

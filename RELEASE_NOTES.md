@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.39 - 2026-12-10
+
+### Improvements & Fixes
+- **Context-Aware Quick Actions (No Repeat Prompts):** Updated the Device Advisor focus strip in [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx) to track which checks have already completed for the active `(report, scope)`:
+  - **Investigate** now automatically hides once the active focus has been investigated (avoiding accidental duplicate runs), while **Re-run Investigation** remains accessible in the **`... More`** menu if ever needed.
+  - **ADB Probe** also hides automatically if live ADB (`adb_inspect` / `adb_execute` / `Live ADB Probe`) already ran for that focus, leaving only un-run checks or just the clean chat + composer **Write Report** button.
+- **SPA Fresh-Asset Cache Header:** Added `Cache-Control: no-store, no-cache, must-revalidate` to the `index.html` SPA entrypoint in [api_server.py](api_server.py) so browsers immediately pick up newly rebuilt frontend bundles after Docker upgrades instead of holding onto stale UI assets.
+
+---
+
 ## Version 2.0.38 - 2026-12-10
 
 ### Improvements & Fixes

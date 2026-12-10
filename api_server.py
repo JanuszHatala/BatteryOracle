@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.38"
+APP_VERSION = "2.0.39"
 
 
 @asynccontextmanager
@@ -2411,9 +2411,12 @@ if os.path.isdir(static_dir):
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
         file_path = os.path.join(static_dir, full_path)
-        if os.path.isfile(file_path):
+        if full_path and os.path.isfile(file_path):
             return FileResponse(file_path)
-        return FileResponse(os.path.join(static_dir, "index.html"))
+        return FileResponse(
+            os.path.join(static_dir, "index.html"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
 
 
 
