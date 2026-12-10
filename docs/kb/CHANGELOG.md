@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.41] - 2026-12-10
+- **Unicode Bullet List Normalization (`parser.py`, `MarkdownView.tsx`, `agent_service.py`, `test_markdown_audit.py`):** Normalized line-leading and punctuation-delimited Unicode bullets (`•`, `●`, `◦`, `▪`, `▫`) to standard Markdown `- ` list items (outside fenced code blocks and Markdown pipe tables) both at backend sanitization time and dynamically on render in `MarkdownView` so previously saved reports render cleanly on separate lines.
+
 ## [2.0.40] - 2026-12-10
 - **Post-Investigation Save Agent Report CTA & DiagnosisCard Auto-Switch (`InteractiveInvestigationPanel.tsx`, `DiagnosisCard.tsx`):** Separated `hasFocusFindings` from `hasInvestigatedFocus` and `hasProbedAdbFocus` so running `ADB Probe` hides `ADB Probe` while keeping `Investigate` available; promoted `Save Agent Report` into the `Next for <Scope>` strip whenever chat findings exist without a saved Agent report (`!hasAgentForScope && hasFocusFindings`) while hiding the composer's duplicate `Write Report` button; routed empty-composer `Write Report` clicks through `actionPreset: 'write_report'`; and added `latestAgentId` tracking in `DiagnosisCard.tsx` to switch to the `Agent` tab right beside `One-Shot` when a new Agent report finishes.
 

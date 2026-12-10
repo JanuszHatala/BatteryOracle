@@ -23,14 +23,37 @@ export function cleanLatexMath(text: string): string {
     .replace(/([0-9]+[a-zA-Z%])\s{2,}([0-9]+[a-zA-Z%])/g, '$1 $2');
 }
 
+export function normalizeMarkdownLists(text: string): string {
+  if (!text) return '';
+  const parts = text.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith('```')) return part;
+      return part
+        .split('\n')
+        .map((line) => {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('|') && trimmed.endsWith('|')) return line;
+          let normalized = line.replace(/^([ \t]*)[•●◦▪▫][ \t]+/, '$1- ');
+          normalized = normalized.replace(/([.;:?!])\s+[•●◦▪▫]\s+(?=\*\*|[A-Z0-9`])/g, '$1\n- ');
+          return normalized;
+        })
+        .join('\n');
+    })
+    .join('');
+}
+
 export const MarkdownView: React.FC<MarkdownViewProps> = ({
   content,
   className = '',
   compact = false
 }) => {
-  if (!content) return null;
+  const sanitizedContent = React.useMemo(
+    () => normalizeMarkdownLists(cleanLatexMath(content || '')),
+    [content]
+  );
 
-  const sanitizedContent = React.useMemo(() => cleanLatexMath(content), [content]);
+  if (!content) return null;
 
   return (
     <div className={`text-slate-200 leading-relaxed ${className}`}>

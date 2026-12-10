@@ -34,3 +34,21 @@ def test_sanitize_ai_output_preserves_fenced_code_blocks_and_tables():
     sanitized = parser.sanitize_ai_output(raw_markdown)
     assert "```bash\nadb shell dumpsys deviceidle whitelist -com.example.test\n```" in sanitized
     assert "| Task | Action | Impact |" in sanitized
+
+
+def test_sanitize_ai_output_converts_unicode_bullets_to_markdown_lists():
+    raw_markdown = (
+        "### 1. Executive Summary & Drain Profile\n"
+        "• **Report ID & Scope**: #91.\n"
+        "• **Core Verdict**: Elevated standby. • **Next**: Test Wi-Fi.\n"
+        "  • **Nested**: Keep indented.\n"
+        "| Col1 | Col2 |\n"
+        "| :--- | :--- |\n"
+        "| Item • Note | Value |\n"
+    )
+    sanitized = parser.sanitize_ai_output(raw_markdown)
+    assert "- **Report ID & Scope**: #91." in sanitized
+    assert "- **Core Verdict**: Elevated standby." in sanitized
+    assert "\n- **Next**: Test Wi-Fi." in sanitized
+    assert "\n  - **Nested**: Keep indented." in sanitized
+    assert "| Item • Note | Value |" in sanitized

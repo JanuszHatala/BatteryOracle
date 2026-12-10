@@ -494,6 +494,9 @@ def clean_markdown_breaks(text: str) -> str:
                     line = re.sub(r'\s*<br\s*/?>\s*', ' - ', line, flags=re.IGNORECASE)
                 else:
                     line = re.sub(r'\s*<br\s*/?>\s*', '\n', line, flags=re.IGNORECASE)
+                    # Convert Unicode bullets (•, ●, ◦, ▪, ▫) at line start or inline after punctuation into standard Markdown list items
+                    line = re.sub(r'^([ \t]*)[•●◦▪▫][ \t]+', r'\1- ', line)
+                    line = re.sub(r'([.;:?!])\s+[•●◦▪▫]\s+(?=\*\*|[A-Z0-9`])', r'\1\n- ', line)
                 proc_lines.append(line)
             cleaned.append('\n'.join(proc_lines))
     return ''.join(cleaned)

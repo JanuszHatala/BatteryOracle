@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.41 - 2026-12-10
+
+### Improvements & Fixes
+- **Agent & One-Shot Report List Formatting Fix:** Fixed Unicode bullet glyphs (`•`, `●`, `◦`, `▪`, `▫`) in AI-generated reports collapsing into single inline paragraphs because CommonMark only treats `-` / `*` as bullet list markers:
+  - Updated [parser.py](parser.py) (`clean_markdown_breaks` / `sanitize_ai_output`) and [MarkdownView.tsx](frontend/src/components/ui/MarkdownView.tsx) (`normalizeMarkdownLists`) to convert line-leading and accidental inline Unicode bullets into proper multi-line Markdown `- ` list items (fixing both future reports and previously saved reports in your library automatically), while preserving fenced code blocks and pipe tables.
+  - Instructed `synthesize_report` in [agent_service.py](agent_service.py) to use standard Markdown `- ` list items directly.
+
+---
+
 ## Version 2.0.40 - 2026-12-10
 
 ### Improvements & Fixes
