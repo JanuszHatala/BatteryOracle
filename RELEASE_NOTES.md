@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.35 - 2026-12-10
+
+### Improvements & Fixes
+- **Import Modal Live ADB Progress Polling Fix:** Fixed a race condition in [UploadModal.tsx](frontend/src/components/reports/UploadModal.tsx) where initial ADB status polling fired before `startAdbBugreportCapture` returned the new `job_id`, saw the previous idle `capture_job` (`active: false`), and stopped the polling timer immediately. Polling now waits cleanly for the active `job_id` and updates the progress bar, percentage, and **Import Pipeline** steps every second.
+
+---
+
 ## Version 2.0.34 - 2026-12-09
 
 ### Improvements & Fixes

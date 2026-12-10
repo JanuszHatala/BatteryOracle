@@ -56,8 +56,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [checkingAdb, setCheckingAdb] = useState(false);
   const [adbFilename, setAdbFilename] = useState<string | null>(null);
   const [adbSizeMb, setAdbSizeMb] = useState<number | null>(null);
-  const activeCaptureJobIdRef = useRef<string | null>(null);
+  const [activeCaptureJobId, setActiveCaptureJobId] = useState<string | null>(null);
   const adbPollTimerRef = useRef<number | null>(null);
+  const onUploadSuccessRef = useRef(onUploadSuccess);
+  const onCloseRef = useRef(onClose);
+  onUploadSuccessRef.current = onUploadSuccess;
+  onCloseRef.current = onClose;
 
   const [modalState, setModalState] = useState<ModalState>('idle');
   const [currentPhase, setCurrentPhase] = useState<string>('unpacking');
@@ -92,7 +96,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         setImportMode('upload');
       }
       if (attachRunning && st?.capture_job?.active) {
-        activeCaptureJobIdRef.current = st.capture_job.job_id || null;
+        setActiveCaptureJobId(st.capture_job.job_id || 'attached');
         setImportMode('adb');
         setModalState('uploading');
         setProgress(st.capture_job.pct || 2);
@@ -126,9 +130,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     }
   };
 
-  const resetUploadState = () => {
+  const resetUploadState = useCallback(() => {
     stopAdbPoll();
-    activeCaptureJobIdRef.current = null;
+    setActiveCaptureJobId(null);
     setModalState('idle');
     setProgress(0);
     setCurrentPhase(importMode === 'adb' ? 'capturing' : 'unpacking');
@@ -136,7 +140,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     setAdbFilename(null);
     setAdbSizeMb(null);
     setError(null);
-  };
+  }, [importMode, stopAdbPoll]);
 
   const handleModalClose = () => {
     if (modalState === 'uploading' && importMode === 'upload') return;
@@ -200,17 +204,20 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   };
 
   useEffect(() => {
-    if (!isOpen || importMode !== 'adb' || modalState !== 'uploading') {
+    if (!isOpen || importMode !== 'adb' || modalState !== 'uploading' || !activeCaptureJobId) {
       stopAdbPoll();
       return;
     }
 
+    let cancelled = false;
+
     const pollOnce = async () => {
       try {
         const st = await api.getAdbStatus(false);
+        if (cancelled) return;
         const job = st?.capture_job;
-        if (!job) return;
-        if (activeCaptureJobIdRef.current && job.job_id && job.job_id !== activeCaptureJobIdRef.current) {
+        if (!job || !job.job_id) return;
+        if (activeCaptureJobId !== 'attached' && job.job_id !== activeCaptureJobId) {
           return;
         }
         if (typeof job.pct === 'number') {
@@ -241,12 +248,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             setPhaseMessage('Import complete!');
             try {
               const rep = await api.getReport(job.report_id);
+              if (cancelled) return;
               setTimeout(() => {
                 setFile(null);
                 setReportName('');
                 resetUploadState();
-                onUploadSuccess(rep, autoDiagnose);
-                onClose();
+                onUploadSuccessRef.current(rep, autoDiagnose);
+                onCloseRef.current();
               }, 600);
             } catch (err: any) {
               setModalState('error');
@@ -260,9 +268,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     };
 
     pollOnce();
-    adbPollTimerRef.current = window.setInterval(pollOnce, 1200);
-    return () => stopAdbPoll();
-  }, [isOpen, importMode, modalState, autoDiagnose, onUploadSuccess, onClose, stopAdbPoll]);
+    adbPollTimerRef.current = window.setInterval(pollOnce, 1000);
+    return () => {
+      cancelled = true;
+      stopAdbPoll();
+    };
+  }, [isOpen, importMode, modalState, activeCaptureJobId, autoDiagnose, resetUploadState, stopAdbPoll]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,6 +283,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         setError('No ADB device connected.');
         return;
       }
+      setActiveCaptureJobId(null);
       setModalState('uploading');
       setProgress(2);
       setCurrentPhase('capturing');
@@ -286,10 +298,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           custom_name: reportName.trim() || undefined,
           auto_diagnose: autoDiagnose
         });
-        activeCaptureJobIdRef.current = job.job_id || null;
         if (typeof job.pct === 'number') setProgress(job.pct);
         if (job.phase) setCurrentPhase(job.phase);
         if (job.stage) setPhaseMessage(job.stage);
+        setActiveCaptureJobId(job.job_id || 'attached');
       } catch (err: any) {
         setModalState('error');
         setError(err?.message || 'Failed to start ADB bugreport capture.');

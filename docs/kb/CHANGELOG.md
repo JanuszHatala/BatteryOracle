@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.35] - 2026-12-10
+- **Import Modal ADB Poll Race Condition Fix (`UploadModal.tsx`):** Gated ADB status polling on `activeCaptureJobId` state (populated once `POST /api/v1/adb/capture-bugreport/start` resolves) and stabilized `onUploadSuccess`/`onClose` refs so an initial `active: false` poll never clears `setInterval` prematurely.
+
 ## [2.0.34] - 2026-12-09
 - **Startup Wireless ADB Auto-Reconnect (`adb_service.py`, `api_server.py`, `test_multi_device_advisor_adb.py`):** Added `adb_should_reconnect` persistence (`1` on `connect_device`, `0` on `disconnect_device` while preserving `adb_last_endpoint`), `auto_reconnect_last_device` / `start_background_auto_reconnect`, and non-blocking invocation inside FastAPI's `lifespan` startup hook.
 
