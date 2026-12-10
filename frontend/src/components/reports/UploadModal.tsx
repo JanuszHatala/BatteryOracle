@@ -57,11 +57,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [adbFilename, setAdbFilename] = useState<string | null>(null);
   const [adbSizeMb, setAdbSizeMb] = useState<number | null>(null);
   const [activeCaptureJobId, setActiveCaptureJobId] = useState<string | null>(null);
+  const [completedReport, setCompletedReport] = useState<ReportDetail | null>(null);
   const adbPollTimerRef = useRef<number | null>(null);
+  const completionTimerRef = useRef<number | null>(null);
+  const completionDispatchedRef = useRef(false);
   const onUploadSuccessRef = useRef(onUploadSuccess);
   const onCloseRef = useRef(onClose);
+  const autoDiagnoseRef = useRef(autoDiagnose);
   onUploadSuccessRef.current = onUploadSuccess;
   onCloseRef.current = onClose;
+  autoDiagnoseRef.current = autoDiagnose;
 
   const [modalState, setModalState] = useState<ModalState>('idle');
   const [currentPhase, setCurrentPhase] = useState<string>('unpacking');
@@ -132,7 +137,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   const resetUploadState = useCallback(() => {
     stopAdbPoll();
+    if (completionTimerRef.current !== null) {
+      window.clearTimeout(completionTimerRef.current);
+      completionTimerRef.current = null;
+    }
+    completionDispatchedRef.current = false;
     setActiveCaptureJobId(null);
+    setCompletedReport(null);
     setModalState('idle');
     setProgress(0);
     setCurrentPhase(importMode === 'adb' ? 'capturing' : 'unpacking');
@@ -142,8 +153,32 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     setError(null);
   }, [importMode, stopAdbPoll]);
 
+  const finishAndOpenReport = useCallback(
+    (reportToOpen: ReportDetail | null) => {
+      if (completionDispatchedRef.current) return;
+      completionDispatchedRef.current = true;
+      if (completionTimerRef.current !== null) {
+        window.clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
+      const diagnosed = autoDiagnoseRef.current;
+      setFile(null);
+      setReportName('');
+      resetUploadState();
+      if (reportToOpen) {
+        onUploadSuccessRef.current(reportToOpen, diagnosed);
+      }
+      onCloseRef.current();
+    },
+    [resetUploadState]
+  );
+
   const handleModalClose = () => {
     if (modalState === 'uploading' && importMode === 'upload') return;
+    if (modalState === 'completed' && completedReport) {
+      finishAndOpenReport(completedReport);
+      return;
+    }
     stopAdbPoll();
     resetUploadState();
     setFile(null);
@@ -210,8 +245,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     }
 
     let cancelled = false;
+    let inFlight = false;
 
     const pollOnce = async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         const st = await api.getAdbStatus(false);
         if (cancelled) return;
@@ -242,28 +280,31 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             setModalState('error');
             setError(job.error);
           } else if (job.report_id) {
-            setModalState('completed');
-            setCurrentPhase('completed');
-            setProgress(100);
-            setPhaseMessage('Import complete!');
+            // Fetch full report BEFORE switching modalState to 'completed',
+            // otherwise the modalState dependency triggers cleanup and sets cancelled = true.
             try {
               const rep = await api.getReport(job.report_id);
               if (cancelled) return;
-              setTimeout(() => {
-                setFile(null);
-                setReportName('');
-                resetUploadState();
-                onUploadSuccessRef.current(rep, autoDiagnose);
-                onCloseRef.current();
-              }, 600);
+              completionDispatchedRef.current = false;
+              setCompletedReport(rep);
+              setCurrentPhase('completed');
+              setProgress(100);
+              setPhaseMessage('Import complete!');
+              setModalState('completed');
             } catch (err: any) {
+              if (cancelled) return;
               setModalState('error');
               setError(err?.message || 'Captured bugreport, but failed to load report details.');
             }
+          } else {
+            setModalState('error');
+            setError('ADB capture finished without a report ID.');
           }
         }
       } catch {
         // transient poll error; retry on next tick
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -273,7 +314,23 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       cancelled = true;
       stopAdbPoll();
     };
-  }, [isOpen, importMode, modalState, activeCaptureJobId, autoDiagnose, resetUploadState, stopAdbPoll]);
+  }, [isOpen, importMode, modalState, activeCaptureJobId, stopAdbPoll]);
+
+  // Auto-open the imported report shortly after reaching completed state (decoupled from poll cleanup).
+  useEffect(() => {
+    if (!isOpen || modalState !== 'completed' || !completedReport) {
+      return;
+    }
+    completionTimerRef.current = window.setTimeout(() => {
+      finishAndOpenReport(completedReport);
+    }, 600);
+    return () => {
+      if (completionTimerRef.current !== null) {
+        window.clearTimeout(completionTimerRef.current);
+        completionTimerRef.current = null;
+      }
+    };
+  }, [isOpen, modalState, completedReport, finishAndOpenReport]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -343,17 +400,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         reportName
       );
 
+      completionDispatchedRef.current = false;
+      setCompletedReport(report);
       setModalState('completed');
       setProgress(100);
       setPhaseMessage('Import complete!');
-
-      setTimeout(() => {
-        setFile(null);
-        setReportName('');
-        resetUploadState();
-        onUploadSuccess(report, autoDiagnose);
-        onClose();
-      }, 600);
     } catch (err: any) {
       if (err.name === 'AbortError' || err.message?.includes('aborted')) {
         resetUploadState();
@@ -423,7 +474,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       onClose={handleModalClose}
       title={modalTitle}
       maxWidth="lg"
-      preventClose={(modalState === 'uploading' && importMode === 'upload') || modalState === 'completed'}
+      preventClose={modalState === 'uploading' && importMode === 'upload'}
     >
       {modalState === 'idle' ? (
         <form onSubmit={handleSubmit} className="space-y-5">
@@ -784,10 +835,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             )}
 
             {modalState === 'completed' && (
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400 py-1">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => finishAndOpenReport(completedReport)}
+                className="flex items-center gap-1.5"
+              >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Ready! Opening report...</span>
-              </div>
+                <span>{completedReport ? 'Ready! Open Report' : 'Done · Close'}</span>
+              </Button>
             )}
           </div>
         </div>

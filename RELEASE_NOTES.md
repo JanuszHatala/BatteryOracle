@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.37 - 2026-12-10
+
+### Improvements & Fixes
+- **Import Modal Completion & Clickable Open Action:** Fixed a React effect-cleanup race condition in [UploadModal.tsx](frontend/src/components/reports/UploadModal.tsx) after ADB bugreport capture where `modalState` changed to `completed` while fetching the newly imported report, cancelling the auto-open transition and leaving the dialog locked on `Ready! Opening report...`. The modal now fetches the report before entering `completed`, automatically opens the report after 600ms via a decoupled effect, makes the bottom-right **`Ready! Open Report`** button directly clickable, and always allows dismissing via backdrop click, `Escape`, or the close button.
+
+---
+
 ## Version 2.0.36 - 2026-12-10
 
 ### Improvements & Fixes

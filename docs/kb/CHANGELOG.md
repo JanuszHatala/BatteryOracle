@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.37] - 2026-12-10
+- **Import Modal Completion & Dismissal Fix (`UploadModal.tsx`):** Resolved an effect-cleanup race inside `pollOnce` where calling `setModalState('completed')` before `await api.getReport(job.report_id)` triggered the polling `useEffect` cleanup (`cancelled = true`), skipping the auto-open callback while `preventClose` locked the modal. Moved report fetching ahead of `setModalState('completed')`, decoupled the 600ms auto-open timer into its own `useEffect`, allowed modal closing when completed, and turned `Ready! Open Report` into an interactive primary `<Button>`.
+
 ## [2.0.36] - 2026-12-10
 - **Container `/root/.android` Key Persistence (`docker-compose.yml`):** Mounted `./data/adb:/root/.android` alongside `ANDROID_USER_HOME=/app/data/adb` so Debian `adb` retains RSA pairing keys across container rebuilds.
 - **Hybrid Host-Bridge + Container-Local ADB (`adb_service.py`, `schemas.py`, `api_server.py`, `types/api.ts`, `client.ts`, `InteractiveInvestigationPanel.tsx`, `SettingsModal.tsx`, `test_multi_device_advisor_adb.py`):** Added `adb_connection_mode` (`auto` | `host_bridge` | `local`) + `adb_host_socket` (`tcp:host.docker.internal:5037`) via `POST /api/v1/adb/config`, thread-local `_adb_socket_context` routing, dual-backend status reporting (`host_bridge` mDNS vs `local_adb` IP), always-active toggleable 30s ADB monitor (`Monitor 30s`), live test status readout, and Settings UI controls.
