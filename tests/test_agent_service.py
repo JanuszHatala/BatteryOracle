@@ -1018,6 +1018,76 @@ def test_fresh_scope_tool_verification_guardrail_and_presets(monkeypatch):
     assert any(e.get("type") == "completed" for e in events)
 
 
+def test_investigate_preset_stores_clean_label_and_guards_empty_reply(monkeypatch):
+    rid1 = _seed_report()
+    rid2 = db.save_report(
+        file_hash="hash_empty_guard_2",
+        filename="Day82_bugreport.zip",
+        custom_name="Day 82",
+        description="",
+        timestamp_str="2026-12-10 10:04",
+        device_info="Google Blazer | Build: TEST1 | Capacity: 4822 mAh",
+        summary_text="Estimated power use (mAh):\n  CPU: 100 mAh",
+        chart_df=pd.DataFrame([{"Component": "CPU", "mAh": 100.0}]),
+        history_df=pd.DataFrame([{"Time": pd.Timestamp("2026-12-10 01:00:00"), "Level": 90, "Screen": "off"}]),
+        initial_analysis="Pending",
+        reasoning_trace="Initial",
+        device_key="Google Blazer",
+    )
+    assert rid2 > rid1
+
+    responses = [
+        # 1st attempt: empty response -> must retry instead of hollow JSON repair or blank reply
+        "",
+        # 2nd attempt: hollow reply_user with empty message_markdown -> must retry / force tool verification
+        json.dumps({"action": "reply_user", "thought": "", "message_markdown": ""}),
+        # 3rd attempt: properly inspects history first
+        json.dumps({
+            "action": "tool_call",
+            "tool": "compare_with_previous_reports",
+            "args": {"count": 4, "scope": "all"},
+            "thought": "Compare multi-night telemetry before replying",
+        }),
+        # 4th attempt: substantive grounded reply_user
+        json.dumps({
+            "action": "reply_user",
+            "thought": "Evidence verified",
+            "message_markdown": "### Findings\nDrain is 2.78%/hr.\n\n**Next Step:** Click Write Report to save a Canvas summary.",
+            "memory_updates": [],
+        }),
+    ]
+    calls = {"n": 0}
+
+    def _fake_llm(*args, **kwargs):
+        idx = calls["n"]
+        calls["n"] += 1
+        return responses[idx] if idx < len(responses) else responses[-1]
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", _fake_llm)
+    events = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=rid2,
+                scope="all",
+                action_preset="investigate",
+            )
+        )
+    )
+    msg_events = [e for e in events if e.get("type") == "assistant_message"]
+    assert len(msg_events) == 1
+    assert "Drain is 2.78%/hr" in msg_events[0]["message"]["content"]
+
+    sess = db.get_active_device_agent_session("Google Blazer")
+    user_msgs = [m for m in sess["messages"] if m.get("role") == "user"]
+    assert user_msgs[-1]["content"] == f"Investigate: Day 82 (#{rid2}) · Full Timeline"
+    assert user_msgs[-1]["preset"] == "investigate"
+    assert "Do NOT emit" not in user_msgs[-1]["content"]
+    assistant_msgs = [m for m in sess["messages"] if m.get("role") == "assistant"]
+    assert all((m.get("content") or "").strip() for m in assistant_msgs)
+
+
+
 
 
 

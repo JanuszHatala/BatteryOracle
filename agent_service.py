@@ -192,7 +192,7 @@ RULES:
    - When the user gives a new standing instruction (e.g. "always monitor app X", "never disable Y", "require seamless Wi-Fi/cellular switching"), persist it in `memory_updates` with category `"monitoring_rule"` or `"user_preference"` and `"pinned": true`.
    - Only emit `"pinned": true` for `monitoring_rule`, `user_preference`, `executed_adb`, or verified `os_revert_indicator`. Never pin speculative theories (`ineffective_mitigation`, `recurring_culprit`, `environment_fact`), and never overwrite a standing `user_preference` summary with routine telemetry stats.
    - One-time experiments or test nights MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`.
-5. ADVISOR CONVERSATION vs REPORT SYNTHESIS (`reply_user` vs `synthesize_report`): Default to `reply_user` (calling tools first as needed) for concise, direct forensic findings, comparisons, experiment updates, and Q&A anchored to the active focus. Only emit `synthesize_report` when the user or directive explicitly asks to write/update a formal Canvas report, or when new evidence materially reverses an existing interactive report for the focused scope.
+5. ADVISOR CONVERSATION vs REPORT SYNTHESIS (`reply_user` vs `synthesize_report`): Default to `reply_user` (calling tools first as needed) for concise, direct forensic findings, comparisons, experiment updates, and Q&A anchored to the active focus. End every `reply_user` message with a short **Next Step** line advising the user what to do next (e.g., click **Write Report** in the composer to save a formal Canvas report, run a specific overnight experiment, inspect a setting, or take no action if baseline is healthy). Only emit `synthesize_report` when the user or directive explicitly asks to write/update a formal Canvas report, or when new evidence materially reverses an existing interactive report for the focused scope.
    - AUTONOMOUS RAW DUMPSYS DRILLING: When pre-parsed telemetry hints at an unexplained leak (e.g. Wi-Fi multicast/broadcast wakes, suspend aborts, alarms, jobs, sensors) and Raw Bugreport Archive is Available, use `list_bugreport_services`, `inspect_bugreport_service`, or `search_bugreport` to pinpoint the exact lock, alarm, or job.
    - ONE-SHOT CROSS-VERIFICATION: When asked to review, verify, or build on One-Shot reports, call `inspect_saved_diagnoses(mode="one_shot")` and cross-check its claims against raw telemetry/config before agreeing.
    - EXPERIMENT TRACKING: Use `manage_experiment` to propose concrete, testable changes (`propose`), mark them `active` when applied, and score open active experiments (`passed`/`partial`/`failed`) against newer bugreports (`evaluate`).
@@ -664,7 +664,7 @@ def compact_session_context(session_id: int, keep_recent_messages: int = 0, excl
         "provider": comp_cfg["provider"],
         "model": comp_cfg["model"],
         "created_at": db.utc_now_iso(),
-        "turn_attached": keep_recent_messages == 0,
+        "turn_attached": not exclude_current_turn,
     })
 
     updated = db.update_agent_session(
@@ -1083,7 +1083,18 @@ def _run_agent_loop_stream(
     max_compare_by_scope: Dict[str, int] = {}
     synthesis_retried = False
     retried_missing_tools = False
+    empty_reply_retries = 0
     retry_directive_override = ""
+
+    # Detect active turn preset attached to the trailing user message (if no assistant reply followed it yet)
+    active_preset_key = ""
+    for m in reversed(session.get("messages") or []):
+        if m.get("role") == "assistant":
+            break
+        if m.get("role") == "user" and m.get("preset"):
+            active_preset_key = str(m.get("preset") or "").strip().lower()
+            break
+    preset_instruction = _ADVISOR_PRESETS.get(active_preset_key, "")
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
         session = db.get_agent_session(session_id)
@@ -1131,8 +1142,10 @@ def _run_agent_loop_stream(
         elif conversation_mode:
             if tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
                 directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output 'reply_user' now with your grounded findings (or 'synthesize_report' only if a formal Canvas report was explicitly requested)."
+            elif preset_instruction:
+                directive = f"\n\nDIRECTIVE: {preset_instruction}"
             else:
-                directive = "\n\nDIRECTIVE: Respond in continuous Advisor mode using 'reply_user' (calling tools first if needed) anchored to the ACTIVE DEVICE FOCUS. Only emit 'synthesize_report' if the user explicitly asks to write/update a Canvas report or if new evidence materially invalidates an existing interactive report."
+                directive = "\n\nDIRECTIVE: Respond in continuous Advisor mode using 'reply_user' (calling tools first if needed) anchored to the ACTIVE DEVICE FOCUS. Always finish 'reply_user' with a clear **Next Step** recommendation. Only emit 'synthesize_report' if the user explicitly asks to write/update a Canvas report or if new evidence materially invalidates an existing interactive report."
         elif tool_calls_this_turn >= MAX_TOOL_CALLS_PER_TURN:
             directive = "\n\nDIRECTIVE: Tool budget for this turn reached. Output either 'ask_user' or 'synthesize_report' now."
 
@@ -1156,13 +1169,27 @@ def _run_agent_loop_stream(
             model_override=model_id,
         )
 
+        raw_stripped = (raw_resp or "").strip()
+        if not raw_stripped:
+            if empty_reply_retries < 2:
+                empty_reply_retries += 1
+                retry_directive_override = (
+                    "\n\nDIRECTIVE: Your previous model call returned an empty response. "
+                    "Respond with a valid JSON action (`tool_call`, `ask_user`, `reply_user`, or `synthesize_report`) "
+                    "containing concrete tool arguments or non-empty grounded Markdown findings."
+                )
+                continue
+            err_detail = _persist_session_error(session_id, RuntimeError("Model returned an empty response."))
+            yield _sse_line({"type": "error", "message": "Model returned an empty response. Click Retry to try again.", "detail": err_detail})
+            return
+
         action_obj = _extract_json_action(raw_resp)
-        if not action_obj:
-            # 1-shot format repair
+        if not action_obj and raw_stripped:
+            # 1-shot format repair (only when raw text is non-empty)
             repair_resp = llm_manager.call_llm_tracked(
                 messages=[
                     {"role": "system", "content": "Convert the following text into valid JSON matching one of the 4 agent actions (tool_call, ask_user, reply_user, synthesize_report). Return JSON ONLY."},
-                    {"role": "user", "content": raw_resp[:4000]},
+                    {"role": "user", "content": raw_stripped[:4000]},
                 ],
                 report_id=report["id"],
                 action_type="agent_step_repair",
@@ -1174,9 +1201,9 @@ def _run_agent_loop_stream(
 
         if not action_obj:
             if conversation_mode and not request_new_report:
-                action_obj = {"action": "reply_user", "message_markdown": raw_resp, "memory_updates": []}
+                action_obj = {"action": "reply_user", "message_markdown": raw_stripped, "memory_updates": []}
             else:
-                action_obj = {"action": "synthesize_report", "report_markdown": raw_resp, "memory_updates": []}
+                action_obj = {"action": "synthesize_report", "report_markdown": raw_stripped, "memory_updates": []}
 
         if isinstance(action_obj.get("open_hypotheses"), list):
             clean_hyps = [str(h).strip()[:200] for h in action_obj["open_hypotheses"] if str(h).strip()][:5]
@@ -1319,14 +1346,54 @@ def _run_agent_loop_stream(
             return
 
         elif act == "reply_user":
-            raw_msg = action_obj.get("message_markdown") or action_obj.get("report_markdown") or raw_resp
+            raw_msg = str(action_obj.get("message_markdown") or action_obj.get("report_markdown") or "").strip()
             protected_pkgs = agent_brain.get_protected_packages(dev_key)
             clean_msg = parser.sanitize_ai_output(
                 llm_manager.clean_latex_math(raw_msg),
                 report.get("summary_text", ""),
                 config_snapshot=report.get("config_snapshot"),
                 protected_packages=protected_pkgs,
-            )
+            ).strip() if raw_msg else ""
+
+            if not clean_msg:
+                if empty_reply_retries < 2:
+                    empty_reply_retries += 1
+                    retry_directive_override = (
+                        "\n\nDIRECTIVE: Your previous `reply_user` action had an empty `message_markdown`. "
+                        "Either call a diagnostic tool (`compare_with_previous_reports`, `get_scope_telemetry`, `inspect_bugreport_service`, or `adb_inspect`) "
+                        "OR reply with a non-empty, evidence-backed Markdown summary ending with a clear **Next Step** recommendation."
+                    )
+                    continue
+                err_detail = _persist_session_error(session_id, RuntimeError("Agent returned an empty reply_user message."))
+                yield _sse_line({"type": "error", "message": "Agent returned an empty reply. Click Retry to run again.", "detail": err_detail})
+                return
+
+            if (
+                active_preset_key in ("investigate", "live_adb_probe")
+                and tool_calls_this_turn == 0
+                and not force_finalize
+                and not retried_missing_tools
+            ):
+                has_focus_tool = any(
+                    t.get("type") == "tool_result"
+                    and not t.get("dedup")
+                    and t.get("focus_report_id") == report["id"]
+                    and t.get("focus_scope") == scope
+                    for t in trace
+                )
+                device_reports = db.get_all_reports_summary(device_key=dev_key)
+                has_archive = bool(report.get("archive_path"))
+                adb_online = any(d.get("state") == "device" for d in (adb_status.get("devices") or []))
+                if (active_preset_key == "live_adb_probe" and adb_online) or (
+                    not has_focus_tool and (len(device_reports) >= 2 or has_archive or adb_online)
+                ):
+                    retried_missing_tools = True
+                    retry_directive_override = (
+                        f"\n\nDIRECTIVE: Before replying for `{active_preset_key}` on Report #{report['id']} (scope='{scope}'), "
+                        "run at least one live verification tool (`adb_inspect`, `compare_with_previous_reports`, `get_scope_telemetry`, "
+                        "or `inspect_bugreport_service`) so your findings include verified comparisons, raw dumpsys, or live device checks."
+                    )
+                    continue
             applied_memories = _apply_memory_updates(
                 dev_key, report["id"], action_obj.get("memory_updates") or [], drift_info=drift_info, include_reverts=False
             )
@@ -1799,13 +1866,13 @@ _ADVISOR_PRESETS = {
         "`inspect_bugreport_service` if raw archive is available, plus `adb_inspect` if Live ADB is Connected). "
         "If an unexplained >35% drain swing, radio change, or open hypothesis appears, use `ask_user` (1-2 sharp multiple-choice questions). "
         "If a controllable isolation test is needed, log/score it via `manage_experiment`. Otherwise reply via `reply_user` with crisp, "
-        "evidence-backed findings and clear next-step options."
+        "evidence-backed findings and a clear **Next Step** recommendation."
     ),
     "live_adb_probe": (
         "Live ADB probe requested: call `adb_inspect` on the connected device to inspect live `dumpsys wifi`, `dumpsys deviceidle`, "
         "`dumpsys power`, or `cmd appops` relevant to the currently focused bugreport. Compare the live device state against the bugreport "
         "config snapshot to spot any OS reverts or active locks, and reply concisely via `reply_user` (proposing an approval-gated `adb_execute` "
-        "remediation only if safe and warranted)."
+        "remediation only if safe and warranted, plus a clear **Next Step**)."
     ),
     "propose_experiment": (
         "Review recent multi-night trends (`compare_with_previous_reports`) and existing experiments, then propose and record ONE concrete, "
@@ -1814,7 +1881,8 @@ _ADVISOR_PRESETS = {
     ),
     "review_one_shot": (
         "Read the latest One-Shot diagnostic report(s) for the current focus using `inspect_saved_diagnoses`, "
-        "cross-check every claim against raw telemetry/config/dumpsys, and highlight anything missed, overstated, or confirmed via `reply_user`."
+        "cross-check every claim against raw telemetry/config/dumpsys, and highlight anything missed, overstated, or confirmed via `reply_user` "
+        "(ending with a clear **Next Step**)."
     ),
     "evaluate_experiments": (
         "Review all active and proposed experiments for this device against the currently focused bugreport. "
@@ -1826,6 +1894,27 @@ _ADVISOR_PRESETS = {
         "incorporating our investigation findings, One-Shot verification, and active Brain rules."
     ),
 }
+
+_SCOPE_DISPLAY_NAMES = {
+    "all": "Full Timeline",
+    "night": "Night Drain",
+    "screen_off": "Screen-Off Window",
+    "custom": "Custom Window",
+}
+
+
+def _format_preset_display_label(preset_key: str, report: Dict[str, Any], scope: str) -> str:
+    rep_label = (report.get("custom_name") or report.get("filename") or f"Report #{report['id']}").strip()
+    scope_label = _SCOPE_DISPLAY_NAMES.get(scope, scope)
+    mapping = {
+        "investigate": f"Investigate: {rep_label} (#{report['id']}) · {scope_label}",
+        "live_adb_probe": f"Live ADB Probe: {rep_label} (#{report['id']})",
+        "propose_experiment": f"Propose Experiment based on {rep_label} (#{report['id']})",
+        "review_one_shot": f"Verify One-Shot Report: {rep_label} (#{report['id']}) · {scope_label}",
+        "evaluate_experiments": f"Evaluate Experiments against {rep_label} (#{report['id']})",
+        "write_report": f"Write Canvas Report: {rep_label} (#{report['id']}) · {scope_label}",
+    }
+    return mapping.get(preset_key, "")
 
 
 def switch_session_focus(
@@ -2006,11 +2095,17 @@ def start_or_continue_device_advisor_stream(
     preset_key = (action_preset or "").strip().lower()
     if preset_key == "write_report":
         request_new_report = True
-    clean_text = (message or "").strip() or _ADVISOR_PRESETS.get(preset_key, "")
+    raw_msg_text = (message or "").strip()
+    if raw_msg_text:
+        clean_text = raw_msg_text
+    elif preset_key in _ADVISOR_PRESETS:
+        clean_text = _format_preset_display_label(preset_key, report, norm_scope)
+    else:
+        clean_text = ""
 
     if clean_text:
         messages = list((db.get_agent_session(session["id"]) or {}).get("messages") or [])
-        messages.append({
+        user_msg: Dict[str, Any] = {
             "role": "user",
             "type": "message",
             "content": clean_text,
@@ -2018,7 +2113,10 @@ def start_or_continue_device_advisor_stream(
             "compacted": False,
             "focus_report_id": report["id"],
             "focus_scope": scope,
-        })
+        }
+        if not raw_msg_text and preset_key in _ADVISOR_PRESETS:
+            user_msg["preset"] = preset_key
+        messages.append(user_msg)
         db.update_agent_session(session["id"], status="investigating", messages=messages, last_error={})
     elif created_new:
         db.update_agent_session(session["id"], status="investigating", last_error={})

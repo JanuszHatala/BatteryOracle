@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.38 - 2026-12-10
+
+### Improvements & Fixes
+- **Advisor Empty-Reply Guard & Clean Interactive Flow:**
+  - Fixed a bug where clicking **Investigate** could store and render an empty Agent bubble if the model returned blank output or an empty `reply_user` payload; the agent now skips hollow JSON repair on empty output, retries up to twice to gather tools/grounded findings, enforces tool verification on `investigate` and `live_adb_probe`, and surfaces a retryable error instead of a blank card.
+  - Replaced verbose internal tool instructions shown inside user chat bubbles with concise human action labels (e.g., `Investigate: Day 82 (#90) · Full Timeline`) while sending full tool instructions to the LLM behind the scenes (plus clean display mapping for existing thread history).
+  - Removed duplicate action buttons (`Save as Canvas Report` / `Write Report` appearing multiple times) from assistant reply footers and the focus bar so the workflow stays unmistakable: **Investigate** / **ADB Probe** for live chat triage, **Write Report** (composer) for saving/updating a Canvas report, and explicit **Next Step** guidance inside Advisor replies.
+
+---
+
 ## Version 2.0.37 - 2026-12-10
 
 ### Improvements & Fixes

@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.38] - 2026-12-10
+- **Advisor Empty-Reply Guard, Tool Enforcement & Clean Prompt Display (`agent_service.py`, `InteractiveInvestigationPanel.tsx`, `test_agent_service.py`):** Prevented `agent_step_repair` from synthesizing hollow `reply_user` payloads on empty LLM responses, added up to 2 retries on empty `raw_resp` / `message_markdown` before raising a retryable error, enforced fresh focus tool execution for `investigate`/`live_adb_probe` presets, fixed `compact_session_context` trace `turn_attached` leakage (`not exclude_current_turn`), separated `_ADVISOR_PRESET_LABELS` display strings from internal LLM directives, removed duplicate bubble/focus-strip action pills (`Save as Canvas Report` / duplicate `Write Report`), and added graceful fallback notice if legacy empty messages exist.
+
 ## [2.0.37] - 2026-12-10
 - **Import Modal Completion & Dismissal Fix (`UploadModal.tsx`):** Resolved an effect-cleanup race inside `pollOnce` where calling `setModalState('completed')` before `await api.getReport(job.report_id)` triggered the polling `useEffect` cleanup (`cancelled = true`), skipping the auto-open callback while `preventClose` locked the modal. Moved report fetching ahead of `setModalState('completed')`, decoupled the 600ms auto-open timer into its own `useEffect`, allowed modal closing when completed, and turned `Ready! Open Report` into an interactive primary `<Button>`.
 
