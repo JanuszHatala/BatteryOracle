@@ -103,42 +103,23 @@ def process_bugreport_upload(
         if auto_diagnose:
             if progress_callback:
                 progress_callback("ai_diagnose", 85, "Generating AI diagnostic plan with LLM...")
-            diag_prompt_tmpl = llm_manager.get_prompt_template("single_diagnosis")
-
-            kpis = parser.compute_window_kpis(history_df)
-            combined_telemetry = parser.get_filtered_telemetry_for_llm(
-                summary_text, "all", kpis, structured_telemetry=structured_telemetry
-            )
-
-            active_inv_profile = db.get_latest_device_profile()
-            profile_summary = parser.format_bugreport_config_for_llm(
-                config_snapshot,
-                fallback_profile=active_inv_profile.get("parsed_data", {}) if active_inv_profile else None,
-                report_timestamp=file_timestamp,
-                fallback_profile_timestamp=active_inv_profile.get("updated_at") if active_inv_profile else None,
-            )
-            if profile_summary:
-                combined_telemetry = f"{profile_summary}\n\n{combined_telemetry}"
-
-            active_routers = db.get_active_wifi_routers()
-            router_summary = parser.format_router_context_for_llm(active_routers)
-            if router_summary:
-                combined_telemetry = f"{router_summary}\n\n{combined_telemetry}"
-
-            formatted_diag_prompt = diag_prompt_tmpl.format(
-                report_name=filename,
-                timestamp_str=file_timestamp,
-                device_info=device_info_str,
-                timezone_info=timezone,
-                telemetry_data=combined_telemetry
-            )
-
+            temp_rep = {
+                "filename": filename,
+                "custom_name": filename.replace(".zip", "").replace(".txt", ""),
+                "timestamp_str": file_timestamp,
+                "device_info": device_info_str,
+                "summary_text": summary_text,
+                "history_data": history_df,
+                "config_snapshot": config_snapshot,
+                "structured_telemetry": structured_telemetry,
+                "timeline_events": timeline_events,
+            }
             try:
-                raw_analysis = llm_manager.call_llm_tracked(
-                    messages=[{"role": "system", "content": formatted_diag_prompt}],
-                    action_type="initial_diagnosis"
+                initial_analysis, _ = run_single_diagnosis(
+                    temp_rep,
+                    scope="all",
+                    action_type_override="initial_diagnosis",
                 )
-                initial_analysis = parser.sanitize_ai_output(raw_analysis, summary_text, config_snapshot=config_snapshot)
                 reasoning_trace = f"Analyzed {len(power_lines)} power records and {len(wake_lines)} wakelocks for {device_info_str}."
             except Exception as e:
                 initial_analysis = f"AI diagnosis import deferred: {e}"
@@ -671,13 +652,6 @@ def _format_forensics_for_llm(
                 "  (Note: Active multicast lock is held by Google Play Services for mDNS/Cast/Nearby discovery - NEVER force-stop or AppOps-restrict com.google.android.gms.)"
             )
     wlan_rx = mc_for.get("wlan_wake_reasons") or {}
-    if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
-        out.append(
-            f"• WLAN RX Wake Breakdown (since-boot cumulative, dumpsys wifi): {wlan_rx['total_rx_data_wake']:,} total "
-            f"({wlan_rx.get('broadcast_multicast_pct', 0.0)}% broadcast/multicast: "
-            f"{wlan_rx.get('rx_broadcast', 0):,} broadcast, {wlan_rx.get('rx_multicast', 0):,} multicast, "
-            f"{wlan_rx.get('rx_unicast', 0):,} unicast)"
-        )
     dhd_delta = mc_for.get("dhd_rx_wake_delta") or {}
     if (dhd_delta.get("delta_total") or 0) > 0 or (dhd_delta.get("top_wake_packets") or []):
         delta_line = (
@@ -694,6 +668,25 @@ def _format_forensics_for_llm(
                 pkt_strs.append(f"{p['proto']} {p['src_ip']}->{port_s} ({p['count']}x{hint_s})")
             delta_line += " | Top wake packet sources: " + "; ".join(pkt_strs)
         out.append(delta_line)
+        if (
+            (dhd_delta.get("delta_total") or 0) >= 50
+            and (dhd_delta.get("delta_unicast_pct") or 0.0) >= 80.0
+            and (wlan_rx.get("broadcast_multicast_pct") or 0.0) >= 30.0
+        ):
+            out.append(
+                f"  ⚠️ PRIMARY RECENT WAKE DRIVER IS UNICAST (NOT broadcast/multicast): recent wakes were "
+                f"{dhd_delta.get('delta_unicast_pct', 0.0)}% unicast (+{dhd_delta.get('delta_unicast', 0):,} vs only "
+                f"+{dhd_delta.get('delta_broadcast', 0):,} broadcast, +{dhd_delta.get('delta_multicast', 0):,} multicast). "
+                "Do NOT blame LAN broadcast/multicast noise as the primary cause for this window even if since-boot totals "
+                "or router notes mention broadcasts; prioritize the decoded top unicast wake source(s) above."
+            )
+    if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
+        out.append(
+            f"• WLAN RX Wake Breakdown (since-boot cumulative, dumpsys wifi): {wlan_rx['total_rx_data_wake']:,} total "
+            f"({wlan_rx.get('broadcast_multicast_pct', 0.0)}% broadcast/multicast: "
+            f"{wlan_rx.get('rx_broadcast', 0):,} broadcast, {wlan_rx.get('rx_multicast', 0):,} multicast, "
+            f"{wlan_rx.get('rx_unicast', 0):,} unicast)"
+        )
 
     return "\n".join(out)
 
@@ -979,7 +972,10 @@ def build_executive_digest_for_agent(
                 parts.append(f"Standard={wifi_std}")
             parts.append(f"DTIM={dtim_full}")
             if fr_state:
-                parts.append(f"FastRoaming={fr_state}")
+                if fr_state.lower() == "disabled":
+                    parts.append("FastRoaming=disabled (ALREADY OFF - do not recommend disabling)")
+                else:
+                    parts.append(f"FastRoaming={fr_state}")
             if bs_state:
                 parts.append(f"BandSteering={bs_state}")
             if twt_state:
@@ -1032,7 +1028,8 @@ def run_single_diagnosis(
     report: Dict[str, Any],
     scope: str = "night",
     custom_start: Optional[str] = None,
-    custom_end: Optional[str] = None
+    custom_end: Optional[str] = None,
+    action_type_override: Optional[str] = None,
 ) -> Tuple[str, str]:
     """Execute LLM diagnosis for report under specific scope."""
     diag_prompt_tmpl = llm_manager.get_prompt_template("single_diagnosis")
@@ -1138,8 +1135,8 @@ def run_single_diagnosis(
 
     raw_analysis = llm_manager.call_llm_tracked(
         messages=[{"role": "system", "content": formatted_diag_prompt}],
-        report_id=report["id"],
-        action_type=f"diagnosis_{scope}"
+        report_id=report.get("id"),
+        action_type=action_type_override or f"diagnosis_{scope}"
     )
     analysis = parser.sanitize_ai_output(
         raw_analysis,

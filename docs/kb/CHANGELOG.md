@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.46] - 2026-12-11
+- **Upload Diagnosis Parity & Unicast Priority (`telemetry_service.py`, `llm_manager.py`, `agent_service.py`):** Routed `process_bugreport_upload(auto_diagnose=True)` through `run_single_diagnosis(scope="all", action_type_override="initial_diagnosis")`, prioritized `Recent WLAN RX Wake Delta` above `(since-boot cumulative)` with an explicit `PRIMARY RECENT WAKE DRIVER IS UNICAST` warning when >= 80% unicast, marked `FastRoaming=disabled` as already off in the Agent digest, made `Advanced CLI / ADB Fallbacks` optional without filler commands, and made `_ADVISOR_PRESETS["investigate"]` explicitly trigger `adb_inspect` when Live ADB is connected.
+- **Light-Mode `ADB` Pill Contrast (`InteractiveInvestigationPanel.tsx`):** Replaced `text-emerald-200` (darkened in Light Mode `index.css`) with high-contrast `bg-white/20 text-white` + `#34d399` dot on indigo `Investigate` buttons.
+
 ## [2.0.45] - 2026-12-11
 - **ADB Host Placeholder Pattern (`InteractiveInvestigationPanel.tsx`):** Updated Wireless ADB host input placeholder from a concrete IP example to `Phone IP (192.168.x.x or IP:Port)`.
 

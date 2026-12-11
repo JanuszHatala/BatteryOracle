@@ -213,7 +213,7 @@ STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 - Provide 2 to 4 genuinely NEW, high-impact fixes categorized by:
   * **Verified App Optimizations**: Target ONLY apps with proven drain in this window that are not already fully restricted (never recommend `cmd appops set ... RUN_IN_BACKGROUND ignore` on core messaging apps like Signal, WhatsApp, Google Messages, or Telegram for `< 10 mAh` drain). For already-restricted apps that still leak, provide in-app or background data fixes. State the exact menu path for the detected device and OS, followed by `⚠️ Usability & Comfort Impact: ...`. If any commands are suggested (e.g. AppOps), they MUST be formatted in a code block prefixed with `adb shell ` (NEVER bare `cmd appops`).
   * **WiFi Router & Radio Adjustments**: If router profile is defined and Wi-Fi drain occurred, state the exact router model and firmware menu path. Real remaining levers (e.g. cellular band preference if weak signal, or router DTIM interval).
-  * **Advanced CLI / ADB Fallbacks (Terminal / PowerShell)**: Targeted commands prefixed with `adb shell ` for direct execution in host terminal or PowerShell, with ADB connection prerequisites explained.
+  * **Advanced CLI / ADB Fallbacks (OPTIONAL - OMIT ENTIRE SECTION if no safe, high-impact remediation command applies)**: Targeted commands prefixed with `adb shell ` for direct execution in host terminal or PowerShell, with ADB connection prerequisites explained. NEVER emit filler, no-op, or read-only commands such as `pm path`, `cmd appops get`, `dumpsys deviceidle whitelist`, or `dumpsys deviceidle force-idle`.
 
 Telemetry Data:
 {telemetry_data}

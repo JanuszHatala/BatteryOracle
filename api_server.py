@@ -23,7 +23,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.45"
+APP_VERSION = "2.0.46"
 
 
 @asynccontextmanager

@@ -474,6 +474,7 @@ def test_config_safety_alerts_and_full_router_dtim_in_digest():
     assert "Custom=[UPnP=Disabled]" in digest
     assert "Notes=Line 1: UPnP disabled. | Line 2: Tuya plugs on :6667." in digest
     assert "% battery drop)" in digest
+    assert "FastRoaming=disabled (ALREADY OFF - do not recommend disabling)" in digest
 
     # Minimal router without wifi_standard/twt_support must not fabricate Wi-Fi 6
     minimal_ctx = parser.format_router_context_for_llm([
@@ -536,9 +537,41 @@ def test_format_forensics_labels_since_boot_emits_dhd_delta_and_guards_gms_multi
     txt = telemetry_service._format_forensics_for_llm(structured, rollup_summary, {})
     assert "(since-boot cumulative, dumpsys wifi)" in txt
     assert "Recent WLAN RX Wake Delta (kernel driver log): +1,000 wakes (+995 unicast [99.5%]" in txt
+    assert txt.index("Recent WLAN RX Wake Delta") < txt.index("(since-boot cumulative, dumpsys wifi)")
+    assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" in txt
     assert "TCP 192.168.1.50->:41295 (300x [persistent LAN TCP keepalive" in txt
     assert "NEVER force-stop or AppOps-restrict com.google.android.gms" in txt
     assert "adb shell am force-stop <package>" not in txt
+
+
+def test_process_bugreport_upload_auto_diagnose_injects_brain_card_and_blocks_protected(monkeypatch):
+    import agent_brain
+    import llm_manager
+
+    agent_brain.upsert_memory(
+        "Google Pixel6",
+        "monitoring_rule",
+        "pkg:online.hatala.whereami",
+        "Keep online.hatala.whereami unrestricted.",
+        pinned=True,
+    )
+    zip_bytes = create_synthetic_bugreport_zip()
+    captured_prompts = []
+
+    def fake_llm(messages, **kwargs):
+        captured_prompts.append(messages[0]["content"])
+        return "```bash\nadb shell cmd appops set online.hatala.whereami RUN_IN_BACKGROUND ignore\n```"
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+    res = telemetry_service.process_bugreport_upload(
+        "bugreport-test-2026-09-04-06-47-00.zip",
+        zip_bytes,
+        auto_diagnose=True,
+    )
+    assert captured_prompts
+    assert "STRICT PROTECTED-APP & GMS SETTINGS RULE" in captured_prompts[0]
+    assert "online.hatala.whereami" in captured_prompts[0]
+    assert "BLOCKED (protected by active pinned monitoring rule)" in res["initial_analysis"]
 
 
 

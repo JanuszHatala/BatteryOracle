@@ -2554,7 +2554,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               <Sparkles className="w-3.5 h-3.5 mr-1.5" />
               Investigate Focus
               {(adbStatus?.devices || []).some((d) => d.state === 'device') && (
-                <span className="ml-1.5 px-1 py-0.2 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-semibold">+ ADB</span>
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-white/20 text-white border border-white/25 text-[9px] font-semibold inline-flex items-center gap-1 leading-none">
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: '#34d399' }} />
+                  ADB
+                </span>
               )}
             </Button>
             <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'propose_experiment' })}>
@@ -4081,8 +4084,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <Sparkles className="w-3 h-3" />
                       <span>Investigate</span>
                       {adbConnected && (
-                        <span className="ml-0.5 px-1 py-0 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-semibold">
-                          + ADB
+                        <span
+                          className={`ml-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold inline-flex items-center gap-1 leading-none border ${
+                            showQuickSaveAgentReport
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : 'bg-white/20 text-white border-white/25'
+                          }`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: '#34d399' }} />
+                          ADB
                         </span>
                       )}
                     </button>

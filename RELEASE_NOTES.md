@@ -4,6 +4,17 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.46 - 2026-12-11
+
+### Improvements & Fixes
+- **Initial One-Shot Upload Parity ([telemetry_service.py](telemetry_service.py)):**
+  - Unified initial upload diagnosis (`auto_diagnose=True`) with `run_single_diagnosis` so the auto-generated Full Timeline One-Shot report receives Brain monitoring rules (`STRICT PROTECTED-APP & GMS SETTINGS RULE`), `Recent WLAN RX Wake Delta`, and `protected_packages` sanitization.
+- **Unicast vs. Broadcast Priority & Prompt Hygiene ([telemetry_service.py](telemetry_service.py), [llm_manager.py](llm_manager.py), [agent_service.py](agent_service.py)):**
+  - Placed `Recent WLAN RX Wake Delta` ahead of `(since-boot cumulative, dumpsys wifi)` and added an explicit `PRIMARY RECENT WAKE DRIVER IS UNICAST` warning when recent wakes are >= 80% unicast so reports prioritize decoded unicast sources (such as Wireless ADB TCP keepalives) over historical broadcast totals.
+  - Marked `FastRoaming=disabled (ALREADY OFF - do not recommend disabling)` in the Agent router digest, made the `Advanced CLI / ADB Fallbacks` section optional (forbidding filler `pm path` / `cmd appops get` / `deviceidle` commands), and made `Investigate` explicitly invoke `adb_inspect` when Live ADB is connected.
+- **Light Mode `+ ADB` Badge Contrast ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Fixed Light Mode contrast on the `Investigate` button's `ADB` pill (`bg-white/20 text-white` with `#34d399` dot) so it remains crisp on indigo backgrounds in both Light and Dark themes.
+
 ## Version 2.0.45 - 2026-12-11
 
 ### Improvements & Fixes

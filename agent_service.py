@@ -1913,7 +1913,9 @@ _ADVISOR_PRESETS = {
     "investigate": (
         "Run a live interactive forensic investigation for the currently focused bugreport and time window. "
         "Do NOT emit `synthesize_report` yet. First call `compare_with_previous_reports` (and `get_scope_telemetry` / "
-        "`inspect_bugreport_service` if raw archive is available, plus `adb_inspect` if Live ADB is Connected). "
+        "`inspect_bugreport_service` if raw archive is available). If Live ADB is Connected, ALSO call `adb_inspect` once "
+        "(e.g. `dumpsys wifi` with `filter_regex='Multicast|mInIdleMode|StaFrequency'` or `dumpsys deviceidle`) to cross-check "
+        "live device state against the bugreport. "
         "If an unexplained >35% drain swing, radio change, or open hypothesis appears, use `ask_user` (1-2 sharp multiple-choice questions). "
         "If a controllable isolation test is needed, log/score it via `manage_experiment`. Otherwise reply via `reply_user` with crisp, "
         "evidence-backed findings and a clear **Next Step** recommendation."
