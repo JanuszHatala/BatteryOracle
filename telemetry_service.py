@@ -663,9 +663,9 @@ def _format_forensics_for_llm(
         if top_pkts:
             pkt_strs = []
             for p in top_pkts[:3]:
-                port_s = f":{p['dst_port']}" if p.get("dst_port") is not None else ""
+                port_s = f" -> device :{p['dst_port']}" if p.get("dst_port") is not None else " -> device"
                 hint_s = f" [{p['service_hint']}]" if p.get("service_hint") else ""
-                pkt_strs.append(f"{p['proto']} {p['src_ip']}->{port_s} ({p['count']}x{hint_s})")
+                pkt_strs.append(f"{p['proto']} src {p['src_ip']}{port_s} ({p['count']}x{hint_s})")
             delta_line += " | Top wake packet sources: " + "; ".join(pkt_strs)
         out.append(delta_line)
         if (
@@ -794,9 +794,15 @@ def build_compact_summary(
     else:
         kpis = parser.compute_window_kpis(sl_df, full_history_df=rep.get("history_data"))
 
+    battery_line = (
+        f"• Battery Level: Start {kpis['start_level']}% -> End {kpis['end_level']}% "
+        f"(Charging occurred inside window; cumulative discharge drop: {kpis['drop_pct']}%)"
+        if kpis.get("charging_detected")
+        else f"• Battery Level: {kpis['start_level']}% -> {kpis['end_level']}% (Drop: {kpis['drop_pct']}%)"
+    )
     lines = [
         f"• Active Time Window: {kpis['start_time']} to {kpis['end_time']}",
-        f"• Battery Level: {kpis['start_level']}% -> {kpis['end_level']}% (Drop: {kpis['drop_pct']}%)",
+        battery_line,
         f"• Duration: {kpis['duration_hrs']:.1f} hours | Discharge Rate: {kpis['rate_per_hr']:.2f}%/hr ({kpis['status']})"
     ]
 

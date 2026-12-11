@@ -199,7 +199,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
 STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 
 ### 1. 📊 Executive Summary & Drain Profile
-- **Discharge Rate & Standby Assessment**: Overall %/hr and whether this represents normal operation, moderate background activity, or an elevated standby leak.
+- **Discharge Rate & Standby Assessment**: Overall %/hr and whether this represents normal operation, moderate background activity, or an elevated standby leak. ALWAYS cite the exact charging-adjusted `Avg Rate` KPI provided in telemetry verbatim rather than recomputing `(Start - End) / hours`.
 - **Drain Balance**: Active screen-on consumption vs background idle loss. If Cellular Radio OFF covers a large share of the window (Airplane Mode / SIM off), NEVER present cumulative session `mobile_radio` mAh as overnight screen-off drain.
 
 ### 2. 🔍 Root-Cause Analysis (Actionable Culprits)
@@ -209,9 +209,10 @@ STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 - **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling.
 
 ### 3. 🛠️ Prioritized Action Plan & Trade-Off Matrix
+- **Primary Unicast Driver Priority**: If `PRIMARY RECENT WAKE DRIVER IS UNICAST` or a decoded LAN packet source (such as a persistent LAN TCP keepalive / Wireless ADB) is reported in telemetry, make stopping or isolating that exact source **Action #1** before secondary LAN broadcast or IoT items.
 - If the device is already in a hardened, well-tuned state: EXPLICITLY CONFIRM that previous optimizations (AOD off, wake gestures off, scan toggles off, mobile data always active off, restricted apps) are active and verified. Do NOT repeat instructions to change them.
 - Provide 2 to 4 genuinely NEW, high-impact fixes categorized by:
-  * **Verified App Optimizations**: Target ONLY apps with proven drain in this window that are not already fully restricted (never recommend `cmd appops set ... RUN_IN_BACKGROUND ignore` on core messaging apps like Signal, WhatsApp, Google Messages, or Telegram for `< 10 mAh` drain). For already-restricted apps that still leak, provide in-app or background data fixes. State the exact menu path for the detected device and OS, followed by `⚠️ Usability & Comfort Impact: ...`. If any commands are suggested (e.g. AppOps), they MUST be formatted in a code block prefixed with `adb shell ` (NEVER bare `cmd appops`).
+  * **Verified App Optimizations**: Target ONLY apps with proven drain in this window that are not already fully restricted. NEVER recommend `cmd appops set ... RUN_IN_BACKGROUND ignore` on: (a) core messaging apps (Signal, WhatsApp, Google Messages, Telegram) for `< 10 mAh` drain; (b) banking, payment, or 2FA/authenticator apps (risks breaking 3DS/push verification); (c) low-impact Google/OEM system utility packages (e.g. `com.google.android.apps.scone`, `com.google.android.apps.turbo`, or system services with `< 5 mAh` screen-off); or (d) foreground-dominant apps whose `screen_off` energy is `< 1 mAh`. For already-restricted apps that still leak, provide in-app or background data fixes. State the exact menu path for the detected device and OS, followed by `⚠️ Usability & Comfort Impact: ...`. If any commands are suggested (e.g. AppOps), they MUST be formatted in a code block prefixed with `adb shell ` (NEVER bare `cmd appops`).
   * **WiFi Router & Radio Adjustments**: If router profile is defined and Wi-Fi drain occurred, state the exact router model and firmware menu path. Real remaining levers (e.g. cellular band preference if weak signal, or router DTIM interval).
   * **Advanced CLI / ADB Fallbacks (OPTIONAL - OMIT ENTIRE SECTION if no safe, high-impact remediation command applies)**: Targeted commands prefixed with `adb shell ` for direct execution in host terminal or PowerShell, with ADB connection prerequisites explained. NEVER emit filler, no-op, or read-only commands such as `pm path`, `cmd appops get`, `dumpsys deviceidle whitelist`, or `dumpsys deviceidle force-idle`.
 

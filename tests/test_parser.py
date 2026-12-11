@@ -594,6 +594,65 @@ def test_parse_device_inventory_unknown_fallback_and_gms_force_stop_guard():
     assert "# BLOCKED (unsafe on Google Play Services - force-stopping breaks FCM push & restarts immediately)" in sanitized
 
 
+def test_compute_screen_off_kpis_handles_mid_window_charging():
+    import pandas as pd
+    df = pd.DataFrame({
+        "Time": pd.to_datetime([
+            "2026-12-10 22:00:00",
+            "2026-12-11 04:00:00",
+            "2026-12-11 05:00:00",
+            "2026-12-11 09:00:00",
+        ]),
+        "Level": [44, 32, 64, 54],
+        "Screen": ["off", "off", "off", "off"],
+        "Charging": ["no", "yes", "no", "no"],
+    })
+    kpis = parser.compute_screen_off_kpis(df)
+    assert kpis["charging_detected"] is True
+    assert kpis["start_level"] == 44
+    assert kpis["end_level"] == 54
+    assert kpis["drop_pct"] == 22
+    assert kpis["cumulative_discharge_pct"] == 22
+    assert kpis["duration_hrs"] == 10.0  # 1h charging interval excluded
+    assert kpis["rate_per_hr"] == 2.2
+
+    tel = parser.get_filtered_telemetry_for_llm("Estimated Power Use:\nScreen: 10 mAh", "screen_off", kpis)
+    assert "Charging occurred inside window" in tel
+    assert "do NOT describe Start->End as a simple downward drop" in tel
+
+
+def test_sanitize_ai_output_collapses_all_skipped_code_fences():
+    cfg = {
+        "appops": {
+            "run_in_background_ignore": ["com.google.android.apps.photos"],
+            "run_any_in_background_ignore": ["com.google.android.apps.photos"],
+        },
+        "standby_buckets": {
+            "com.google.android.apps.photos": {"code": 40, "label": "RARE"},
+            "com.example.active": {"code": 10, "label": "ACTIVE"},
+        },
+    }
+    raw_all_skipped = (
+        "### Actions\n"
+        "```bash\n"
+        "adb shell cmd appops set com.google.android.apps.photos RUN_IN_BACKGROUND ignore\n"
+        "```\n"
+    )
+    cleaned_skipped = parser.sanitize_ai_output(raw_all_skipped, {}, config_snapshot=cfg)
+    assert "*(ADB command omitted: target package is already restricted or absent in this bugreport.)*" in cleaned_skipped
+    assert "```bash" not in cleaned_skipped
+
+    raw_mixed_blocked = (
+        "```bash\n"
+        "adb shell cmd appops set com.google.android.gms RUN_IN_BACKGROUND ignore\n"
+        "adb shell cmd appops set com.google.android.apps.photos RUN_IN_BACKGROUND ignore\n"
+        "```"
+    )
+    cleaned_mixed = parser.sanitize_ai_output(raw_mixed_blocked, {}, config_snapshot=cfg)
+    assert "# BLOCKED (unsafe on Google Play Services" in cleaned_mixed
+    assert "# SKIPPED (already restricted in this bugreport config):" in cleaned_mixed
+
+
 
 
 

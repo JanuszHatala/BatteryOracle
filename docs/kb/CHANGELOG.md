@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.47] - 2026-12-11
+- **Interactive Synthesis Section 4 Guard (`agent_service.py`):** Tightened `synthesize_report` completeness validation to require `heading_count >= 4` and an explicit Action Plan / Trade-Offs section heading (`### 4.`) before accepting a Canvas report, preventing incomplete 3-section reports.
+- **Packet Direction & `screen_off` Charging KPIs (`telemetry_service.py`, `parser.py`):** Formatted decoded wake packets unambiguously as `<proto> src <src_ip> -> device :<dst_port>`, excluded charging intervals from `compute_screen_off_kpis` discharge calculations while exposing `charging_detected` and `cumulative_discharge_pct`, and added the mid-window charging clarifier to `build_compact_summary`.
+- **One-Shot Prompt Guardrails & Sanitizer Fence Cleanup (`llm_manager.py`, `parser.py`):** Instructed `single_diagnosis` to cite the charging-adjusted `Avg Rate` verbatim, prioritize the primary decoded unicast driver as Action #1, and avoid AppOps restrictions on banking/2FA apps, low-impact system utilities (`scone`, `turbo`), and foreground-dominant apps (`< 1 mAh` screen-off); collapsed all-`# SKIPPED` fenced code blocks in `sanitize_ai_output` while keeping `# BLOCKED` security audit lines visible.
+
 ## [2.0.46] - 2026-12-11
 - **Upload Diagnosis Parity & Unicast Priority (`telemetry_service.py`, `llm_manager.py`, `agent_service.py`):** Routed `process_bugreport_upload(auto_diagnose=True)` through `run_single_diagnosis(scope="all", action_type_override="initial_diagnosis")`, prioritized `Recent WLAN RX Wake Delta` above `(since-boot cumulative)` with an explicit `PRIMARY RECENT WAKE DRIVER IS UNICAST` warning when >= 80% unicast, marked `FastRoaming=disabled` as already off in the Agent digest, made `Advanced CLI / ADB Fallbacks` optional without filler commands, and made `_ADVISOR_PRESETS["investigate"]` explicitly trigger `adb_inspect` when Live ADB is connected.
 - **Light-Mode `ADB` Pill Contrast (`InteractiveInvestigationPanel.tsx`):** Replaced `text-emerald-200` (darkened in Light Mode `index.css`) with high-contrast `bg-white/20 text-white` + `#34d399` dot on indigo `Investigate` buttons.

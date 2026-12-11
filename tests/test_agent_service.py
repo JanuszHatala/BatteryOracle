@@ -948,6 +948,42 @@ def test_synthesize_report_completeness_retry(monkeypatch):
     assert "Prioritized Action Plan" in arts[0]["content_md"]
 
 
+def test_synthesize_report_missing_section4_triggers_retry(monkeypatch):
+    """A 3-section report (missing ### 4. / Action Plan) must trigger the completeness retry."""
+    rid = _seed_report()
+    three_section_body = (
+        "### 1. Executive Summary & Drain Profile\n" + ("Summary details. " * 10) + "\n\n"
+        "### 2. Root-Cause Analysis & Telemetry Evidence\n" + ("Telemetry details. " * 10) + "\n\n"
+        "### 3. Historical Comparison & Pinned Monitoring Rules\nComparison details."
+    )
+    full_body = (
+        "### 1. Executive Summary & Drain Profile\nFull summary.\n\n"
+        "### 2. Root-Cause Analysis & Telemetry Evidence\nRoot cause.\n\n"
+        "### 3. Historical Comparison & Pinned Monitoring Rules\nComparison.\n\n"
+        "### 4. Prioritized Action Plan & Trade-Offs\nActions."
+    )
+    responses = [
+        json.dumps({
+            "action": "synthesize_report",
+            "report_title": "Missing Section 4",
+            "report_markdown": three_section_body,
+            "memory_updates": [],
+        }),
+        json.dumps({
+            "action": "synthesize_report",
+            "report_title": "Complete 4 Sections",
+            "report_markdown": full_body,
+            "memory_updates": [],
+        }),
+    ]
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: responses.pop(0))
+    events = list(agent_service.start_investigation_stream(rid, scope="night"))
+    art_events = [e for e in events if '"type": "artifact"' in e]
+    assert len(art_events) == 1
+    arts = db.list_report_artifacts(rid, scope="night")
+    assert "### 4. Prioritized Action Plan & Trade-Offs" in arts[0]["content_md"]
+
+
 def test_fresh_scope_tool_verification_guardrail_and_presets(monkeypatch):
     assert "live_adb_probe" in agent_service._ADVISOR_PRESETS
     assert "propose_experiment" in agent_service._ADVISOR_PRESETS

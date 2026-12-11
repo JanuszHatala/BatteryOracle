@@ -633,6 +633,25 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
         guarded_lines.append(ln)
     out = "\n".join(guarded_lines)
 
+    def _collapse_all_skipped_fence(m):
+        body = m.group(1)
+        non_empty = [ln.strip() for ln in body.splitlines() if ln.strip()]
+        if (
+            non_empty
+            and any("# SKIPPED (" in ln for ln in non_empty)
+            and not any("# BLOCKED (" in ln for ln in non_empty)
+            and all(ln.startswith("#") for ln in non_empty)
+        ):
+            return "*(ADB command omitted: target package is already restricted or absent in this bugreport.)*"
+        return m.group(0)
+
+    out = re.sub(
+        r"```[a-zA-Z0-9_-]*\n(.*?)\n```",
+        _collapse_all_skipped_fence,
+        out,
+        flags=re.DOTALL,
+    )
+
     return out
 
 def extract_uid_mapping(filepath):
@@ -2670,17 +2689,22 @@ def compute_screen_off_kpis(history_df):
 
     total_off_seconds = 0.0
     total_off_drop = 0
+    has_charging = "Charging" in df_sorted.columns
+    charging_detected = False
 
     for i in range(len(df_sorted) - 1):
         row_curr = df_sorted.iloc[i]
         row_next = df_sorted.iloc[i + 1]
+        l1 = int(row_curr.get("Level", 0))
+        l2 = int(row_next.get("Level", 0))
+        is_chg = (has_charging and str(row_curr.get("Charging", "no")).lower() == "yes") or (l2 > l1 + 1)
+        if is_chg:
+            charging_detected = True
 
-        # If current interval was screen-off
-        if str(row_curr.get("Screen", "")).lower() == "off":
+        # If current interval was screen-off and not charging
+        if str(row_curr.get("Screen", "")).lower() == "off" and not is_chg:
             t1 = row_curr["Time"]
             t2 = row_next["Time"]
-            l1 = int(row_curr.get("Level", 0))
-            l2 = int(row_next.get("Level", 0))
 
             dt_secs = max(0.0, (t2 - t1).total_seconds())
             total_off_seconds += dt_secs
@@ -2712,7 +2736,9 @@ def compute_screen_off_kpis(history_df):
         "drop_pct": int(total_off_drop),
         "rate_per_hr": round(rate_per_hr, 2),
         "status": status,
-        "badge_color": badge_color
+        "badge_color": badge_color,
+        "charging_detected": charging_detected,
+        "cumulative_discharge_pct": int(total_off_drop),
     }
 
 def validate_device_inventory(text: str) -> tuple[bool, str]:

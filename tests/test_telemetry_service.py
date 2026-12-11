@@ -539,9 +539,15 @@ def test_format_forensics_labels_since_boot_emits_dhd_delta_and_guards_gms_multi
     assert "Recent WLAN RX Wake Delta (kernel driver log): +1,000 wakes (+995 unicast [99.5%]" in txt
     assert txt.index("Recent WLAN RX Wake Delta") < txt.index("(since-boot cumulative, dumpsys wifi)")
     assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" in txt
-    assert "TCP 192.168.1.50->:41295 (300x [persistent LAN TCP keepalive" in txt
+    assert "TCP src 192.168.1.50 -> device :41295 (300x [persistent LAN TCP keepalive" in txt
     assert "NEVER force-stop or AppOps-restrict com.google.android.gms" in txt
     assert "adb shell am force-stop <package>" not in txt
+
+    single_prompt = telemetry_service.llm_manager.DEFAULT_PROMPTS["single_diagnosis"]
+    assert "Primary Unicast Driver Priority" in single_prompt
+    assert "banking, payment, or 2FA/authenticator apps" in single_prompt
+    assert "com.google.android.apps.scone" in single_prompt
+    assert "screen_off` energy is `< 1 mAh`" in single_prompt
 
 
 def test_process_bugreport_upload_auto_diagnose_injects_brain_card_and_blocks_protected(monkeypatch):

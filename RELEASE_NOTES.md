@@ -4,6 +4,18 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.47 - 2026-12-11
+
+### Improvements & Fixes
+- **Complete 4-Section Agent Reports ([agent_service.py](agent_service.py)):**
+  - Enforced Section 4 (`Prioritized Action Plan & Trade-Offs`) in the Interactive Agent synthesis completeness guard so reports cannot finish after Section 3.
+- **Packet Direction & Screen-Off Charging Clarity ([telemetry_service.py](telemetry_service.py), [parser.py](parser.py)):**
+  - Labeled decoded wake packets explicitly as `src <ip> -> device :<port>` so reports never confuse the remote LAN sender IP with the phone's IP.
+  - Updated `screen_off` KPI calculation to detect and exclude mid-window charging intervals and annotate `Start -> End` battery deltas when charging occurred.
+- **One-Shot Action Ranking & Sanitizer Polish ([llm_manager.py](llm_manager.py), [parser.py](parser.py)):**
+  - Instructed One-Shot reports to cite the charging-adjusted `Avg Rate` verbatim, promote the dominant decoded unicast wake source to Action #1, and avoid AppOps restrictions on banking/2FA apps, low-impact Google/OEM system utilities, and foreground-dominant apps (`< 1 mAh` screen-off).
+  - Collapsed all-`# SKIPPED` fenced ADB blocks cleanly into a single italicized note while preserving `# BLOCKED` safety audit lines.
+
 ## Version 2.0.46 - 2026-12-11
 
 ### Improvements & Fixes

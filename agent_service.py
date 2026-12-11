@@ -1535,7 +1535,10 @@ def _run_agent_loop_stream(
                 protected_packages=protected_pkgs,
             )
             heading_count = len(re.findall(r"(?m)^#{1,3}\s+", clean_md))
-            if not synthesis_retried and len(clean_md) >= 250 and heading_count < 3:
+            has_action_plan = bool(
+                re.search(r"(?im)^#{1,3}\s+.*(?:4\.|action\s+plan|trade-?offs|recommendations)", clean_md)
+            )
+            if not synthesis_retried and len(clean_md) >= 250 and (heading_count < 4 or not has_action_plan):
                 synthesis_retried = True
                 retry_directive_override = (
                     "\n\nDIRECTIVE: Your previous 'synthesize_report' output was incomplete (missing required sections). "
