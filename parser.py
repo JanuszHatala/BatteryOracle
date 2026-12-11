@@ -589,17 +589,24 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
     adb_pkg_re = re.compile(
         r'\bcmd\s+appops\s+set\s+([a-zA-Z0-9\._]+)\s+(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|WAKE_LOCK)\s+ignore\b'
         r'|\bcmd\s+package\s+suspend\s+([a-zA-Z0-9\._]+)\b'
-        r'|\bpm\s+disable-user(?:\s+--user\s+\d+)?\s+([a-zA-Z0-9\._]+)\b',
+        r'|\bpm\s+disable-user(?:\s+--user\s+\d+)?\s+([a-zA-Z0-9\._]+)\b'
+        r'|\bam\s+force-stop\s+([a-zA-Z0-9\._]+)\b',
         re.IGNORECASE,
     )
     guarded_lines = []
     for ln in out.splitlines():
         m_cmd = adb_pkg_re.search(ln)
         if m_cmd and not ln.lstrip().startswith("#"):
-            pkg_name = m_cmd.group(1) or m_cmd.group(3) or m_cmd.group(4)
+            pkg_name = m_cmd.group(1) or m_cmd.group(3) or m_cmd.group(4) or m_cmd.group(5)
             op_name = (m_cmd.group(2) or "").upper()
+            is_force_stop = bool(m_cmd.group(5))
             stripped = ln.strip()
             indent = ln[: len(ln) - len(ln.lstrip())]
+            if pkg_name == "com.google.android.gms" and is_force_stop:
+                guarded_lines.append(
+                    f"{indent}# BLOCKED (unsafe on Google Play Services - force-stopping breaks FCM push & restarts immediately): {stripped}"
+                )
+                continue
             if pkg_name == "com.google.android.gms" and op_name in ("RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND"):
                 guarded_lines.append(
                     f"{indent}# BLOCKED (unsafe on Google Play Services - breaks FCM push & causes WorkManager retry thrashing): {stripped}"
@@ -757,6 +764,87 @@ def _parse_duration_ms(dur_str: str) -> int:
     return total
 
 
+def _is_private_ipv4(ip: str) -> bool:
+    """Return True if ip is an RFC1918 private IPv4 address."""
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    return a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168)
+
+
+def _classify_wake_packet_hint(proto: str, src_ip: str, dst_port: Optional[int], count: int, zero_ack_count: int) -> str:
+    """Classify a decoded wake packet source using standard IANA/RFC heuristics."""
+    if dst_port == 5353:
+        return "mDNS"
+    if dst_port == 1900:
+        return "SSDP/UPnP"
+    if dst_port in (137, 138):
+        return "NetBIOS"
+    if dst_port == 5555:
+        return "ADB-over-TCP"
+    if proto == "UDP" and dst_port in (6666, 6667):
+        return "IoT-UDP-broadcast"
+    if (
+        proto == "TCP"
+        and _is_private_ipv4(src_ip)
+        and dst_port is not None
+        and dst_port >= 30000
+        and zero_ack_count >= max(3, count // 2)
+    ):
+        return "persistent LAN TCP keepalive (e.g. Wireless ADB / local dev daemon)"
+    return ""
+
+
+def _decode_dhd_rx_frame(hex_rows: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Decode an Ethernet + IPv4/TCP/UDP frame from Broadcom dhd 0000..0030 hex rows."""
+    if not all(k in hex_rows for k in ("0000", "0010", "0020")):
+        return None
+    raw_bytes: List[int] = []
+    for offset in ("0000", "0010", "0020", "0030"):
+        row = hex_rows.get(offset)
+        if not row:
+            break
+        parts = row.split()
+        if offset != "0030" and len(parts) < 16:
+            return None
+        try:
+            raw_bytes.extend(int(b, 16) for b in parts[:16])
+        except ValueError:
+            return None
+    if len(raw_bytes) < 34:
+        return None
+    # EtherType 0x0800 (IPv4)
+    if raw_bytes[12] != 0x08 or raw_bytes[13] != 0x00:
+        return None
+    ver = (raw_bytes[14] >> 4) & 0x0F
+    ihl = (raw_bytes[14] & 0x0F) * 4
+    if ver != 4 or ihl < 20:
+        return None
+    total_len = (raw_bytes[16] << 8) | raw_bytes[17]
+    proto_num = raw_bytes[23]
+    proto = {6: "TCP", 17: "UDP", 1: "ICMP"}.get(proto_num, f"IP-{proto_num}")
+    src_ip = ".".join(str(b) for b in raw_bytes[26:30])
+    dst_ip = ".".join(str(b) for b in raw_bytes[30:34])
+    dst_port: Optional[int] = None
+    is_zero_ack = False
+    if proto in ("TCP", "UDP") and ihl == 20 and len(raw_bytes) >= 38:
+        dst_port = (raw_bytes[36] << 8) | raw_bytes[37]
+        if proto == "TCP" and len(raw_bytes) >= 48:
+            tcp_flags = raw_bytes[47]
+            is_zero_ack = (total_len == 40 and tcp_flags == 0x10)
+    return {
+        "proto": proto,
+        "src_ip": src_ip,
+        "dst_ip": dst_ip,
+        "dst_port": dst_port,
+        "is_zero_ack": is_zero_ack,
+    }
+
+
 def extract_batterystats_extras(filepath: str, uid_map: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Single-pass streaming extractor for stats_cycle, kernel_wakelocks, wakeup_attribution, daily_stats, and wifi multicast forensics."""
     stats_cycle: Dict[str, Any] = {}
@@ -767,6 +855,11 @@ def extract_batterystats_extras(filepath: str, uid_map: Optional[Dict[str, str]]
     seen_locks_held = set()
     mc_acq_by_pkg: Dict[str, Dict[str, Any]] = {}
     wlan_wake_reasons: Dict[str, Any] = {}
+    hex_rows: Dict[str, str] = {}
+    min_dhd_rx: Optional[List[int]] = None
+    max_dhd_rx: Optional[List[int]] = None
+    dhd_sample_count = 0
+    pkt_agg: Dict[Tuple[str, str, str, Optional[int]], Dict[str, Any]] = {}
 
     seen_bs = False
     in_bs = False
@@ -784,9 +877,49 @@ def extract_batterystats_extras(filepath: str, uid_map: Optional[Dict[str, str]]
     mc_held_re = re.compile(r'Multicaster\{([^\s\}]+)\s+uid=(\d+)\}')
     mc_acq_re = re.compile(r'uid=(\d+),\s*lockTag=([^,]+),\s*packageName=([^,]+).*?durationMs=(\d+)')
     wlan_wake_re = re.compile(r'totalRxDataWake\s+(\d+)\s+rxUnicast\s+(\d+)\s+rxMulticast\s+(\d+)\s+rxBroadcast\s+(\d+)')
+    dhd_hex_re = re.compile(r'\b(00[0-3]0):\s*((?:[0-9a-fA-F]{2}\s+){4,16})')
+    dhd_rx_re = re.compile(r'\bunicast\s+(\d+)\s+mul?ticast\s+(\d+)\s+broadcast\s+(\d+)')
 
     with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
         for line in f:
+            if not in_bs and not in_wifi:
+                m_hex = dhd_hex_re.search(line)
+                if m_hex:
+                    off = m_hex.group(1)
+                    if off == "0000":
+                        hex_rows = {"0000": m_hex.group(2).strip()}
+                    else:
+                        hex_rows[off] = m_hex.group(2).strip()
+                elif "unicast " in line and "broadcast " in line:
+                    m_rx = dhd_rx_re.search(line)
+                    if m_rx:
+                        u, m_cnt, b_cnt = int(m_rx.group(1)), int(m_rx.group(2)), int(m_rx.group(3))
+                        if min_dhd_rx is None or max_dhd_rx is None:
+                            min_dhd_rx = [u, m_cnt, b_cnt]
+                            max_dhd_rx = [u, m_cnt, b_cnt]
+                        else:
+                            min_dhd_rx[0] = min(min_dhd_rx[0], u)
+                            min_dhd_rx[1] = min(min_dhd_rx[1], m_cnt)
+                            min_dhd_rx[2] = min(min_dhd_rx[2], b_cnt)
+                            max_dhd_rx[0] = max(max_dhd_rx[0], u)
+                            max_dhd_rx[1] = max(max_dhd_rx[1], m_cnt)
+                            max_dhd_rx[2] = max(max_dhd_rx[2], b_cnt)
+                        dhd_sample_count += 1
+                        decoded = _decode_dhd_rx_frame(hex_rows)
+                        if decoded:
+                            pkey = (decoded["proto"], decoded["src_ip"], decoded["dst_ip"], decoded["dst_port"])
+                            ent = pkt_agg.setdefault(pkey, {
+                                "proto": decoded["proto"],
+                                "src_ip": decoded["src_ip"],
+                                "dst_ip": decoded["dst_ip"],
+                                "dst_port": decoded["dst_port"],
+                                "count": 0,
+                                "zero_ack_count": 0,
+                            })
+                            ent["count"] += 1
+                            if decoded["is_zero_ack"]:
+                                ent["zero_ack_count"] += 1
+                        hex_rows.clear()
             if line.startswith("DUMP OF SERVICE ") and "batterystats" not in line:
                 in_bs = False
                 in_stats_header = False
@@ -983,12 +1116,38 @@ def extract_batterystats_extras(filepath: str, uid_map: Optional[Dict[str, str]]
         }
 
     recent_acq = sorted(mc_acq_by_pkg.values(), key=lambda x: (x["total_ms"], x["count"]), reverse=True)[:8]
+    dhd_rx_wake_delta: Dict[str, Any] = {}
+    if (dhd_sample_count >= 2 and min_dhd_rx and max_dhd_rx) or pkt_agg:
+        du = max(0, (max_dhd_rx[0] - min_dhd_rx[0])) if (min_dhd_rx and max_dhd_rx) else 0
+        dm = max(0, (max_dhd_rx[1] - min_dhd_rx[1])) if (min_dhd_rx and max_dhd_rx) else 0
+        db_cnt = max(0, (max_dhd_rx[2] - min_dhd_rx[2])) if (min_dhd_rx and max_dhd_rx) else 0
+        dtot = du + dm + db_cnt
+        top_pkts = []
+        for ent in sorted(pkt_agg.values(), key=lambda x: x["count"], reverse=True)[:5]:
+            hint = _classify_wake_packet_hint(
+                ent["proto"], ent["src_ip"], ent["dst_port"], ent["count"], ent["zero_ack_count"]
+            )
+            item = dict(ent)
+            if hint:
+                item["service_hint"] = hint
+            top_pkts.append(item)
+        dhd_rx_wake_delta = {
+            "sample_count": dhd_sample_count,
+            "delta_unicast": du,
+            "delta_multicast": dm,
+            "delta_broadcast": db_cnt,
+            "delta_total": dtot,
+            "delta_unicast_pct": round((du / dtot) * 100.0, 1) if dtot > 0 else 0.0,
+            "delta_broadcast_multicast_pct": round(((dm + db_cnt) / dtot) * 100.0, 1) if dtot > 0 else 0.0,
+            "top_wake_packets": top_pkts,
+        }
     wifi_multicast_forensics: Dict[str, Any] = {}
-    if locks_held or recent_acq or wlan_wake_reasons:
+    if locks_held or recent_acq or wlan_wake_reasons or dhd_rx_wake_delta:
         wifi_multicast_forensics = {
             "locks_held": locks_held[:12],
             "recent_acquisitions": recent_acq,
             "wlan_wake_reasons": wlan_wake_reasons,
+            "dhd_rx_wake_delta": dhd_rx_wake_delta,
         }
 
     return {
@@ -2783,7 +2942,7 @@ def parse_device_inventory(text):
         header_kv.get("ro.product.model") or
         global_settings.get("device_name") or
         secure_settings.get("bluetooth_name") or
-        (build_lines[2] if len(build_lines) > 2 else "Pixel 10 Pro")
+        (build_lines[2] if len(build_lines) > 2 else "Unknown Android Device")
     )
     os_build = (
         header_kv.get("build_id") or

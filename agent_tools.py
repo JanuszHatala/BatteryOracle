@@ -336,6 +336,45 @@ def _diff_config_snapshots(prev_cfg: Dict[str, Any], cur_cfg: Dict[str, Any]) ->
     return lines
 
 
+def _summarize_live_wifi_multicast(lines: List[str]) -> Optional[str]:
+    """Separate active WifiMulticastLockManager holders from historical ring-buffer log entries."""
+    if not any(
+        ("WifiMulticastLockManager" in ln or "Multicaster{" in ln or "lockTag=" in ln or "mMulticastEnabled" in ln)
+        for ln in lines
+    ):
+        return None
+    status_lines: List[str] = []
+    active_lines: List[str] = []
+    multicaster_lines: List[str] = []
+    history_lines: List[str] = []
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if s.startswith(("mInIdleMode", "mStaFrequency", "mMulticastEnabled", "mMulticastDisabled")):
+            status_lines.append(s)
+        elif s.startswith(("Active lock owners:", "Inactive lock owners:")):
+            active_lines.append(s)
+        elif "Multicaster{" in s:
+            multicaster_lines.append(s)
+        elif "lockTag=" in s:
+            history_lines.append(s)
+    out: List[str] = []
+    if status_lines:
+        out.extend(status_lines)
+    out.append("CURRENTLY ACTIVE Multicast Locks:")
+    if active_lines:
+        out.extend(f"  {a}" for a in active_lines)
+    if multicaster_lines:
+        out.extend(f"  {m}" for m in multicaster_lines)
+    else:
+        out.append("  NONE (no app currently holds an active WifiManager.MulticastLock)")
+    if history_lines:
+        out.append("Historical Multicast Lock Log (ALREADY RELEASED - NOT currently active):")
+        out.extend(f"  {h}" for h in history_lines[-6:])
+    return "\n".join(out)
+
+
 def execute_tool(
     tool_id: str,
     args: Dict[str, Any],
@@ -500,8 +539,13 @@ def execute_tool(
     elif tool_id == "compare_with_previous_reports":
         count = min(15, max(1, int(args.get("count", 4))))
         eff_scope = str(args.get("scope") or scope).strip().lower() or scope
+        scope_label = eff_scope
         if eff_scope == "custom":
-            eff_scope = "night"
+            if custom_start and custom_end:
+                scope_label = f"custom {custom_start}-{custom_end}"
+            else:
+                eff_scope = "night"
+                scope_label = "night fallback"
         cur_id = report["id"]
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         summaries = db.get_all_reports_summary()
@@ -532,7 +576,12 @@ def execute_tool(
             return f"{reason} ({w.get('count', 0)}x, {dur})"
 
         def _fmt_summary_line(rep: Dict[str, Any], is_current: bool = False) -> str:
-            payload = telemetry_service.build_telemetry_payload(rep, scope=eff_scope)
+            payload = telemetry_service.build_telemetry_payload(
+                rep,
+                scope=eff_scope,
+                custom_start=custom_start if eff_scope == "custom" else None,
+                custom_end=custom_end if eff_scope == "custom" else None,
+            )
             k = payload.get("kpis") or {}
             wf = payload.get("window_forensics") or {}
             ts_short = _fmt_short_ts(rep.get("timestamp_str", ""))
@@ -568,7 +617,12 @@ def execute_tool(
             )
 
         def _fmt_detail_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
-            payload = telemetry_service.build_telemetry_payload(rep, scope=eff_scope)
+            payload = telemetry_service.build_telemetry_payload(
+                rep,
+                scope=eff_scope,
+                custom_start=custom_start if eff_scope == "custom" else None,
+                custom_end=custom_end if eff_scope == "custom" else None,
+            )
             k = payload.get("kpis") or {}
             block = [
                 f"{label_prefix}: rate={k.get('rate_per_hr', 0):.2f}%/hr, drop={k.get('drop_pct', 0)}%, "
@@ -596,13 +650,26 @@ def execute_tool(
             return block
 
         # Tier 1: Compact 1-line summary for ALL requested reports first (never truncated)
-        lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key} ({eff_scope})]"]
+        lines = [f"[Comparison vs {len(prev_reports)} Previous Reports for {dev_key} ({scope_label})]"]
         lines.append(_fmt_summary_line(report, is_current=True))
         for pr in prev_reports:
             lines.append(_fmt_summary_line(pr, is_current=False))
 
-        # Tier 2: Config diff + detailed breakdown for CURRENT and up to 3 most recent previous reports
+        # Tier 2: Config diff + inter-report WLAN RX delta + detailed breakdown for CURRENT and up to 3 previous reports
         if prev_reports:
+            cur_wlan = (((report.get("structured_telemetry") or {}).get("wifi_multicast_forensics") or {}).get("wlan_wake_reasons") or {})
+            prev_wlan = (((prev_reports[0].get("structured_telemetry") or {}).get("wifi_multicast_forensics") or {}).get("wlan_wake_reasons") or {})
+            if cur_wlan and prev_wlan:
+                du = int(cur_wlan.get("rx_unicast", 0)) - int(prev_wlan.get("rx_unicast", 0))
+                dm = int(cur_wlan.get("rx_multicast", 0)) - int(prev_wlan.get("rx_multicast", 0))
+                db_cnt = int(cur_wlan.get("rx_broadcast", 0)) - int(prev_wlan.get("rx_broadcast", 0))
+                dtot = du + dm + db_cnt
+                if du >= 0 and dm >= 0 and db_cnt >= 0 and dtot > 0:
+                    upct = round((du / dtot) * 100.0, 1)
+                    lines.append(
+                        f"\n[Inter-Report WLAN RX Wake Delta (R#{prev_reports[0]['id']} -> R#{cur_id}, since-boot counters): "
+                        f"+{dtot:,} total (+{du:,} unicast [{upct}%], +{db_cnt:,} broadcast, +{dm:,} multicast)]"
+                    )
             lines.append(f"\n[Config Diff R#{prev_reports[0]['id']} -> R#{cur_id}]")
             lines.extend(_diff_config_snapshots(prev_reports[0].get("config_snapshot") or {}, report.get("config_snapshot") or {}))
 
@@ -935,10 +1002,19 @@ def execute_tool(
         dev_key = agent_brain.normalize_device_key(report.get("device_info", ""))
         cmd = str(args.get("command") or "").strip()
         filter_rx = args.get("filter_regex")
-        if re.sub(r"\s+", " ", cmd.lower()) == "dumpsys wifi multicast":
+        norm_cmd_lower = re.sub(r"\s+", " ", cmd.lower())
+        is_wifi_mcast_query = (
+            norm_cmd_lower == "dumpsys wifi multicast"
+            or (norm_cmd_lower == "dumpsys wifi" and filter_rx and "multicast" in str(filter_rx).lower())
+        )
+        if norm_cmd_lower == "dumpsys wifi multicast":
             cmd = "dumpsys wifi"
-            if not filter_rx:
-                filter_rx = "Multicast|multicast|mMulticastEnabled|Lock"
+        if is_wifi_mcast_query:
+            filter_rx = (
+                "mInIdleMode|mStaFrequency|Dump of WifiMulticastLockManager|mMulticastEnabled|"
+                "mMulticastDisabled|Active lock owners|Inactive lock owners|Multicaster\\{|"
+                "Multicast Locks held|lockTag="
+            )
         try:
             res = adb_service.run_inspect(
                 cmd,
@@ -951,8 +1027,10 @@ def execute_tool(
             return f"ADB inspect rejected: {ve}"
         if not res.get("success"):
             return f"ADB inspect failed: {res.get('error') or res.get('stderr') or 'Unknown error'}"
-        hdr = f"[ADB Inspect ({res['serial']}): `{res['command']}` | {len(res['lines'])}/{res['total_matched_lines']} lines]"
-        body = "\n".join(res.get("lines") or []) or "(empty output)"
+        raw_lines = res.get("lines") or []
+        hdr = f"[ADB Inspect ({res['serial']}): `{res['command']}` | {len(raw_lines)}/{res['total_matched_lines']} lines]"
+        structured = _summarize_live_wifi_multicast(raw_lines) if is_wifi_mcast_query else None
+        body = structured or ("\n".join(raw_lines) or "(empty output)")
         return _cap_output(f"{hdr}\n{body}", limit=3800)
 
     elif tool_id == "adb_execute":

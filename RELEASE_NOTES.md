@@ -4,6 +4,20 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.44 - 2026-12-11
+
+### Improvements & Fixes
+- **WLAN RX Wake Delta & Packet-Source Decoder ([parser.py](parser.py), [telemetry_service.py](telemetry_service.py), [agent_tools.py](agent_tools.py)):**
+  - Labeled `dumpsys wifi` RX wake counters explicitly as `(since-boot cumulative)` and added an in-log kernel driver wake delta + generic Ethernet/IPv4/TCP/UDP packet-source decoder (detecting mDNS, SSDP, NetBIOS, IoT UDP broadcasts, and persistent LAN TCP keepalives such as Wireless ADB).
+  - Added inter-report `Wlan Wake Reasons` delta calculation and proper `custom` time-window support in `compare_with_previous_reports`.
+- **Accurate Live Multicast Lock Parsing & Safety Guards ([agent_tools.py](agent_tools.py), [agent_service.py](agent_service.py), [adb_service.py](adb_service.py), [parser.py](parser.py)):**
+  - Separated `CURRENTLY ACTIVE Multicast Locks` (`Active lock owners` / `Multicaster{...}`) from the historical ring-buffer log (`lockTag=... durationMs=...`) in `dumpsys wifi` output so released locks are never reported as active.
+  - Added a per-command `adb_inspect` cap (max 2 calls per command per turn) to stop `filter_regex` retry loops, and blocked `am force-stop` on `com.google.android.gms` / core system packages in both `adb_service.py` and `sanitize_ai_output`.
+- **Simplified Agent Investigate UX ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Consolidated the primary quick-action strip onto a single **Investigate** CTA (displaying a `+ ADB` badge when Live ADB is connected) and moved **Check Live Device (ADB)** into the `⋯` overflow menu.
+- **Codebase-Wide Generalization ([agent_brain.py](agent_brain.py), [parser.py](parser.py), [llm_manager.py](llm_manager.py), [agent_service.py](agent_service.py), frontend components):**
+  - Replaced device-, vendor-, and environment-specific strings/fallbacks (hardcoded Pixel/Deco/Broadcom/LAN IP placeholders) with generic Android telemetry patterns and heuristics.
+
 ## Version 2.0.43 - 2026-12-10
 
 ### Improvements & Fixes

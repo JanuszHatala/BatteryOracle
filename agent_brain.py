@@ -193,9 +193,9 @@ def upsert_memory(
     eff_pinned = pinned
     if from_llm:
         if clean_cat == "user_preference" and (
-            re.search(r"\b\d+(?:\.\d+)?%/hr\b", clean_summary)
-            or "dhdpcie_host_wake" in clean_summary.lower()
-            or clean_entity.lower().startswith("wifi:multicast")
+            re.search(r"\b\d+(?:\.\d+)?\s*(?:%/hr|mah)\b", clean_summary, re.I)
+            or re.search(r"\b[a-z0-9_]+_wake(?:up|lock)?\b", clean_summary, re.I)
+            or clean_entity.lower().startswith(("wifi:", "radio:", "network:", "kernel:"))
         ):
             clean_cat = "environment_fact"
             eff_pinned = False
@@ -210,7 +210,10 @@ def upsert_memory(
             return {w for w in re.findall(r"[a-z0-9_]+", (txt or "").lower()) if len(w) >= 4}
 
         new_words = _word_set(clean_summary)
-        shared_domain_anchors = {"dhdpcie_host_wake", "multicast", "broadcast", "wifi", "tp_link_deco", "deco"}
+        shared_domain_anchors = {
+            "multicast", "broadcast", "unicast", "wifi", "wlan",
+            "router", "dtim", "beacon", "roaming", "modem", "cellular", "doze", "wakelock", "wakeups",
+        }
         existing_rows = db.list_agent_memory(device_key=device_key, category="environment_fact", status="active")
         for ex in existing_rows:
             if ex.get("pinned"):
@@ -220,11 +223,12 @@ def upsert_memory(
             jaccard = (len(new_words & ex_words) / len(union)) if union else 0.0
             same_rep = bool(report_id and ex.get("last_seen_report_id") == report_id)
             shared_anchors = new_words & ex_words & shared_domain_anchors
+            shared_wake_tokens = {w for w in (new_words & ex_words) if w.endswith(("_wake", "_wakeup"))}
             if (
                 jaccard >= 0.50
                 or (same_rep and jaccard >= 0.28)
                 or len(shared_anchors) >= 2
-                or ("dhdpcie_host_wake" in shared_anchors)
+                or bool(shared_wake_tokens)
             ):
                 clean_entity = ex["entity_key"]
                 break

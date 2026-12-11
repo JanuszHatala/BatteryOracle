@@ -269,7 +269,7 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
                     setCustomProtectPkg(e.target.value);
                     if (e.target.value) setSelectedProtectPkg('');
                   }}
-                  placeholder="Or package name (e.g. app.alextran.immich)"
+                  placeholder="Or package name (e.g. com.example.app)"
                   className="text-xs h-8"
                 />
               </div>

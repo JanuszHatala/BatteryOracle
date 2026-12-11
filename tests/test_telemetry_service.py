@@ -483,6 +483,65 @@ def test_config_safety_alerts_and_full_router_dtim_in_digest():
     assert "Unspecified" in minimal_ctx
 
 
+def test_format_forensics_labels_since_boot_emits_dhd_delta_and_guards_gms_multicast():
+    rollup_summary = {
+        "has_rollups": True,
+        "coverage_pct": 100.0,
+        "cpu_awake_minutes": 100.0,
+        "cpu_awake_pct": 25.0,
+        "cpu_awake_screen_off_pct": 24.0,
+        "screen_on_minutes": 2.0,
+        "wifi_wakeups": 500,
+        "wifi_wakeups_per_hr": 62.5,
+        "suspend_aborts": 10,
+        "cell_high_tx_count": 5,
+        "cellular_off_pct": 0.0,
+        "cellular_off_minutes": 0.0,
+        "wifi_on_pct": 100.0,
+        "wifi_connected_pct": 100.0,
+        "wifi_off_pct": 0.0,
+        "wifi_multicast_pct": 35.0,
+        "wifi_multicast_minutes": 120.0,
+    }
+    structured = {
+        "wifi_multicast_forensics": {
+            "locks_held": [
+                {"package": "com.google.android.gms", "friendly": "Google Play Services", "tag": "MdnsServiceBrowserImpl"}
+            ],
+            "wlan_wake_reasons": {
+                "total_rx_data_wake": 400000,
+                "rx_unicast": 160000,
+                "rx_multicast": 10000,
+                "rx_broadcast": 230000,
+                "broadcast_multicast_pct": 60.0,
+            },
+            "dhd_rx_wake_delta": {
+                "delta_total": 1000,
+                "delta_unicast": 995,
+                "delta_broadcast": 4,
+                "delta_multicast": 1,
+                "delta_unicast_pct": 99.5,
+                "top_wake_packets": [
+                    {
+                        "proto": "TCP",
+                        "src_ip": "192.168.1.50",
+                        "dst_port": 41295,
+                        "count": 300,
+                        "service_hint": "persistent LAN TCP keepalive (e.g. Wireless ADB / local dev daemon)",
+                    }
+                ],
+            },
+        }
+    }
+    txt = telemetry_service._format_forensics_for_llm(structured, rollup_summary, {})
+    assert "(since-boot cumulative, dumpsys wifi)" in txt
+    assert "Recent WLAN RX Wake Delta (kernel driver log): +1,000 wakes (+995 unicast [99.5%]" in txt
+    assert "TCP 192.168.1.50->:41295 (300x [persistent LAN TCP keepalive" in txt
+    assert "NEVER force-stop or AppOps-restrict com.google.android.gms" in txt
+    assert "adb shell am force-stop <package>" not in txt
+
+
+
 
 
 

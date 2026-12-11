@@ -619,3 +619,9 @@ def test_adb_hybrid_host_bridge_and_local_fallback_and_config_api(isolated_env, 
     adb_service.clear_adb_logs()
 
 
+def test_validate_adb_command_blocks_gms_force_stop():
+    with pytest.raises(ValueError, match="Blocked: force-stopping core system/GMS"):
+        adb_service.validate_shell_command("am force-stop com.google.android.gms", mode="execute")
+
+
+

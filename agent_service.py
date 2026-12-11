@@ -202,7 +202,7 @@ RULES:
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
    - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
    - When `⚠️ DATA INTEGRITY WARNING` appears in the Executive Digest (indicating `Statistics since last charge` reset after the audited window or under-accounts the drop), treat **Battery History Window Forensics** (CPU awake %, in-window kernel wake reasons & suspend aborts, cellular high-TX, coulomb drop, in-window app events, active Wi-Fi multicast lock holders, and 24h `Wifi []` attribution) as primary ground truth and NEVER claim a kernel wakeup disappeared based on a post-reset summary table.
-   - COUNTER & HARDWARE ACCURACY: Never conflate `Full-Window Awake` with `Screen-Off Awake ONLY`, never conflate `In-Window Top Kernel Wake Reasons` with `Cumulative Cycle Top 6 Wakeup Reasons`, and never interpret `Cellular Radio OFF: 0.0%` as zero cellular usage (0.0% OFF means Cellular Radio was ON 100% of the window). Never infer the phone's SoC vendor from a router specification (e.g. never call a Google Pixel / Tensor device a "Qualcomm SoC"). When recommending Guest/isolated SSID separation for multicast noise, isolate noisy **IoT devices** on the Guest network rather than moving the user's phone there.
+   - COUNTER & HARDWARE ACCURACY: Never conflate `Full-Window Awake` with `Screen-Off Awake ONLY`, never conflate `In-Window Top Kernel Wake Reasons` with `Cumulative Cycle Top 6 Wakeup Reasons`, and never interpret `Cellular Radio OFF: 0.0%` as zero cellular usage (0.0% OFF means Cellular Radio was ON 100% of the window). Never infer the phone's SoC or Wi-Fi chipset vendor from a router specification. When recommending Guest/isolated SSID separation for multicast noise, isolate noisy **IoT devices** on the Guest network rather than moving the user's phone there.
    - STANDBY RATE CALIBRATION: Never describe >= 1.5%/hr overnight screen-off drain as "normal" on modern Android devices. Reference bands: < 0.8%/hr = optimal, 0.8-1.3%/hr = typical dual-radio baseline, >= 1.5%/hr = elevated standby leak requiring investigation (e.g. stuck Wi-Fi multicast lock, cellular hunting, or runaway wakelocks). Always compare `wifi_multicast_pct` across nights when Wi-Fi wake rates shift dramatically, and when `wifi_on_pct >= 99%` state "for the entire window" (not "part of the window").
 7. ACTIONABILITY & WEB SEARCH:
    - Give exact, unambiguous Settings UI paths tailored to the detected device OEM and Android OS version (never merge unrelated menus).
@@ -1082,6 +1082,7 @@ def _run_agent_loop_stream(
     qa_rounds = len(qa_history)
     called_tool_sigs: set = set()
     max_compare_by_scope: Dict[str, int] = {}
+    adb_cmd_counts: Dict[str, int] = {}
     synthesis_retried = False
     retried_missing_tools = False
     empty_reply_retries = 0
@@ -1238,11 +1239,14 @@ def _run_agent_loop_stream(
                 continue
 
             # Deterministic per-turn duplicate tool-call guard (prevents flash-lite redundant loops)
+            is_dup_adb_cmd = False
+            norm_adb_cmd = ""
             if t_name == "adb_inspect":
-                norm_cmd = re.sub(r"\s+", " ", str(t_args.get("command") or "").strip().lower())
+                norm_adb_cmd = re.sub(r"\s+", " ", str(t_args.get("command") or "").strip().lower())
                 norm_rx = str(t_args.get("filter_regex") or "").strip()
                 norm_ser = str(t_args.get("serial") or "").strip()
-                sig = f"adb_inspect:{norm_cmd}|{norm_rx}|{norm_ser}"
+                sig = f"adb_inspect:{norm_adb_cmd}|{norm_rx}|{norm_ser}"
+                is_dup_adb_cmd = adb_cmd_counts.get(norm_adb_cmd, 0) >= 2
             else:
                 try:
                     sig = f"{t_name}:{json.dumps(t_args, sort_keys=True, default=str)}"
@@ -1254,7 +1258,7 @@ def _run_agent_loop_stream(
                 t_name == "compare_with_previous_reports"
                 and cmp_cnt <= max_compare_by_scope.get(cmp_scope, 0)
             )
-            if sig in called_tool_sigs or is_dup_compare:
+            if sig in called_tool_sigs or is_dup_compare or is_dup_adb_cmd:
                 consecutive_dedups += 1
                 if consecutive_dedups >= 2:
                     dedup_out = (
@@ -1309,6 +1313,8 @@ def _run_agent_loop_stream(
             out = agent_tools.execute_tool(t_name, t_args, report, scope=scope, custom_start=custom_start, custom_end=custom_end)
             consecutive_dedups = 0
             called_tool_sigs.add(sig)
+            if t_name == "adb_inspect" and norm_adb_cmd:
+                adb_cmd_counts[norm_adb_cmd] = adb_cmd_counts.get(norm_adb_cmd, 0) + 1
             if t_name == "compare_with_previous_reports":
                 max_compare_by_scope[cmp_scope] = max(max_compare_by_scope.get(cmp_scope, 0), cmp_cnt)
             trace.append({

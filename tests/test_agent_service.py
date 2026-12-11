@@ -1216,6 +1216,129 @@ def test_consecutive_dedups_force_immediate_reply_without_looping(monkeypatch):
     assert "Tuya Smart holds localWifi multicast lock." in msg_events[0]["message"]["content"]
 
 
+def test_adb_inspect_per_command_cap_and_multicast_active_vs_history(monkeypatch):
+    """3rd dumpsys wifi with tweaked filter_regex hits dedup, and WifiMulticastLockManager separates active vs historical."""
+    import adb_service
+    import agent_tools
+
+    report_id = _seed_report()
+    db.set_setting("agent_tool_policies", json.dumps({"adb_inspect": "auto"}))
+
+    sample_wifi_lines = [
+        "mInIdleMode false",
+        "mStaFrequency: 5220",
+        "mMulticastEnabled 2887",
+        "Active lock owners: {10167=2}",
+        "2026-12-10T21:13:46 - uid=10422, lockTag=multicast.test, packageName=com.xiaomi.smarthome, durationMs=655",
+    ]
+    monkeypatch.setattr(
+        adb_service,
+        "run_inspect",
+        lambda *a, **kw: {
+            "success": True,
+            "serial": "192.168.1.100:41295",
+            "command": "dumpsys wifi",
+            "lines": sample_wifi_lines,
+            "total_matched_lines": len(sample_wifi_lines),
+        },
+    )
+
+    rep = db.get_report_by_id(report_id)
+    out = agent_tools.execute_tool("adb_inspect", {"command": "dumpsys wifi", "filter_regex": "Multicast"}, rep)
+    assert "CURRENTLY ACTIVE Multicast Locks:" in out
+    assert "NONE (no app currently holds an active WifiManager.MulticastLock)" in out
+    assert "Historical Multicast Lock Log (ALREADY RELEASED - NOT currently active):" in out
+
+    # Now verify 3rd dumpsys wifi with tweaked filter_regex is blocked by per-command cap (max 2)
+    exec_calls = []
+    monkeypatch.setattr(
+        agent_tools,
+        "execute_tool",
+        lambda t_name, t_args, *a, **kw: (exec_calls.append(t_args) or "ok"),
+    )
+    responses = [
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi", "filter_regex": "Multicast"}, "thought": "1"}),
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi", "filter_regex": "Multicast|lock"}, "thought": "2"}),
+        json.dumps({"action": "tool_call", "tool": "adb_inspect", "args": {"command": "dumpsys wifi", "filter_regex": "Multicast|lock|uid"}, "thought": "3"}),
+        json.dumps({"action": "reply_user", "thought": "Done", "message_markdown": "Checked live Wi-Fi."}),
+    ]
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *a, **kw: responses.pop(0))
+    events = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=report_id,
+                scope="night",
+                action_preset="live_adb_probe",
+            )
+        )
+    )
+    assert len(exec_calls) == 2
+    sess = db.get_active_device_agent_session("Google Blazer")
+    dedup_results = [t for t in (sess.get("trace") or []) if t.get("type") == "tool_result" and t.get("dedup")]
+    assert len(dedup_results) == 1
+
+
+def test_compare_with_previous_reports_custom_scope_and_wlan_delta():
+    from datetime import datetime, timedelta
+    import agent_tools
+
+    now = datetime(2026, 12, 10, 20, 0, 0)
+    df = pd.DataFrame({
+        "Time": [now, now + timedelta(hours=2), now + timedelta(hours=10)],
+        "Level": [90, 88, 78],
+        "Screen": ["on", "off", "off"],
+    })
+    r1 = db.save_report(
+        file_hash="cmp_wlan_r1",
+        filename="r1.zip",
+        custom_name="R1",
+        description="",
+        timestamp_str="2026-12-10 06:00",
+        device_info="Google Blazer | Build: TEST | Capacity: 4822 mAh",
+        summary_text="",
+        chart_df=pd.DataFrame(),
+        history_df=df,
+        initial_analysis="Init",
+        reasoning_trace="Trace",
+        structured_telemetry={
+            "wifi_multicast_forensics": {
+                "wlan_wake_reasons": {"rx_unicast": 1000, "rx_multicast": 50, "rx_broadcast": 100}
+            }
+        },
+    )
+    r2 = db.save_report(
+        file_hash="cmp_wlan_r2",
+        filename="r2.zip",
+        custom_name="R2",
+        description="",
+        timestamp_str="2026-12-11 06:00",
+        device_info="Google Blazer | Build: TEST | Capacity: 4822 mAh",
+        summary_text="",
+        chart_df=pd.DataFrame(),
+        history_df=df,
+        initial_analysis="Init",
+        reasoning_trace="Trace",
+        structured_telemetry={
+            "wifi_multicast_forensics": {
+                "wlan_wake_reasons": {"rx_unicast": 2000, "rx_multicast": 51, "rx_broadcast": 102}
+            }
+        },
+    )
+    out = agent_tools.execute_tool(
+        "compare_with_previous_reports",
+        {"count": 2, "scope": "custom"},
+        db.get_report_by_id(r2),
+        scope="custom",
+        custom_start="20:00",
+        custom_end="06:00",
+    )
+    assert "(custom 20:00-06:00)" in out
+    assert f"Inter-Report WLAN RX Wake Delta (R#{r1} -> R#{r2}" in out
+    assert "+1,003 total (+1,000 unicast [99.7%], +2 broadcast, +1 multicast)" in out
+
+
+
 
 
 

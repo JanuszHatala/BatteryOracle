@@ -537,5 +537,63 @@ Per-PID Stats:
     assert summary["cell_off_and_wifi_on_pct"] == 0.0
 
 
+def test_dhd_rx_wake_delta_and_ipv4_packet_decoder(tmp_path):
+    """extract_batterystats_extras computes dhd rxwake deltas and decodes IPv4 TCP keepalive & UDP broadcast sources."""
+    # Construct 3 TCP zero-ACK keepalive frames from 192.168.1.50 -> 192.168.1.100:41295 (total_len=40=0x0028, proto=6, flags=0x10)
+    tcp_sample = (
+        "0000: de 4e e1 d1 81 7d 0e a0 6d 2b ed 4d 08 00 45 00 :\n"
+        "  0010: 00 28 c2 5d 00 00 40 06 32 5f c0 a8 01 32 c0 a8 :\n"
+        "  0020: 01 64 e5 cf a1 4f 89 68 98 b0 0e a6 be c3 50 10 :\n"
+        "  0030: 08 00 ab 1e 00 00 00 00 00 00 00 00 :\n"
+    )
+    # Plus 1 UDP broadcast frame 192.168.1.114 -> 255.255.255.255:6667 (0x1a0b)
+    udp_sample = (
+        "0000: ff ff ff ff ff ff c4 82 e1 82 41 32 08 00 45 00 :\n"
+        "  0010: 00 47 00 00 40 00 40 11 89 b4 c0 a8 01 72 ff ff :\n"
+        "  0020: ff ff e9 55 1a 0b 00 33 c4 0b 00 00 55 aa 00 00 :\n"
+        "  0030: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 :\n"
+    )
+    bug_txt = (
+        "------ KERNEL LOG ------\n"
+        + tcp_sample + "unicast 1000 muticast 50 broadcast 200 icmp 0\n"
+        + tcp_sample + "unicast 1010 muticast 50 broadcast 200 icmp 0\n"
+        + tcp_sample + "unicast 1020 muticast 50 broadcast 200 icmp 0\n"
+        + udp_sample + "unicast 1025 muticast 50 broadcast 201 icmp 0\n"
+        "------ DUMP OF SERVICE batterystats ------\n"
+        "Statistics since last charge:\n"
+        "  Time on battery: 1h 0m 0s 0ms\n"
+        "------ DUMP OF SERVICE wifi: ------\n"
+        "Wlan Wake Reasons: totalRxDataWake 1276 rxUnicast 1025 rxMulticast 50 rxBroadcast 201\n"
+    )
+    p = tmp_path / "dhd_bugreport.txt"
+    p.write_text(bug_txt, encoding="utf-8")
+
+    extras = parser.extract_batterystats_extras(str(p))
+    mc = extras["wifi_multicast_forensics"]
+    delta = mc["dhd_rx_wake_delta"]
+    assert delta["sample_count"] == 4
+    assert delta["delta_unicast"] == 25
+    assert delta["delta_broadcast"] == 1
+    assert delta["delta_multicast"] == 0
+    assert delta["delta_total"] == 26
+    assert delta["delta_unicast_pct"] == 96.2
+    top_pkts = delta["top_wake_packets"]
+    assert top_pkts[0]["proto"] == "TCP"
+    assert top_pkts[0]["src_ip"] == "192.168.1.50"
+    assert top_pkts[0]["dst_port"] == 41295
+    assert top_pkts[0]["zero_ack_count"] == 3
+    assert "TCP keepalive" in top_pkts[0]["service_hint"]
+    assert any(pk["proto"] == "UDP" and pk["dst_port"] == 6667 and pk.get("service_hint") == "IoT-UDP-broadcast" for pk in top_pkts)
+
+
+def test_parse_device_inventory_unknown_fallback_and_gms_force_stop_guard():
+    parsed = parser.parse_device_inventory("=== DEVICE_HEADER ===\nbuild_id=TEST\n")
+    assert parsed["device_model"] == "Unknown Android Device"
+
+    sanitized = parser.sanitize_ai_output("```bash\nadb shell am force-stop com.google.android.gms\n```")
+    assert "# BLOCKED (unsafe on Google Play Services - force-stopping breaks FCM push & restarts immediately)" in sanitized
+
+
+
 
 

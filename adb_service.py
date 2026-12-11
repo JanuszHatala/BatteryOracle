@@ -863,6 +863,10 @@ def validate_shell_command(
             pkg = tokens[2]
             if not _PKG_RE.match(pkg):
                 raise ValueError(f"Invalid package name: {pkg}")
+            if pkg.lower() in (PROTECTED_GMS_PKG, "android", "com.android.systemui"):
+                raise ValueError(
+                    "Blocked: force-stopping core system/GMS packages disrupts push delivery and immediately restarts."
+                )
             return tokens
 
         if cmd == "cmd" and len(tokens) == 6 and tokens[1] == "appops" and tokens[2] == "set":

@@ -468,6 +468,7 @@ def _build_window_forensics_dict(
         "wifi_total_attributed_events": wifi_total if wifi_total > 0 else None,
         "wifi_multicast_locks_held": (mc_for.get("locks_held") or [])[:8],
         "wlan_rx_wake_reasons": mc_for.get("wlan_wake_reasons") or None,
+        "dhd_rx_wake_delta": mc_for.get("dhd_rx_wake_delta") or None,
         "stats_reset_detected": bool(stats_coverage.get("stats_reset_detected")),
         "in_window_bursts": (rollup_summary.get("in_window_bursts") or [])[:3],
     }
@@ -660,18 +661,39 @@ def _format_forensics_for_llm(
             for lh in locks_held[:6]
         )
         out.append(f"• Active Wi-Fi Multicast Lock Holders (dumpsys wifi): {holders_str}")
-        if (rollup_summary.get("wifi_multicast_pct") or 0.0) >= 25.0:
+        non_gms_holders = [lh for lh in locks_held if lh.get("package") != "com.google.android.gms"]
+        if non_gms_holders and (rollup_summary.get("wifi_multicast_pct") or 0.0) >= 25.0:
             out.append(
                 "  (Note: If a multicast lock holder is already restricted in AppOps, RUN_IN_BACKGROUND ignore does not release an already-held WifiManager.MulticastLock; recommend force-stopping the app via Settings or 'adb shell am force-stop <package>' to release the lock, disabling in-app LAN discovery/autostart, or removing the app if unused.)"
+            )
+        elif not non_gms_holders:
+            out.append(
+                "  (Note: Active multicast lock is held by Google Play Services for mDNS/Cast/Nearby discovery - NEVER force-stop or AppOps-restrict com.google.android.gms.)"
             )
     wlan_rx = mc_for.get("wlan_wake_reasons") or {}
     if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
         out.append(
-            f"• WLAN RX Wake Breakdown (dumpsys wifi): {wlan_rx['total_rx_data_wake']:,} total "
+            f"• WLAN RX Wake Breakdown (since-boot cumulative, dumpsys wifi): {wlan_rx['total_rx_data_wake']:,} total "
             f"({wlan_rx.get('broadcast_multicast_pct', 0.0)}% broadcast/multicast: "
             f"{wlan_rx.get('rx_broadcast', 0):,} broadcast, {wlan_rx.get('rx_multicast', 0):,} multicast, "
             f"{wlan_rx.get('rx_unicast', 0):,} unicast)"
         )
+    dhd_delta = mc_for.get("dhd_rx_wake_delta") or {}
+    if (dhd_delta.get("delta_total") or 0) > 0 or (dhd_delta.get("top_wake_packets") or []):
+        delta_line = (
+            f"• Recent WLAN RX Wake Delta (kernel driver log): +{dhd_delta.get('delta_total', 0):,} wakes "
+            f"(+{dhd_delta.get('delta_unicast', 0):,} unicast [{dhd_delta.get('delta_unicast_pct', 0.0)}%], "
+            f"+{dhd_delta.get('delta_broadcast', 0):,} broadcast, +{dhd_delta.get('delta_multicast', 0):,} multicast)"
+        )
+        top_pkts = dhd_delta.get("top_wake_packets") or []
+        if top_pkts:
+            pkt_strs = []
+            for p in top_pkts[:3]:
+                port_s = f":{p['dst_port']}" if p.get("dst_port") is not None else ""
+                hint_s = f" [{p['service_hint']}]" if p.get("service_hint") else ""
+                pkt_strs.append(f"{p['proto']} {p['src_ip']}->{port_s} ({p['count']}x{hint_s})")
+            delta_line += " | Top wake packet sources: " + "; ".join(pkt_strs)
+        out.append(delta_line)
 
     return "\n".join(out)
 

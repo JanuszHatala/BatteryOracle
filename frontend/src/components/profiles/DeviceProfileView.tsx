@@ -623,7 +623,7 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
                 <Input
                   value={uploadLabel}
                   onChange={(e) => setUploadLabel(e.target.value)}
-                  placeholder="e.g. Pixel 9 Pro - After 5G & AOD Tweak"
+                  placeholder="e.g. Daily Driver - After 5G & AOD Tweak"
                   className="text-xs"
                 />
               </div>

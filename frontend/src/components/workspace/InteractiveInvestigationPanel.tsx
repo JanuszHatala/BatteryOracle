@@ -1928,14 +1928,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const latestScopeArtifact = agentScopeArtifacts[0] || scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
-  const { hasInvestigatedFocus, hasProbedAdbFocus, hasFocusFindings } = React.useMemo(() => {
+  const { hasInvestigatedFocus, hasFocusFindings } = React.useMemo(() => {
     let curRid: number | undefined = undefined;
     let curScope: string | undefined = undefined;
     let investigated = hasAgentForScope;
-    let probedAdb = false;
     let hasFindings = hasAgentForScope;
     let lastUserWasInvestigate = false;
-    let lastUserWasAdbProbe = false;
 
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
@@ -1943,7 +1941,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         curRid = m.report_id ?? curRid;
         curScope = m.scope ?? curScope;
         lastUserWasInvestigate = false;
-        lastUserWasAdbProbe = false;
         continue;
       }
 
@@ -1956,10 +1953,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           preset === 'investigate' ||
           content.startsWith('Investigate:') ||
           content.startsWith('Run a live interactive forensic investigation');
-        lastUserWasAdbProbe =
-          preset === 'live_adb_probe' ||
-          content.startsWith('Live ADB Probe') ||
-          content.startsWith('Live ADB probe requested:');
         continue;
       }
 
@@ -1975,20 +1968,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           if (m.type === 'artifact' || lastUserWasInvestigate) {
             investigated = true;
           }
-          const hasAdbStep = (m.steps || []).some(
-            (st: any) => st?.tool === 'adb_inspect' || st?.tool === 'adb_execute'
-          );
-          if (lastUserWasAdbProbe || hasAdbStep) {
-            probedAdb = true;
-          }
         }
         lastUserWasInvestigate = false;
-        lastUserWasAdbProbe = false;
       }
     }
     return {
       hasInvestigatedFocus: investigated,
-      hasProbedAdbFocus: probedAdb,
       hasFocusFindings: hasFindings,
     };
   }, [messages, reportId, scope, hasAgentForScope]);
@@ -2556,16 +2541,22 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <Button variant="primary" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
+              title={
+                (adbStatus?.devices || []).some((d) => d.state === 'device')
+                  ? 'Run deep investigation: compare past bugreports, inspect raw dumpsys, and automatically check Live ADB state'
+                  : 'Run deep investigation: compare past bugreports and inspect raw dumpsys'
+              }
+            >
               <Sparkles className="w-3.5 h-3.5 mr-1.5" />
               Investigate Focus
+              {(adbStatus?.devices || []).some((d) => d.state === 'device') && (
+                <span className="ml-1.5 px-1 py-0.2 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-semibold">+ ADB</span>
+              )}
             </Button>
-            {(adbStatus?.devices || []).some((d) => d.state === 'device') && (
-              <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'live_adb_probe' })}>
-                <Usb className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
-                Live ADB Probe
-              </Button>
-            )}
             <Button variant="outline" size="sm" onClick={() => handleAdvisorAction({ actionPreset: 'propose_experiment' })}>
               <FlaskConical className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
               Propose Experiment
@@ -3657,7 +3648,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                             maxLength={15}
                             value={adbHostIp}
                             onChange={(e) => handleAdbFieldChange(e.target.value, 'host')}
-                            placeholder="e.g. 192.168.2.124 (or paste IP:Port)"
+                            placeholder="e.g. 192.168.1.50 (or paste IP:Port)"
                             className="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
                           />
                         </div>
@@ -4021,10 +4012,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       type="button"
                       onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'live_adb_probe' }); }}
                       disabled={status === 'running'}
+                      title="Live-only check on the connected phone (Wi-Fi, Doze, AppOps) to verify manual tweaks without re-running full triage"
                       className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
                     >
                       <Usb className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Live ADB Probe</span>
+                      <span>Check Live Device (ADB)</span>
                     </button>
                   )}
                   <button
@@ -4057,12 +4049,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         }
 
         const showQuickInvestigate = !hasAgentForScope && !hasInvestigatedFocus;
-        const showQuickAdbProbe = !hasAgentForScope && adbConnected && !hasProbedAdbFocus;
         const showQuickSaveAgentReport = !hasAgentForScope && hasFocusFindings;
 
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
-            {sessionId && status !== 'running' && (showQuickInvestigate || showQuickAdbProbe || showQuickSaveAgentReport) && (
+            {sessionId && status !== 'running' && (showQuickInvestigate || showQuickSaveAgentReport) && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
                 <span
                   className="truncate"
@@ -4076,7 +4067,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     <button
                       type="button"
                       onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
-                      title="Run deep chat triage: compare past bugreports, inspect raw dumpsys, and summarize findings here"
+                      title={
+                        adbConnected
+                          ? 'Run deep investigation: compare past bugreports, inspect raw dumpsys, and automatically check Live ADB state'
+                          : 'Run deep chat triage: compare past bugreports, inspect raw dumpsys, and summarize findings here'
+                      }
                       className={`px-2 py-1 rounded-md font-medium inline-flex items-center gap-1 transition cursor-pointer ${
                         showQuickSaveAgentReport
                           ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
@@ -4085,17 +4080,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     >
                       <Sparkles className="w-3 h-3" />
                       <span>Investigate</span>
-                    </button>
-                  )}
-                  {showQuickAdbProbe && (
-                    <button
-                      type="button"
-                      onClick={() => handleAdvisorAction({ actionPreset: 'live_adb_probe' })}
-                      title="Live check: inspect Wi-Fi, Doze & wakelocks on your connected phone right now and compare with this bugreport"
-                      className="px-2 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-medium inline-flex items-center gap-1 transition cursor-pointer"
-                    >
-                      <Usb className="w-3 h-3" />
-                      <span>ADB Probe</span>
+                      {adbConnected && (
+                        <span className="ml-0.5 px-1 py-0 rounded bg-emerald-500/25 text-emerald-200 text-[9px] font-semibold">
+                          + ADB
+                        </span>
+                      )}
                     </button>
                   )}
                   {showQuickSaveAgentReport && (

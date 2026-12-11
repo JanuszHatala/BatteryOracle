@@ -217,5 +217,28 @@ def test_brain_demotes_telemetry_user_preference_and_consolidates_multicast():
     )
     assert m_dup["id"] == m_stat["id"]
 
+    # Also verify non-Broadcom kernel wake sources consolidate generically
+    dev_qcom = "Qualcomm Test Device"
+    m_qcom = agent_brain.upsert_memory(
+        dev_qcom,
+        "environment_fact",
+        "wifi:qrtr_ws:r93",
+        "Report #93 showed 12,400 qrtr_ws wakeups with broadcast noise on router Wi-Fi.",
+        report_id=93,
+        pinned=False,
+        from_llm=True,
+    )
+    m_qcom_dup = agent_brain.upsert_memory(
+        dev_qcom,
+        "environment_fact",
+        "wifi:qrtr_ws:r94",
+        "Report #94 still showed qrtr_ws wakeups from multicast traffic on router Wi-Fi.",
+        report_id=94,
+        pinned=False,
+        from_llm=True,
+    )
+    assert m_qcom_dup["id"] == m_qcom["id"]
+
+
 
 
