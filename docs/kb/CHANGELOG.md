@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.45] - 2026-12-11
+- **ADB Host Placeholder Pattern (`InteractiveInvestigationPanel.tsx`):** Updated Wireless ADB host input placeholder from a concrete IP example to `Phone IP (192.168.x.x or IP:Port)`.
+
 ## [2.0.44] - 2026-12-11
 - **WLAN RX Wake Delta, Packet Decoder & Inter-Report Comparison (`parser.py`, `telemetry_service.py`, `agent_tools.py`):** Added streaming Broadcom/kernel `dhd` RX wake delta + generic Ethernet/IPv4/TCP/UDP header decoder with IANA/RFC heuristics (`_classify_wake_packet_hint`), relabeled `dumpsys wifi` counters as `(since-boot cumulative)`, preserved `custom` scope in `compare_with_previous_reports`, and computed inter-report `Wlan Wake Reasons` deltas.
 - **Live Multicast Parsing, ADB Cap & GMS Force-Stop Guard (`agent_tools.py`, `agent_service.py`, `adb_service.py`, `parser.py`):** Added `_summarize_live_wifi_multicast` separating active `Multicaster{}` locks from historical `lockTag=` ring-buffer entries, capped repeated `adb_inspect` commands at 2 per turn regardless of `filter_regex`, and blocked `am force-stop` on `com.google.android.gms`, `android`, and `com.android.systemui`.

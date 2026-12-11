@@ -4,6 +4,12 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.45 - 2026-12-11
+
+### Improvements & Fixes
+- **UI Polish ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Replaced the concrete example IP in the Wireless ADB host input placeholder with a universal pattern (`Phone IP (192.168.x.x or IP:Port)`).
+
 ## Version 2.0.44 - 2026-12-11
 
 ### Improvements & Fixes

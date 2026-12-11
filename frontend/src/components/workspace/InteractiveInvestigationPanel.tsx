@@ -3648,7 +3648,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                             maxLength={15}
                             value={adbHostIp}
                             onChange={(e) => handleAdbFieldChange(e.target.value, 'host')}
-                            placeholder="e.g. 192.168.1.50 (or paste IP:Port)"
+                            placeholder="Phone IP (192.168.x.x or IP:Port)"
                             className="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-100"
                           />
                         </div>
