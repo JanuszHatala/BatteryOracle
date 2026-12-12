@@ -988,6 +988,8 @@ def test_fresh_scope_tool_verification_guardrail_and_presets(monkeypatch):
     assert "live_adb_probe" in agent_service._ADVISOR_PRESETS
     assert "propose_experiment" in agent_service._ADVISOR_PRESETS
     assert "Do NOT emit `synthesize_report` yet" in agent_service._ADVISOR_PRESETS["investigate"]
+    import inspect
+    assert "recycling older DHCP IPs from Agent Brain memory" in inspect.getsource(agent_service._build_system_prompt)
 
     # Seed two reports for the same device so fresh-scope tool verification applies
     rid1 = _seed_report()

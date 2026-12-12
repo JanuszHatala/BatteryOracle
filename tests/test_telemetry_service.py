@@ -580,6 +580,64 @@ def test_process_bugreport_upload_auto_diagnose_injects_brain_card_and_blocks_pr
     assert "BLOCKED (protected by active pinned monitoring rule)" in res["initial_analysis"]
 
 
+def test_format_forensics_marks_quiet_window_scope_mismatch_for_dhd_delta():
+    rollup_summary = {
+        "has_rollups": True,
+        "coverage_pct": 100.0,
+        "cpu_awake_minutes": 58.0,
+        "cpu_awake_pct": 15.3,
+        "screen_off_cpu_awake_pct": 14.0,
+        "screen_on_minutes": 8.1,
+        "wifi_wakeups_total": 196,
+        "wifi_wakeups_per_hr": 30.9,
+        "suspend_aborts_total": 90,
+        "cell_high_tx_count": 2,
+        "cellular_off_pct": 0.0,
+        "cellular_off_minutes": 0.0,
+        "wifi_on_pct": 100.0,
+        "wifi_connected_pct": 100.0,
+        "wifi_off_pct": 0.0,
+        "wifi_multicast_pct": 2.1,
+        "wifi_multicast_minutes": 8.0,
+    }
+    structured = {
+        "wifi_multicast_forensics": {
+            "locks_held": [],
+            "wlan_wake_reasons": {
+                "total_rx_data_wake": 431538,
+                "rx_unicast": 185394,
+                "rx_multicast": 12979,
+                "rx_broadcast": 233165,
+                "broadcast_multicast_pct": 57.0,
+            },
+            "dhd_rx_wake_delta": {
+                "delta_total": 6105,
+                "delta_unicast": 6100,
+                "delta_broadcast": 5,
+                "delta_multicast": 0,
+                "delta_unicast_pct": 99.9,
+                "top_wake_packets": [
+                    {
+                        "proto": "TCP",
+                        "src_ip": "192.168.2.98",
+                        "dst_port": 38563,
+                        "count": 23,
+                        "service_hint": "persistent LAN TCP keepalive (e.g. Wireless ADB / local dev daemon)",
+                    }
+                ],
+            },
+        }
+    }
+    txt = telemetry_service._format_forensics_for_llm(structured, rollup_summary, {})
+    assert "SCOPE MISMATCH / QUIET WINDOW" in txt
+    assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" not in txt
+    assert "TCP src 192.168.2.98 -> device :38563" in txt
+
+    single_prompt = telemetry_service.llm_manager.DEFAULT_PROMPTS["single_diagnosis"]
+    assert "SCOPE MISMATCH / QUIET WINDOW" in single_prompt
+    assert "netstat" in single_prompt
+
+
 
 
 

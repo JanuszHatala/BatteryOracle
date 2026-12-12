@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.48] - 2026-12-12
+- **Quiet-Window `dhd_rx_wake_delta` Scope Guard (`telemetry_service.py`, `llm_manager.py`):** Prevented wider-capture kernel RX wake deltas from triggering `PRIMARY RECENT WAKE DRIVER IS UNICAST` active-culprit alarms when the focused window itself had quiet Wi-Fi wakeups (`< 50/hr` or `< 15%` of `delta_total`), emitting `SCOPE MISMATCH / QUIET WINDOW` instead so `night`/`custom` One-Shot reports treat the source as dormant in that window.
+- **Read-Only CLI Ban & Current-Report IP/Scope Grounding (`llm_manager.py`, `agent_service.py`):** Added `netstat`, `ss`, `dumpsys`, and `logcat` to the forbidden read-only filler CLI examples in `single_diagnosis`, and instructed the Interactive Agent to cite the current report's decoded LAN source IP/port and exact in-window counts instead of recycling older DHCP IPs from Brain memory or mislabeling 24h counts as "since boot".
+
 ## [2.0.47] - 2026-12-11
 - **Interactive Synthesis Section 4 Guard (`agent_service.py`):** Tightened `synthesize_report` completeness validation to require `heading_count >= 4` and an explicit Action Plan / Trade-Offs section heading (`### 4.`) before accepting a Canvas report, preventing incomplete 3-section reports.
 - **Packet Direction & `screen_off` Charging KPIs (`telemetry_service.py`, `parser.py`):** Formatted decoded wake packets unambiguously as `<proto> src <src_ip> -> device :<dst_port>`, excluded charging intervals from `compute_screen_off_kpis` discharge calculations while exposing `charging_detected` and `cumulative_discharge_pct`, and added the mid-window charging clarifier to `build_compact_summary`.

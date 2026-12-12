@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.48 - 2026-12-12
+
+### Improvements & Fixes
+- **Quiet-Window Wi-Fi Wake Scope Guard ([telemetry_service.py](telemetry_service.py), [llm_manager.py](llm_manager.py)):**
+  - When a focused window (such as `night` or `custom`) had quiet Wi-Fi activity (`< 50` wakes/hr or `< 15%` of the wider kernel `dhd` RX wake delta), reports now receive a `SCOPE MISMATCH / QUIET WINDOW` note instead of blaming daytime Wireless ADB / LAN keepalive traffic as active during the quiet window.
+- **CLI & Agent Grounding Hygiene ([llm_manager.py](llm_manager.py), [agent_service.py](agent_service.py)):**
+  - Excluded read-only diagnostic commands (`netstat`, `ss`, `dumpsys`, `logcat`) from One-Shot fallback CLI blocks.
+  - Instructed the Interactive Agent to cite the current report's decoded LAN source IP/port and exact in-window wakeup counts rather than reusing older DHCP IPs from Brain memory.
+
 ## Version 2.0.47 - 2026-12-11
 
 ### Improvements & Fixes

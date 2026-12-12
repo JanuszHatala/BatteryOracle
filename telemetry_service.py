@@ -668,7 +668,25 @@ def _format_forensics_for_llm(
                 pkt_strs.append(f"{p['proto']} src {p['src_ip']}{port_s} ({p['count']}x{hint_s})")
             delta_line += " | Top wake packet sources: " + "; ".join(pkt_strs)
         out.append(delta_line)
-        if (
+        win_wifi_total = rollup_summary.get("wifi_wakeups_total") if rollup_summary else None
+        win_wifi_rate = rollup_summary.get("wifi_wakeups_per_hr") if rollup_summary else None
+        delta_total = int(dhd_delta.get("delta_total") or 0)
+        window_is_wifi_quiet = (
+            win_wifi_total is not None
+            and win_wifi_rate is not None
+            and (
+                float(win_wifi_rate) < 50.0
+                or (delta_total >= 500 and int(win_wifi_total) < max(250, int(delta_total * 0.15)))
+            )
+        )
+        if window_is_wifi_quiet:
+            out.append(
+                f"  (NOTE - SCOPE MISMATCH / QUIET WINDOW: The kernel driver log delta above spans wider pre-window/capture hours "
+                f"(+{delta_total:,} wakes), whereas THIS active scope recorded only {int(win_wifi_total):,} Wi-Fi wakes "
+                f"({float(win_wifi_rate):.1f}/hr). Do NOT claim the decoded unicast source above was actively waking the device "
+                "during THIS quiet window; treat it as dormant/resolved in this window and advise keeping it dormant.)"
+            )
+        elif (
             (dhd_delta.get("delta_total") or 0) >= 50
             and (dhd_delta.get("delta_unicast_pct") or 0.0) >= 80.0
             and (wlan_rx.get("broadcast_multicast_pct") or 0.0) >= 30.0
