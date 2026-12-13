@@ -228,40 +228,44 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
       </div>
 
       {/* Row 2: Mode Switcher (One-Shot default | Agent) & Version Picker */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
-        <div className="inline-flex items-center rounded-lg bg-slate-900/90 border border-slate-800 p-0.5 text-[11px]">
+      <div className="flex flex-wrap items-end justify-between gap-2 border-b border-slate-800">
+        <div role="tablist" aria-label="Diagnostic report source" className="inline-flex items-center gap-4 text-xs">
           <button
             type="button"
+            role="tab"
+            aria-selected={viewMode === 'one_shot'}
             onClick={() => setViewMode('one_shot')}
             title={`View One-Shot Diagnostic Reports (${oneShotVersions.length})`}
-            className={`px-2.5 py-1 rounded-md font-medium transition inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`pb-2 px-1 -mb-px border-b-2 transition inline-flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'one_shot'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'border-indigo-500 text-indigo-400 font-semibold'
+                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700 font-medium'
             }`}
           >
-            <Sparkles className="w-3 h-3" />
+            <Sparkles className="w-3.5 h-3.5" />
             <span>One-Shot</span>
             {oneShotVersions.length > 0 && (
-              <span className={`text-[10px] px-1 rounded ${viewMode === 'one_shot' ? 'bg-indigo-500/50 text-white' : 'bg-slate-800 text-slate-400'}`}>
+              <span className={`text-[10px] px-1.5 rounded-full ${viewMode === 'one_shot' ? 'bg-indigo-500/15 text-indigo-400' : 'bg-slate-800 text-slate-400'}`}>
                 {oneShotVersions.length}
               </span>
             )}
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={viewMode === 'interactive'}
             onClick={() => setViewMode('interactive')}
             title={`View Interactive Agent Reports (${agentVersions.length})`}
-            className={`px-2.5 py-1 rounded-md font-medium transition inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`pb-2 px-1 -mb-px border-b-2 transition inline-flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'interactive'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'border-emerald-500 text-emerald-400 font-semibold'
+                : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700 font-medium'
             }`}
           >
-            <Bot className="w-3 h-3" />
+            <Bot className="w-3.5 h-3.5" />
             <span>Agent</span>
             {agentVersions.length > 0 && (
-              <span className={`text-[10px] px-1 rounded ${viewMode === 'interactive' ? 'bg-emerald-500/50 text-white' : 'bg-slate-800 text-slate-400'}`}>
+              <span className={`text-[10px] px-1.5 rounded-full ${viewMode === 'interactive' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-400'}`}>
                 {agentVersions.length}
               </span>
             )}
@@ -269,7 +273,7 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
         </div>
 
         {activeVersions.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap pb-2">
             <Select
               size="sm"
               searchable={false}

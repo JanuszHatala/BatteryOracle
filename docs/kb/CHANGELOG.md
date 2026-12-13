@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.50] - 2026-12-13
+- **Diagnostic Mode Underline Tabs (`DiagnosisCard.tsx`):** Replaced the pill-button `One-Shot` / `Agent` switcher with classic bottom-border underline tabs (`role="tablist"`) flush on the Row 2 hairline so they are visually distinct from the `One-Shot` / `Re-Run` action button.
+- **Advisor Chapter Dividers & Subtle Message Timestamps (`InteractiveInvestigationPanel.tsx`):** Differentiated report-change `focus_switch` dividers (indigo gradient chapter divider with report icon) from same-report scope changes (subtle dashed `Scope: ...` divider), and added subtle hover-emphasized `formatTime` timestamps (with full date+seconds tooltips) on user and Agent messages.
+
 ## [2.0.49] - 2026-12-13
 - **Unified Fixed-Height Advisor Status/Action Dock & `ResizeObserver` Scroll Pinning (`InteractiveInvestigationPanel.tsx`):** Moved the active streaming step from inside the scrolling message list into a single-line fixed-height (`min-h-[42px]`) pinned dock above the composer (with full details on hover), added optimistic `hasAgentForScope` state on `completed` SSE events to eliminate the 1-frame `Save Agent Report` flash, and added a `ResizeObserver` on the thread content wrapper so near-bottom auto-scrolling never clips wrapped steps or artifacts.
 - **Authoritative Custom-Window Bounds & Stale Tool Compaction (`agent_service.py`):** Compacted prior `get_scope_telemetry` and `compare_with_previous_reports` tool results in `trace` whenever `(report_id, scope="custom")` bounds change in `update_session_focus` or `send_followup_message_stream`, and injected `ACTIVE CUSTOM WINDOW OVERRIDE` into `_build_system_prompt`.

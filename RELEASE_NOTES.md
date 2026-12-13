@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.50 - 2026-12-13
+
+### Improvements & Fixes
+- **Clearer Report Tabs ([DiagnosisCard.tsx](frontend/src/components/workspace/DiagnosisCard.tsx)):**
+  - Restyled the `One-Shot` and `Agent` mode switchers as classic bottom-border underline tabs so they no longer resemble primary action buttons.
+- **Report Boundary Dividers & Message Timestamps ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Added prominent indigo chapter dividers when switching between bugreports in the continuous Device Advisor thread, lighter dashed dividers for same-report scope changes, and subtle per-message timestamps (with exact date and seconds on hover).
+
 ## Version 2.0.49 - 2026-12-13
 
 ### Improvements & Fixes

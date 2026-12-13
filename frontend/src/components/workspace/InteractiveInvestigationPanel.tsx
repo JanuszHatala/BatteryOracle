@@ -347,7 +347,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 }) => {
   const { showError, confirm, showNotice } = useDialog();
   const { theme } = useTheme();
-  const { formatDateTime } = useTimezone();
+  const { formatDateTime, formatTime } = useTimezone();
   const followupTextareaRef = useRef<HTMLTextAreaElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const liveTurnRef = useRef<HTMLDivElement>(null);
@@ -2302,16 +2302,47 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         <div className="space-y-2.5">
           {messages.map((msg, idx) => {
             if (msg.type === 'focus_switch') {
+              let prevReportId: number | undefined = undefined;
+              for (let j = idx - 1; j >= 0; j--) {
+                const prev = messages[j];
+                if (prev.type === 'focus_switch' && prev.report_id !== undefined) {
+                  prevReportId = prev.report_id;
+                  break;
+                }
+                if (prev.focus_report_id !== undefined) {
+                  prevReportId = prev.focus_report_id;
+                  break;
+                }
+              }
+              const isReportChange = prevReportId === undefined || (msg.report_id !== undefined && msg.report_id !== prevReportId);
+              const focusTitle = `Focused on ${msg.report_name || `Report #${msg.report_id}`} (${SCOPE_LABELS[msg.scope || ''] || msg.scope})${msg.created_at ? ` · ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}` : ''}`;
+
+              if (isReportChange) {
+                return (
+                  <div key={`focus-${idx}`} className="pt-4 pb-1.5 flex items-center gap-2.5">
+                    <div className="flex-1 h-[2px] bg-gradient-to-r from-transparent via-indigo-500/45 to-indigo-500/45" />
+                    <span
+                      title={focusTitle}
+                      className="px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-semibold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <FileText className="w-3 h-3 text-indigo-400 shrink-0" />
+                      <span>{formatReportShortLabel(msg.report_id, msg.report_name)} · {SCOPE_LABELS[msg.scope || ''] || msg.scope}</span>
+                    </span>
+                    <div className="flex-1 h-[2px] bg-gradient-to-l from-transparent via-indigo-500/45 to-indigo-500/45" />
+                  </div>
+                );
+              }
+
               return (
-                <div key={`focus-${idx}`} className="flex items-center gap-2 py-1 text-[10px] text-slate-500">
-                  <div className="flex-1 h-px bg-slate-800" />
+                <div key={`focus-${idx}`} className="py-1 flex items-center gap-2 text-[10px] text-slate-500">
+                  <div className="flex-1 border-t border-dashed border-slate-700/80" />
                   <span
-                    title={`Focused on ${msg.report_name || `Report #${msg.report_id}`} (${SCOPE_LABELS[msg.scope || ''] || msg.scope})`}
-                    className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium"
+                    title={focusTitle}
+                    className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium whitespace-nowrap"
                   >
-                    Focus: {formatReportShortLabel(msg.report_id, msg.report_name)} · {SCOPE_LABELS[msg.scope || ''] || msg.scope}
+                    Scope: {SCOPE_LABELS[msg.scope || ''] || msg.scope}
                   </span>
-                  <div className="flex-1 h-px bg-slate-800" />
+                  <div className="flex-1 border-t border-dashed border-slate-700/80" />
                 </div>
               );
             }
@@ -2341,7 +2372,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                         )}
                         {msg.created_at && (
                           <span
-                            title={`Generated: ${formatDateTime(msg.created_at, { includeYear: true })}`}
+                            title={`Generated: ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}`}
                             className="text-[11px] text-slate-400 whitespace-nowrap shrink-0 inline-flex items-center"
                           >
                             <span className="hidden @[330px]:inline">{formatDateTime(msg.created_at)}</span>
@@ -2489,13 +2520,23 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                  <div
-                    title={displayMsg.isPresetPrompt ? msg.content : undefined}
-                    className="max-w-[85%] rounded-lg bg-indigo-600/25 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100 whitespace-pre-wrap"
-                  >
-                    {displayMsg.label}
-                    {msg.edited && (
-                      <span className="ml-2 text-[10px] text-indigo-300/80 italic">(edited)</span>
+                  <div className="flex flex-col items-end max-w-[85%]">
+                    <div
+                      title={displayMsg.isPresetPrompt ? msg.content : undefined}
+                      className="w-full rounded-lg bg-indigo-600/25 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100 whitespace-pre-wrap"
+                    >
+                      {displayMsg.label}
+                      {msg.edited && (
+                        <span className="ml-2 text-[10px] text-indigo-300/80 italic">(edited)</span>
+                      )}
+                    </div>
+                    {msg.created_at && (
+                      <span
+                        title={`Sent: ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}`}
+                        className="mt-0.5 pr-1 text-[10px] text-slate-500 opacity-60 group-hover:opacity-100 transition tabular-nums select-none"
+                      >
+                        {formatTime(msg.created_at)}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -2515,13 +2556,23 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   }`}
                 >
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-[10px] font-semibold uppercase tracking-wider ${
-                      isSummary ? 'text-emerald-400' : 'text-slate-500'
-                    }`}
-                  >
-                    {isSummary ? 'Thread Summary' : 'Agent'}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-wider ${
+                        isSummary ? 'text-emerald-400' : 'text-slate-500'
+                      }`}
+                    >
+                      {isSummary ? 'Thread Summary' : 'Agent'}
+                    </span>
+                    {msg.created_at && (
+                      <span
+                        title={`Responded: ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}`}
+                        className="text-[10px] text-slate-500 opacity-65 group-hover:opacity-100 transition tabular-nums"
+                      >
+                        · {formatTime(msg.created_at)}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5">
                     {msg.model && (
                       <span
