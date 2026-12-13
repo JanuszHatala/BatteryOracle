@@ -208,3 +208,147 @@ def test_build_opportunity_ledger_cross_joins_config_and_classifies_accurately()
     assert "com.estmob.android.sendanywhere" in formatted
     assert "com.coolkit" in formatted
     assert "Already Fully Restricted" in formatted
+
+
+def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cached_tail():
+    report = {
+        "id": 97,
+        "structured_telemetry": {
+            "apps": [
+                {
+                    "uid": "u0a143",
+                    "package": "com.google.android.GoogleCamera",
+                    "friendly": "Pixel Camera",
+                    "total_mah": 54.8,
+                    "fg_mah": 0.72,
+                    "bg_mah": 53.7,
+                    "fgs_mah": 0.01,
+                    "cached_mah": 0.0,
+                    "screen_off_mah": 51.5,
+                    "screen_off_breakdown": {"cpu": 1.6, "camera": 49.9, "wakelock": 0.002},
+                },
+                {
+                    "uid": "u0a233",
+                    "package": "com.google.android.apps.tachyon",
+                    "friendly": "Google Meet",
+                    "total_mah": 21.3,
+                    "fg_mah": 0.0,
+                    "bg_mah": 0.49,
+                    "fgs_mah": 0.51,
+                    "cached_mah": 20.3,
+                    "screen_off_mah": 20.2,
+                    "screen_off_breakdown": {"cpu": 0.065, "mobile_radio": 20.1, "wakelock": 0.001},
+                },
+                {
+                    "uid": "u0a215",
+                    "package": "com.google.android.apps.maps",
+                    "friendly": "Google Maps",
+                    "total_mah": 16.1,
+                    "fg_mah": 0.0,
+                    "bg_mah": 0.002,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 16.1,
+                    "screen_off_mah": 15.1,
+                    "screen_off_breakdown": {"cpu": 0.098, "mobile_radio": 15.0, "wakelock": 0.002},
+                },
+                {
+                    "uid": "u0a248",
+                    "package": "com.google.android.tts",
+                    "friendly": "Speech Recognition & Synthesis",
+                    "total_mah": 15.6,
+                    "fg_mah": 0.0,
+                    "bg_mah": 8.11,
+                    "fgs_mah": 7.48,
+                    "cached_mah": 0.0,
+                    "screen_off_mah": 14.6,
+                    "screen_off_breakdown": {"cpu": 0.236, "mobile_radio": 14.4},
+                },
+                {
+                    "uid": "u0a439",
+                    "package": "com.estmob.android.sendanywhere",
+                    "friendly": "Send Anywhere",
+                    "total_mah": 5.26,
+                    "fg_mah": 0.0,
+                    "bg_mah": 0.68,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 4.58,
+                    "screen_off_mah": 4.89,
+                    "screen_off_breakdown": {"wakelock": 4.89},
+                },
+                {
+                    "uid": "u0a167",
+                    "package": "com.google.android.gms.ui",
+                    "friendly": "Google Play Services",
+                    "total_mah": 64.7,
+                    "fg_mah": 0.0,
+                    "bg_mah": 47.3,
+                    "fgs_mah": 17.3,
+                    "screen_off_mah": 57.5,
+                    "screen_off_breakdown": {"mobile_radio": 43.1, "gnss": 5.33, "gnss_duration": "7m 12s"},
+                },
+                {
+                    "uid": "u0a408",
+                    "package": "com.tuya.smartlife",
+                    "friendly": "Smart Life",
+                    "total_mah": 12.2,
+                    "fg_mah": 0.76,
+                    "bg_mah": 0.63,
+                    "fgs_mah": 0.0,
+                    "screen_off_mah": 7.18,
+                },
+                {
+                    "uid": "u0a147",
+                    "package": "online.hatala.whereami",
+                    "friendly": "Whereami",
+                    "total_mah": 110.0,
+                    "fg_mah": 35.5,
+                    "bg_mah": 29.8,
+                    "fgs_mah": 21.1,
+                    "screen_off_mah": 45.7,
+                },
+            ],
+            "partial_wakelocks": [
+                {
+                    "package": "com.estmob.android.sendanywhere",
+                    "friendly": "Send Anywhere",
+                    "tag": "*job*r/com.estmob.android.sendanywhere/com.opensignal.sdk.data.task.TickJobService",
+                    "duration_str": "22m 19s 927ms",
+                    "count": 5,
+                },
+            ],
+            "wifi_multicast_forensics": {"locks_held": [], "wlan_wake_reasons": {}},
+            "timeline_rollups": {"bucket_minutes": 15, "buckets": []},
+        },
+        "config_snapshot": {
+            "appops": {
+                "run_in_background_ignore": ["com.google.android.GoogleCamera", "com.google.android.tts", "com.tuya.smartlife"],
+                "run_any_in_background_ignore": ["com.tuya.smartlife"],
+            },
+            "doze_whitelist": ["online.hatala.whereami"],
+            "standby_buckets": {},
+        },
+    }
+
+    ledger = forensic_engine.build_actionable_opportunity_ledger(
+        report,
+        scope="all",
+        protected_packages=["online.hatala.whereami"],
+    )
+
+    adb_pkgs = [x["package"] for x in ledger["actionable_adb"]]
+    assert adb_pkgs == ["com.estmob.android.sendanywhere"]
+    assert "com.google.android.GoogleCamera" not in adb_pkgs
+    assert "com.google.android.tts" not in adb_pkgs
+    assert "com.google.android.apps.tachyon" not in adb_pkgs
+    assert "com.google.android.apps.maps" not in adb_pkgs
+
+    tail_pkgs = [x["package"] for x in ledger["cached_radio_tail"]]
+    assert "com.google.android.apps.tachyon" in tail_pkgs
+    assert "com.google.android.apps.maps" in tail_pkgs
+
+    formatted = forensic_engine.format_opportunity_ledger_for_llm(ledger)
+    assert "... (ledger truncated)" not in formatted
+    assert "Verified Non-ADB Settings / Usage Levers" in formatted
+    assert "Cached-Only Radio Tail" in formatted
+    assert "Already Fully Restricted" in formatted
+    assert "Pinned Protected Apps" in formatted

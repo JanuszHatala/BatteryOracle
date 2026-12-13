@@ -4,6 +4,14 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.52 - 2026-12-13
+
+### Improvements & Fixes
+- **Sharper Opportunity Ledger Filtering ([forensic_engine.py](forensic_engine.py)):**
+  - Subtracts hardware camera power (`camera_mah`) from idle drain scoring, filters out core system speech utility `com.google.android.tts`, demotes passive `cached_mah`-dominated mobile radio tail apps (`>= 85%` cached with minimal CPU/wakelock) into a low-priority `Cached-Only Radio Tail` tier below real wakelock/multicast culprits, and expands ledger formatting (`max_chars=3800`) so Non-ADB Settings levers, Already Restricted, and Pinned Protected apps are never truncated.
+- **Tighter One-Shot & Holistic Advisor Grounding ([llm_manager.py](llm_manager.py), [agent_service.py](agent_service.py)):**
+  - Added explicit `NEVER force-stop com.google.android.gms` and `LOW_YIELD` broadcast/burst-window rules in `single_diagnosis`, aligned Device Advisor `Save Dossier` button copy, and required concrete multi-day comparison metrics plus honest Live ADB verification notes when logging executed ADB commands.
+
 ## Version 2.0.51 - 2026-12-13
 
 ### Improvements & Fixes

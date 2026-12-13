@@ -26,6 +26,7 @@ _CORE_SYSTEM_UTILITIES: Set[str] = {
     "com.google.android.aicore",
     "com.google.android.as",
     "com.google.android.ims",
+    "com.google.android.tts",
     "com.shannon.imsservice",
 }
 
@@ -332,6 +333,7 @@ def build_actionable_opportunity_ledger(
 
     actionable_adb: List[Dict[str, Any]] = []
     actionable_settings_only: List[Dict[str, Any]] = []
+    cached_radio_tail: List[Dict[str, Any]] = []
     already_restricted: List[Dict[str, Any]] = []
     pinned_protected: List[Dict[str, Any]] = []
     foreground_only: List[Dict[str, Any]] = []
@@ -348,6 +350,11 @@ def build_actionable_opportunity_ledger(
         fgs_mah = float(app.get("fgs_mah") or 0.0)
         screen_off_mah = float(app.get("screen_off_mah") or 0.0)
         scr_bd = app.get("screen_off_breakdown") or {}
+        cached_mah = float(app.get("cached_mah") or 0.0)
+        camera_mah = float(scr_bd.get("camera") or 0.0)
+        cpu_mah = float(scr_bd.get("cpu") or 0.0)
+        mobile_radio_mah = float(scr_bd.get("mobile_radio") or 0.0)
+        effective_idle_mah = max(0.0, screen_off_mah - camera_mah)
         wl_total_s = float(winfo.get("wl_total_s") or 0.0)
         top_wl_tag = winfo.get("top_wl_tag") or ""
         top_wl_dur = winfo.get("top_wl_dur_str") or _fmt_duration_short(wl_total_s)
@@ -441,13 +448,31 @@ def build_actionable_opportunity_ledger(
                 })
             continue
 
-        if total_mah >= 10.0 and screen_off_mah < 1.5 and wl_total_s < 180.0 and not has_mcast_lock:
-            foreground_only.append({"package": pkg, "friendly": friendly, "total_mah": total_mah, "screen_off_mah": screen_off_mah})
+        if total_mah >= 10.0 and effective_idle_mah < 1.5 and wl_total_s < 180.0 and not has_mcast_lock:
+            foreground_only.append({"package": pkg, "friendly": friendly, "total_mah": total_mah, "screen_off_mah": effective_idle_mah})
+            continue
+
+        is_cached_radio_tail = (
+            total_mah > 0.0
+            and (cached_mah / total_mah) >= 0.85
+            and wl_total_s < 30.0
+            and cpu_mah < 0.5
+            and not has_mcast_lock
+        )
+        if is_cached_radio_tail and effective_idle_mah >= 3.0:
+            cached_radio_tail.append({
+                "package": pkg,
+                "friendly": friendly,
+                "screen_off_mah": round(effective_idle_mah, 1),
+                "cached_pct": round((cached_mah / total_mah) * 100.0, 0),
+                "mobile_radio_mah": round(mobile_radio_mah, 1),
+                "config_state": f"bg_ign={bg_ign}, any_ign={any_ign}, bucket={bucket_label}" if has_config else "config unknown",
+            })
             continue
 
         # Evaluate actionable ADB restriction criteria
-        has_long_idle_wl = wl_total_s >= 180.0 and (fg_mah < 2.0 or screen_off_mah >= 1.5)
-        has_idle_mah = screen_off_mah >= 3.0 and (total_mah <= 0.0 or (screen_off_mah / total_mah) >= 0.35)
+        has_long_idle_wl = wl_total_s >= 180.0 and (fg_mah < 2.0 or effective_idle_mah >= 1.5)
+        has_idle_mah = effective_idle_mah >= 3.0 and (total_mah <= 0.0 or (effective_idle_mah / total_mah) >= 0.35)
         if has_mcast_lock or has_long_idle_wl or has_idle_mah:
             cmds: List[str] = []
             if not bg_ign:
@@ -463,10 +488,10 @@ def build_actionable_opportunity_ledger(
                 ev_parts.append(f"wakelock {_fmt_duration_short(wl_total_s)} ({short_tag or 'partial'})")
             if has_mcast_lock:
                 ev_parts.append(f"active Wi-Fi multicast lock ({locks[0].get('tag', 'mDNS')})")
-            if screen_off_mah >= 1.5:
-                ev_parts.append(f"{screen_off_mah:.1f} mAh screen-off (fg={fg_mah:.1f})")
+            if effective_idle_mah >= 1.5:
+                ev_parts.append(f"{effective_idle_mah:.1f} mAh screen-off (fg={fg_mah:.1f})")
 
-            score = (100.0 if has_mcast_lock else 0.0) + (wl_total_s / 60.0) + (screen_off_mah * 2.0)
+            score = (120.0 if has_mcast_lock else 0.0) + (wl_total_s / 30.0) + (effective_idle_mah * 2.0)
             actionable_adb.append({
                 "package": pkg,
                 "friendly": friendly,
@@ -478,6 +503,7 @@ def build_actionable_opportunity_ledger(
             })
 
     actionable_adb.sort(key=lambda x: x["score"], reverse=True)
+    cached_radio_tail.sort(key=lambda x: x["screen_off_mah"], reverse=True)
 
     # Temporal burst segmentation
     burst_analysis = segment_temporal_bursts(st.get("timeline_rollups"), window_start=window_start, window_end=window_end)
@@ -595,13 +621,14 @@ def build_actionable_opportunity_ledger(
         },
         "actionable_adb": actionable_adb[:6],
         "actionable_settings_only": actionable_settings_only[:4],
+        "cached_radio_tail": cached_radio_tail[:4],
         "already_restricted": already_restricted[:10],
         "pinned_protected": pinned_protected,
         "foreground_only": foreground_only[:6],
     }
 
 
-def format_opportunity_ledger_for_llm(ledger: Dict[str, Any], max_chars: int = 2400) -> str:
+def format_opportunity_ledger_for_llm(ledger: Dict[str, Any], max_chars: int = 3800) -> str:
     """Format the pre-verified Opportunity Ledger as a crisp, token-economical LLM block."""
     if not ledger:
         return ""
@@ -622,7 +649,7 @@ def format_opportunity_ledger_for_llm(ledger: Dict[str, Any], max_chars: int = 2
     adb_items = ledger.get("actionable_adb") or []
     if adb_items:
         lines.append("• Verified Actionable ADB Targets (NOT yet restricted in this bugreport):")
-        for item in adb_items[:5]:
+        for item in adb_items[:4]:
             cmds_s = " && ".join(item.get("adb_commands") or [])
             lines.append(
                 f"  - {item['friendly']} ({item['package']}): {item['evidence']} | {item['config_state']}\n"
@@ -636,6 +663,16 @@ def format_opportunity_ledger_for_llm(ledger: Dict[str, Any], max_chars: int = 2
         lines.append("• Verified Non-ADB Settings / Usage Levers:")
         for item in set_items[:4]:
             lines.append(f"  - {item['friendly']} ({item['package']}): {item['reason']} -> {item['recommendation']}")
+
+    cached_tail = ledger.get("cached_radio_tail") or []
+    if cached_tail:
+        lines.append(
+            "• Cached-Only Radio Tail (LOW PRIORITY - passive cellular modem tail while cached, NOT an active CPU/wakelock leak; optionally toggle Background Data OFF in Settings if unused, do NOT prioritize ahead of active wakelock culprits or restrict navigation/calling apps): "
+            + ", ".join(
+                f"{c['friendly']} ({c['package']}: {c['screen_off_mah']:.1f} mAh, {int(c['cached_pct'])}% cached)"
+                for c in cached_tail[:3]
+            )
+        )
 
     already = ledger.get("already_restricted") or []
     if already:
