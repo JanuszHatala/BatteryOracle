@@ -186,8 +186,8 @@ def test_build_opportunity_ledger_cross_joins_config_and_classifies_accurately()
     assert "com.google.android.gms.ui" not in adb_pkgs
 
     coolkit_entry = next(x for x in ledger["actionable_adb"] if x["package"] == "com.coolkit")
-    assert "adb shell cmd appops set com.coolkit RUN_IN_BACKGROUND ignore" in coolkit_entry["adb_commands"]
     assert "adb shell am force-stop com.coolkit" in coolkit_entry["adb_commands"]
+    assert "RUN_IN_BACKGROUND" not in " ".join(coolkit_entry["adb_commands"])
     assert "RUN_ANY_IN_BACKGROUND" not in " ".join(coolkit_entry["adb_commands"])
 
     sa_entry = next(x for x in ledger["actionable_adb"] if x["package"] == "com.estmob.android.sendanywhere")
@@ -306,6 +306,28 @@ def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cache
                     "fgs_mah": 21.1,
                     "screen_off_mah": 45.7,
                 },
+                {
+                    "uid": "u0a201",
+                    "package": "com.google.android.dialer",
+                    "friendly": "Phone / Dialer",
+                    "total_mah": 24.1,
+                    "fg_mah": 11.9,
+                    "bg_mah": 0.2,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 0.0,
+                    "screen_off_mah": 12.2,
+                },
+                {
+                    "uid": "u0a202",
+                    "package": "com.google.android.projection.gearhead",
+                    "friendly": "Android Auto",
+                    "total_mah": 9.5,
+                    "fg_mah": 0.0,
+                    "bg_mah": 9.3,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 0.0,
+                    "screen_off_mah": 9.3,
+                },
             ],
             "partial_wakelocks": [
                 {
@@ -322,7 +344,7 @@ def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cache
         "config_snapshot": {
             "appops": {
                 "run_in_background_ignore": ["com.google.android.GoogleCamera", "com.google.android.tts", "com.tuya.smartlife"],
-                "run_any_in_background_ignore": ["com.tuya.smartlife"],
+                "run_any_in_background_ignore": ["com.tuya.smartlife", "com.google.android.projection.gearhead"],
             },
             "doze_whitelist": ["online.hatala.whereami"],
             "standby_buckets": {},
@@ -339,8 +361,13 @@ def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cache
     assert adb_pkgs == ["com.estmob.android.sendanywhere"]
     assert "com.google.android.GoogleCamera" not in adb_pkgs
     assert "com.google.android.tts" not in adb_pkgs
+    assert "com.google.android.dialer" not in adb_pkgs
+    assert "com.google.android.projection.gearhead" not in adb_pkgs
     assert "com.google.android.apps.tachyon" not in adb_pkgs
     assert "com.google.android.apps.maps" not in adb_pkgs
+
+    restricted_pkgs = [x["package"] for x in ledger["already_restricted"]]
+    assert "com.google.android.projection.gearhead" in restricted_pkgs
 
     tail_pkgs = [x["package"] for x in ledger["cached_radio_tail"]]
     assert "com.google.android.apps.tachyon" in tail_pkgs

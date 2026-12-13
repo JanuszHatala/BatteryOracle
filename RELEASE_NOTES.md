@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.53 - 2026-12-13
+
+### Improvements & Fixes
+- **System Dialer & AppOps Restriction Alignment ([forensic_engine.py](forensic_engine.py)):**
+  - Excluded system dialer packages (`com.google.android.dialer`, `com.android.dialer`, `com.samsung.android.dialer`) from `Verified Actionable ADB Targets` so proximity-sensor call screen-off energy is not flagged as a background leak.
+  - Aligned `already_restricted` classification with `RUN_ANY_IN_BACKGROUND ignore` (`parser.py` sanitizer semantics), preventing already-restricted apps like Android Auto (`com.google.android.projection.gearhead`) from generating `# SKIPPED` ADB commands.
+
 ## Version 2.0.52 - 2026-12-13
 
 ### Improvements & Fixes

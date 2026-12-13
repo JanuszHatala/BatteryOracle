@@ -21,6 +21,9 @@ _CORE_SYSTEM_UTILITIES: Set[str] = {
     "com.android.systemui",
     "com.android.phone",
     "com.android.bluetooth",
+    "com.android.dialer",
+    "com.google.android.dialer",
+    "com.samsung.android.dialer",
     "com.google.android.apps.scone",
     "com.google.android.apps.turbo",
     "com.google.android.aicore",
@@ -428,7 +431,7 @@ def build_actionable_opportunity_ledger(
             })
             continue
 
-        if has_config and bg_ign and any_ign:
+        if has_config and any_ign:
             if has_mcast_lock:
                 actionable_adb.append({
                     "package": pkg,
@@ -475,7 +478,7 @@ def build_actionable_opportunity_ledger(
         has_idle_mah = effective_idle_mah >= 3.0 and (total_mah <= 0.0 or (effective_idle_mah / total_mah) >= 0.35)
         if has_mcast_lock or has_long_idle_wl or has_idle_mah:
             cmds: List[str] = []
-            if not bg_ign:
+            if not bg_ign and not any_ign:
                 cmds.append(f"adb shell cmd appops set {pkg} RUN_IN_BACKGROUND ignore")
             if not any_ign:
                 cmds.append(f"adb shell cmd appops set {pkg} RUN_ANY_IN_BACKGROUND ignore")

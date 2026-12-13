@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.53] - 2026-12-13
+- **Dialer Exclusion & `any_ign` Restriction Alignment (`forensic_engine.py`, `tests/test_forensic_engine.py`):** Added `com.google.android.dialer`, `com.android.dialer`, and `com.samsung.android.dialer` to `_CORE_SYSTEM_UTILITIES`, and aligned `already_restricted` with `parser.py` (`any_ign` supersedes `RUN_IN_BACKGROUND` + `RUN_ANY_IN_BACKGROUND`) so apps restricted via Android Settings (`RUN_ANY_IN_BACKGROUND ignore`) are categorized under `Already Fully Restricted` instead of emitting `# SKIPPED` ADB commands.
+
 ## [2.0.52] - 2026-12-13
 - **Opportunity Ledger Calibration & Non-Truncation (`forensic_engine.py`, `tests/test_forensic_engine.py`):** Excluded `com.google.android.tts` as a core system utility, subtracted hardware `camera` draw (`effective_idle_mah = max(0.0, screen_off_mah - camera_mah)`), routed passive `>= 85%` `cached_mah` mobile-radio tail apps (`< 30s` wakelock, `< 0.5 mAh` CPU, no multicast lock) into `cached_radio_tail`, prioritized active wakelock/multicast culprits, and increased `format_opportunity_ledger_for_llm(..., max_chars=3800)` so `Verified Non-ADB Settings / Usage Levers`, `Already Fully Restricted`, and `Pinned Protected Apps` fit cleanly.
 - **Prompt & Advisor Refinement (`llm_manager.py`, `agent_service.py`):** Explicitly banned `com.google.android.gms` force-stop in `single_diagnosis`, required citing `Temporal Wake Pattern` burst windows / in-window counts and honoring `LOW_YIELD` broadcast verdicts, updated Agent `Write Report` references to `Save Dossier`, required concrete multi-day numbers in `audit_device` / `save_dossier`, and added explicit Live ADB online/offline verification instructions when the user reports executing ADB commands.
