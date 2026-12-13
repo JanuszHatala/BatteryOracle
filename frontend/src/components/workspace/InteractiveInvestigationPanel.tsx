@@ -4080,12 +4080,22 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   <div className="my-1 border-t border-slate-800" />
                   <button
                     type="button"
+                    onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'audit_device' }); }}
+                    disabled={status === 'running'}
+                    title="Run holistic Device Advisor Audit across 24h daytime idle, overnight standby, and multi-day history"
+                    className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>{hasAuditedReport ? 'Re-run Holistic Audit' : 'Run Holistic Audit'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => { setShowMoreMenu(false); handleAdvisorAction({ actionPreset: 'investigate' }); }}
                     disabled={status === 'running'}
                     className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>{hasInvestigatedFocus ? 'Re-run Investigation' : 'Investigate Focus'}</span>
+                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{hasInvestigatedFocus ? 'Re-run Focus Investigation' : 'Investigate Focus'}</span>
                   </button>
                   <button
                     type="button"
@@ -4284,18 +4294,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                   {!showQuickSaveDossier && (
                     <button
                       type="button"
-                      onClick={() => handleSendFollowup(true)}
+                      onClick={() =>
+                        hasAnyAgentForReport
+                          ? handleAdvisorAction({ actionPreset: 'save_dossier' })
+                          : handleSendFollowup(true)
+                      }
                       disabled={status === 'running'}
                       title={
-                        hasAgentForScope
-                          ? `Synthesize an updated 4-section Agent Report for ${SCOPE_LABELS[scope] || scope}`
+                        hasAnyAgentForReport
+                          ? `Synthesize an updated 4-section Holistic Optimization Dossier for ${shortReportTitle}`
                           : `Synthesize a formal 4-section Agent Report for ${SCOPE_LABELS[scope] || scope}`
                       }
                       className="h-7 w-7 @[420px]:w-auto @[420px]:px-2 @[600px]:px-2.5 rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Sparkles className="w-3 h-3 text-indigo-400 shrink-0" />
-                      <span className="hidden @[600px]:inline">{hasAgentForScope ? 'Update Report' : 'Write Report'}</span>
-                      <span className="hidden @[420px]:inline @[600px]:hidden">Report</span>
+                      <span className="hidden @[600px]:inline">
+                        {hasAnyAgentForReport ? 'Update Dossier' : 'Write Report'}
+                      </span>
+                      <span className="hidden @[420px]:inline @[600px]:hidden">
+                        {hasAnyAgentForReport ? 'Dossier' : 'Report'}
+                      </span>
                     </button>
                   )}
                   <button

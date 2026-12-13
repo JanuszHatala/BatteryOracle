@@ -4,6 +4,12 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.54 - 2026-12-13
+
+### Improvements & Fixes
+- **Holistic Re-Audit & Dossier Update Controls ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Added **Re-run Holistic Audit** (or **Run Holistic Audit**) to the Device Advisor's `⋯ More` dropdown so you can trigger a fresh global brief at any time even after a Dossier is saved, and updated the bottom composer button to **Update Dossier** whenever a Holistic Dossier already exists for the bugreport.
+
 ## Version 2.0.53 - 2026-12-13
 
 ### Improvements & Fixes

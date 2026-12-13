@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.54] - 2026-12-13
+- **Device Advisor `⋯ More` Re-Audit & `Update Dossier` Action (`InteractiveInvestigationPanel.tsx`):** Added `Re-run Holistic Audit` (`audit_device`) to the `⋯ More` menu so users can re-run the global brief after the quick-action dock hides, and switched the composer synthesis button to `Update Dossier` (`save_dossier`) when `hasAnyAgentForReport` is true.
+
 ## [2.0.53] - 2026-12-13
 - **Dialer Exclusion & `any_ign` Restriction Alignment (`forensic_engine.py`, `tests/test_forensic_engine.py`):** Added `com.google.android.dialer`, `com.android.dialer`, and `com.samsung.android.dialer` to `_CORE_SYSTEM_UTILITIES`, and aligned `already_restricted` with `parser.py` (`any_ign` supersedes `RUN_IN_BACKGROUND` + `RUN_ANY_IN_BACKGROUND`) so apps restricted via Android Settings (`RUN_ANY_IN_BACKGROUND ignore`) are categorized under `Already Fully Restricted` instead of emitting `# SKIPPED` ADB commands.
 
