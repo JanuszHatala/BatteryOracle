@@ -1376,6 +1376,65 @@ def test_compare_with_previous_reports_custom_scope_and_wlan_delta():
     assert "+1,003 total (+1,000 unicast [99.7%], +2 broadcast, +1 multicast)" in out
 
 
+def test_summarize_live_wifi_multicast_resolves_numeric_uids():
+    import agent_tools
+
+    lines = [
+        "mMulticastEnabled 1",
+        "Active lock owners:",
+        "Multicaster{com.ckjmdns.RNReactNativeCkMdnsModule uid=10504 tag=ck}",
+        "Inactive lock owners:",
+        "lockTag=MdnsServiceBrowserImpl uid=10167 durationMs=5000",
+    ]
+    out = agent_tools._summarize_live_wifi_multicast(
+        lines,
+        uid_map={"u0a504": "eWeLink Smart Home", "u0a167": "Google Play Services"},
+    )
+    assert out is not None
+    assert "uid=10504 [Resolved: eWeLink Smart Home]" in out
+    assert "uid=10167 [Resolved: Google Play Services]" in out
+
+
+def test_custom_bounds_change_compacts_stale_tools_and_injects_override(monkeypatch):
+    rid = _seed_report()
+    rep = db.get_report_by_id(rid)
+    sess = db.create_agent_session(
+        report_id=rid,
+        device_key="Google Blazer",
+        scope="custom",
+        custom_start="2026-12-03T22:00:00",
+        custom_end="2026-12-04T07:47:00",
+    )
+    db.update_agent_session(
+        sess["id"],
+        trace=[
+            {"type": "tool_result", "tool": "get_scope_telemetry", "args": {"scope": "custom"}, "output": "old 24h", "compacted": False},
+            {"type": "tool_result", "tool": "inspect_package_details", "args": {"package": "foo"}, "output": "pkg", "compacted": False},
+        ],
+    )
+    res = agent_service.switch_session_focus(
+        sess["id"],
+        report_id=rid,
+        scope="custom",
+        custom_start="2026-12-04T00:00:00",
+        custom_end="2026-12-04T06:00:00",
+    )
+    updated_trace = res["session"]["trace"]
+    assert updated_trace[0]["compacted"] is True
+    assert updated_trace[1]["compacted"] is False
+
+    prompt = agent_service._build_system_prompt(
+        rep,
+        scope="custom",
+        digest_text="=== EXECUTIVE TELEMETRY DIGEST ===",
+        temporal_ctx="",
+        drift_info={},
+        brain_card={},
+        tool_policies={"get_scope_telemetry": "always_allow"},
+    )
+    assert "ACTIVE CUSTOM WINDOW OVERRIDE" in prompt
+
+
 
 
 

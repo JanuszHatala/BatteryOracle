@@ -540,7 +540,7 @@ def test_format_forensics_labels_since_boot_emits_dhd_delta_and_guards_gms_multi
     assert txt.index("Recent WLAN RX Wake Delta") < txt.index("(since-boot cumulative, dumpsys wifi)")
     assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" in txt
     assert "TCP src 192.168.1.50 -> device :41295 (300x [persistent LAN TCP keepalive" in txt
-    assert "NEVER force-stop or AppOps-restrict com.google.android.gms" in txt
+    assert "NEVER recommend force-stopping com.google.android.gms in Settings UI" in txt
     assert "adb shell am force-stop <package>" not in txt
 
     single_prompt = telemetry_service.llm_manager.DEFAULT_PROMPTS["single_diagnosis"]
@@ -636,6 +636,63 @@ def test_format_forensics_marks_quiet_window_scope_mismatch_for_dhd_delta():
     single_prompt = telemetry_service.llm_manager.DEFAULT_PROMPTS["single_diagnosis"]
     assert "SCOPE MISMATCH / QUIET WINDOW" in single_prompt
     assert "netstat" in single_prompt
+    assert "dumpsys batterystats --reset" in single_prompt
+    assert "NEVER recommend force-stopping Google Play Services" in single_prompt
+
+
+def test_format_forensics_unicast_warning_fires_even_when_broadcast_pct_is_low():
+    rollup_summary = {
+        "has_rollups": True,
+        "coverage_pct": 100.0,
+        "cpu_awake_minutes": 300.0,
+        "cpu_awake_pct": 35.0,
+        "screen_off_cpu_awake_pct": 31.0,
+        "screen_on_minutes": 40.0,
+        "wifi_wakeups_total": 8309,
+        "wifi_wakeups_per_hr": 346.2,
+        "suspend_aborts_total": 199,
+        "cell_high_tx_count": 5,
+        "cellular_off_pct": 0.0,
+        "cellular_off_minutes": 0.0,
+        "wifi_on_pct": 100.0,
+        "wifi_connected_pct": 100.0,
+        "wifi_off_pct": 0.0,
+        "wifi_multicast_pct": 37.9,
+        "wifi_multicast_minutes": 545.8,
+    }
+    structured = {
+        "wifi_multicast_forensics": {
+            "locks_held": [
+                {"package": "com.google.android.gms", "friendly": "Google Play Services", "tag": "MdnsServiceBrowserImpl"}
+            ],
+            "wlan_wake_reasons": {
+                "total_rx_data_wake": 8267,
+                "rx_unicast": 7982,
+                "rx_multicast": 1,
+                "rx_broadcast": 284,
+                "broadcast_multicast_pct": 3.4,
+            },
+            "dhd_rx_wake_delta": {
+                "delta_total": 6524,
+                "delta_unicast": 6444,
+                "delta_broadcast": 79,
+                "delta_multicast": 1,
+                "delta_unicast_pct": 98.8,
+                "top_wake_packets": [
+                    {
+                        "proto": "TCP",
+                        "src_ip": "142.251.9.188",
+                        "dst_port": 35452,
+                        "count": 22,
+                    }
+                ],
+            },
+        }
+    }
+    txt = telemetry_service._format_forensics_for_llm(structured, rollup_summary, {})
+    assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" in txt
+    assert "since-boot broadcast/multicast share is only 3.4%" in txt
+    assert "NEVER recommend force-stopping com.google.android.gms in Settings UI" in txt
 
 
 

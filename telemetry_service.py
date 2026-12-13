@@ -649,7 +649,7 @@ def _format_forensics_for_llm(
             )
         elif not non_gms_holders:
             out.append(
-                "  (Note: Active multicast lock is held by Google Play Services for mDNS/Cast/Nearby discovery - NEVER force-stop or AppOps-restrict com.google.android.gms.)"
+                "  (Note: Active multicast lock is held by Google Play Services for mDNS/Cast/Nearby discovery - NEVER recommend force-stopping com.google.android.gms in Settings UI or via 'adb shell am force-stop', and NEVER AppOps-restrict it; it restarts immediately and disrupts FCM push.)"
             )
     wlan_rx = mc_for.get("wlan_wake_reasons") or {}
     dhd_delta = mc_for.get("dhd_rx_wake_delta") or {}
@@ -689,14 +689,19 @@ def _format_forensics_for_llm(
         elif (
             (dhd_delta.get("delta_total") or 0) >= 50
             and (dhd_delta.get("delta_unicast_pct") or 0.0) >= 80.0
-            and (wlan_rx.get("broadcast_multicast_pct") or 0.0) >= 30.0
         ):
+            bcast_cum = wlan_rx.get("broadcast_multicast_pct")
+            cum_note = (
+                f" (since-boot broadcast/multicast share is only {bcast_cum}%)"
+                if bcast_cum is not None and float(bcast_cum) < 15.0
+                else ""
+            )
             out.append(
                 f"  ⚠️ PRIMARY RECENT WAKE DRIVER IS UNICAST (NOT broadcast/multicast): recent wakes were "
                 f"{dhd_delta.get('delta_unicast_pct', 0.0)}% unicast (+{dhd_delta.get('delta_unicast', 0):,} vs only "
-                f"+{dhd_delta.get('delta_broadcast', 0):,} broadcast, +{dhd_delta.get('delta_multicast', 0):,} multicast). "
-                "Do NOT blame LAN broadcast/multicast noise as the primary cause for this window even if since-boot totals "
-                "or router notes mention broadcasts; prioritize the decoded top unicast wake source(s) above."
+                f"+{dhd_delta.get('delta_broadcast', 0):,} broadcast, +{dhd_delta.get('delta_multicast', 0):,} multicast){cum_note}. "
+                "Do NOT blame LAN/IoT broadcast or multicast noise (even if router notes mention smart plugs) as the primary cause for this window; "
+                "prioritize the decoded top unicast wake source(s) above."
             )
     if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
         out.append(

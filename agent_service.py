@@ -161,6 +161,14 @@ def _build_system_prompt(
             drift_lines.append(f"  * [{chg['type']}] {chg['key']}: {chg['previous']} -> {chg['current']}")
     drift_block = ("\n=== ⚠️ AUTOMATED DRIFT & REVERT PRE-CHECK ===\n" + "\n".join(drift_lines)) if drift_lines else ""
 
+    custom_override_block = (
+        "\nACTIVE CUSTOM WINDOW OVERRIDE: Always use the exact Window, Drop, and Avg Rate shown in the "
+        "Executive Telemetry Digest below (and fresh `get_scope_telemetry` results). If earlier chat messages "
+        "discussed a previous custom time range, IGNORE those older numbers completely.\n"
+        if scope == "custom"
+        else ""
+    )
+
     return f"""You are BatteryOracle's Continuous Device Forensic Advisor & Battery Investigation Agent.
 You maintain an ongoing, device-scoped engineering relationship across consecutive bugreports for `{disp_name}`.
 Your goal is to autonomously investigate anomalies (including drilling into raw `dumpsys` sections when archived), cross-verify One-Shot reports against raw telemetry, track cross-day experiments, and advise the user with concise, evidence-backed answers or formal Canvas reports when requested.
@@ -171,7 +179,7 @@ Your goal is to autonomously investigate anomalies (including drilling into raw 
 
 {brain_card.get('card_markdown', '')}
 {exp_block}
-
+{custom_override_block}
 {digest_text}
 {drift_block}
 
@@ -1838,10 +1846,39 @@ def send_followup_message_stream(
         "focus_scope": eff_scope,
     })
     upd_kwargs: Dict[str, Any] = {"status": "investigating", "messages": messages, "last_error": {}}
-    if scope:
-        upd_kwargs["scope"] = scope
+    custom_bounds_changed = (
+        eff_scope == "custom"
+        and (custom_start != session.get("custom_start") or custom_end != session.get("custom_end"))
+    )
+    if scope or custom_bounds_changed:
+        upd_kwargs["scope"] = eff_scope
         upd_kwargs["custom_start"] = custom_start
         upd_kwargs["custom_end"] = custom_end
+    if custom_bounds_changed:
+        stale_trace = list(session.get("trace") or [])
+        changed_trace = False
+        for t in stale_trace:
+            if t.get("type") == "tool_result" and not t.get("compacted") and t.get("tool") in (
+                "get_scope_telemetry",
+                "compare_with_previous_reports",
+            ):
+                t["compacted"] = True
+                changed_trace = True
+        if changed_trace:
+            upd_kwargs["trace"] = stale_trace
+        focus_marker = {
+            "role": "system",
+            "type": "focus_switch",
+            "report_id": report["id"],
+            "report_name": report.get("custom_name") or report.get("filename") or f"Report #{report['id']}",
+            "scope": eff_scope,
+            "custom_start": custom_start,
+            "custom_end": custom_end,
+            "created_at": db.utc_now_iso(),
+            "compacted": False,
+        }
+        messages.insert(-1, focus_marker)
+        upd_kwargs["messages"] = messages
     db.update_agent_session(session_id, **upd_kwargs)
     try:
         yield from _run_agent_loop_stream(
@@ -2029,6 +2066,8 @@ def switch_session_focus(
         "report_id": report_id,
         "report_name": target_report.get("custom_name") or target_report.get("filename") or f"Report #{report_id}",
         "scope": norm_scope,
+        "custom_start": custom_start if norm_scope == "custom" else None,
+        "custom_end": custom_end if norm_scope == "custom" else None,
         "created_at": db.utc_now_iso(),
         "compacted": False,
     }
@@ -2036,6 +2075,20 @@ def switch_session_focus(
         messages[-1] = focus_marker
     else:
         messages.append(focus_marker)
+
+    upd_focus_kwargs: Dict[str, Any] = {}
+    if scope_changed and norm_scope == "custom":
+        updated_trace = list(session.get("trace") or [])
+        trace_changed = False
+        for t in updated_trace:
+            if t.get("type") == "tool_result" and not t.get("compacted") and t.get("tool") in (
+                "get_scope_telemetry",
+                "compare_with_previous_reports",
+            ):
+                t["compacted"] = True
+                trace_changed = True
+        if trace_changed:
+            upd_focus_kwargs["trace"] = updated_trace
 
     updated = db.update_agent_session(
         session_id,
@@ -2045,6 +2098,7 @@ def switch_session_focus(
         custom_start=custom_start,
         custom_end=custom_end,
         messages=messages,
+        **upd_focus_kwargs,
     )
     return {"session": normalize_legacy_session_turns(updated), "compacted": compacted_flag}
 

@@ -336,13 +336,35 @@ def _diff_config_snapshots(prev_cfg: Dict[str, Any], cur_cfg: Dict[str, Any]) ->
     return lines
 
 
-def _summarize_live_wifi_multicast(lines: List[str]) -> Optional[str]:
+def _summarize_live_wifi_multicast(
+    lines: List[str],
+    uid_map: Optional[Dict[str, str]] = None,
+) -> Optional[str]:
     """Separate active WifiMulticastLockManager holders from historical ring-buffer log entries."""
     if not any(
         ("WifiMulticastLockManager" in ln or "Multicaster{" in ln or "lockTag=" in ln or "mMulticastEnabled" in ln)
         for ln in lines
     ):
         return None
+    uid_lookup = uid_map or {}
+
+    def _annotate_uids(s: str) -> str:
+        if not uid_lookup and not parser.STANDARD_COMPONENTS:
+            return s
+
+        def _rep(m: re.Match) -> str:
+            raw_num = m.group(1)
+            resolved = uid_lookup.get(raw_num) or parser.STANDARD_COMPONENTS.get(raw_num)
+            if not resolved and raw_num.isdigit():
+                uid_int = int(raw_num)
+                if uid_int >= 10000:
+                    resolved = uid_lookup.get(f"u0a{uid_int - 10000}")
+            if resolved:
+                return f"uid={raw_num} [Resolved: {resolved}]"
+            return m.group(0)
+
+        return re.sub(r"\buid=(\d+)\b", _rep, s)
+
     status_lines: List[str] = []
     active_lines: List[str] = []
     multicaster_lines: List[str] = []
@@ -354,11 +376,11 @@ def _summarize_live_wifi_multicast(lines: List[str]) -> Optional[str]:
         if s.startswith(("mInIdleMode", "mStaFrequency", "mMulticastEnabled", "mMulticastDisabled")):
             status_lines.append(s)
         elif s.startswith(("Active lock owners:", "Inactive lock owners:")):
-            active_lines.append(s)
+            active_lines.append(_annotate_uids(s))
         elif "Multicaster{" in s:
-            multicaster_lines.append(s)
+            multicaster_lines.append(_annotate_uids(s))
         elif "lockTag=" in s:
-            history_lines.append(s)
+            history_lines.append(_annotate_uids(s))
     out: List[str] = []
     if status_lines:
         out.extend(status_lines)
@@ -1029,7 +1051,8 @@ def execute_tool(
             return f"ADB inspect failed: {res.get('error') or res.get('stderr') or 'Unknown error'}"
         raw_lines = res.get("lines") or []
         hdr = f"[ADB Inspect ({res['serial']}): `{res['command']}` | {len(raw_lines)}/{res['total_matched_lines']} lines]"
-        structured = _summarize_live_wifi_multicast(raw_lines) if is_wifi_mcast_query else None
+        uid_map = parser.extract_uid_mapping_from_text(report.get("summary_text", "")) if is_wifi_mcast_query else {}
+        structured = _summarize_live_wifi_multicast(raw_lines, uid_map=uid_map) if is_wifi_mcast_query else None
         body = structured or ("\n".join(raw_lines) or "(empty output)")
         return _cap_output(f"{hdr}\n{body}", limit=3800)
 

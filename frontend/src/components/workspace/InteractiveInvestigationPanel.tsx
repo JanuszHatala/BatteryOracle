@@ -352,7 +352,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const liveTurnRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const threadContentRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
+  const currentFocusKey = `${reportId}:${scope}`;
+  const [optimisticSavedFocus, setOptimisticSavedFocus] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [status, setStatus] = useState<'idle' | 'running' | 'awaiting_user' | 'awaiting_approval' | 'completed' | 'error'>('idle');
   const [modelLabel, setModelLabel] = useState<string>('');
@@ -495,7 +498,27 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   useEffect(() => {
     scrollToBottom(false);
-  }, [messages.length, steps.length, status, qaHistory.length, scrollToBottom]);
+  }, [messages.length, steps, status, qaHistory.length, scrollToBottom]);
+
+  useEffect(() => {
+    const contentEl = threadContentRef.current;
+    if (!contentEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (!isNearBottomRef.current) return;
+      requestAnimationFrame(() => {
+        const sc = scrollContainerRef.current;
+        if (sc) {
+          sc.scrollTop = sc.scrollHeight;
+        }
+      });
+    });
+    ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setOptimisticSavedFocus(null);
+  }, [currentFocusKey]);
 
   useEffect(() => {
     if (status === 'awaiting_approval' || status === 'awaiting_user' || status === 'error') {
@@ -890,6 +913,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     } else if (ev.type === 'completed') {
       markAllStepsDone();
       setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates || []);
+      if (ev.artifact && (ev.artifact.mode || 'interactive') === 'interactive') {
+        setOptimisticSavedFocus(currentFocusKey);
+      }
       if (ev.session?.messages) {
         setMessages(ev.session.messages);
       } else if (ev.artifact) {
@@ -903,6 +929,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             title: ev.artifact!.title,
             summary_snippet: ev.artifact!.summary_snippet,
             mode: ev.artifact!.mode,
+            focus_report_id: reportId,
+            focus_scope: scope,
             created_at: ev.artifact!.created_at
           }
         ]);
@@ -1924,7 +1952,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const agentScopeArtifacts = scopeArtifacts.filter((a) => a.mode === 'interactive');
-  const hasAgentForScope = agentScopeArtifacts.length > 0;
+  const hasAgentForScope = agentScopeArtifacts.length > 0 || optimisticSavedFocus === currentFocusKey;
+  useEffect(() => {
+    if (agentScopeArtifacts.length > 0 && optimisticSavedFocus === currentFocusKey) {
+      setOptimisticSavedFocus(null);
+    }
+  }, [agentScopeArtifacts.length, optimisticSavedFocus, currentFocusKey]);
   const latestScopeArtifact = agentScopeArtifacts[0] || scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
@@ -2237,8 +2270,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       <div
         ref={scrollContainerRef}
         onScroll={handleThreadScroll}
-        className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 pb-4"
+        className="flex-1 min-h-0 overflow-y-auto pr-1 pb-5"
       >
+      <div ref={threadContentRef} className="space-y-3">
 
       {/* Chronological Q&A Rounds */}
       {qaHistory.length > 0 && (
@@ -2588,26 +2622,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Live Turn Area (bottom of thread): Current Turn Activity, Active Step, Tool Approval, Error Recovery, Adaptive Questions */}
+      {/* Live Turn Area (bottom of thread): Current Turn Completed Accordion, Tool Approval, Error Recovery, Adaptive Questions */}
       <div ref={liveTurnRef} className="space-y-3">
         {renderActivityAccordion('current-turn', steps.filter((s) => s.status === 'done'))}
-        {status === 'running' && (() => {
-          const activeStep = steps.find((s) => s.status === 'in_progress');
-          return activeStep ? (
-            <div className="flex items-start gap-2 text-xs bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 rounded-lg text-indigo-200">
-              <Loader2 className="w-4 h-4 mt-0.5 animate-spin text-indigo-400 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-medium">{activeStep.title}</div>
-                {activeStep.detail && <div className="text-indigo-300/80 mt-0.5">{activeStep.detail}</div>}
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-xs text-indigo-300 py-1.5 px-1">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Agent is inspecting telemetry, config history, and Brain...</span>
-            </div>
-          );
-        })()}
 
         {/* Error Recovery Banner */}
         {status === 'error' && (
@@ -2788,6 +2805,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             </div>
           </div>
         )}
+      </div>
       </div>
       </div>
 
@@ -4053,63 +4071,89 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
         const showQuickInvestigate = !hasAgentForScope && !hasInvestigatedFocus;
         const showQuickSaveAgentReport = !hasAgentForScope && hasFocusFindings;
+        const activeStep = status === 'running' ? steps.find((s) => s.status === 'in_progress') : undefined;
+        const doneStepCount = steps.filter((s) => s.status === 'done').length;
+        const runningTitle = activeStep ? activeStep.title : 'Inspecting telemetry, config history, and Brain...';
+        const runningTooltip = activeStep?.detail ? `${activeStep.title}: ${activeStep.detail}` : runningTitle;
 
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
-            {sessionId && status !== 'running' && (showQuickInvestigate || showQuickSaveAgentReport) && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
-                <span
-                  className="truncate"
-                  title={`Next steps for ${SCOPE_LABELS[scope] || scope}`}
-                >
-                  {showQuickSaveAgentReport ? 'Next for ' : 'Suggested for '}
-                  <strong>{SCOPE_LABELS[scope] || scope}</strong>
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                  {showQuickInvestigate && (
-                    <button
-                      type="button"
-                      onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
-                      title={
-                        adbConnected
-                          ? 'Run deep investigation: compare past bugreports, inspect raw dumpsys, and automatically check Live ADB state'
-                          : 'Run deep chat triage: compare past bugreports, inspect raw dumpsys, and summarize findings here'
-                      }
-                      className={`px-2 py-1 rounded-md font-medium inline-flex items-center gap-1 transition cursor-pointer ${
-                        showQuickSaveAgentReport
-                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
-                          : 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                      }`}
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      <span>Investigate</span>
-                      {adbConnected && (
-                        <span
-                          className={`ml-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold inline-flex items-center gap-1 leading-none border ${
-                            showQuickSaveAgentReport
-                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                              : 'bg-white/20 text-white border-white/25'
-                          }`}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: '#34d399' }} />
-                          ADB
-                        </span>
-                      )}
-                    </button>
-                  )}
-                  {showQuickSaveAgentReport && (
-                    <button
-                      type="button"
-                      onClick={() => handleAdvisorAction({ actionPreset: 'write_report' })}
-                      title={`Save these findings as a formal 4-section Agent Report under the Agent tab & Canvas for ${SCOPE_LABELS[scope] || scope}`}
-                      className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer shadow-sm"
-                    >
-                      <FileText className="w-3 h-3" />
-                      <span>Save Agent Report</span>
-                    </button>
+            {status === 'running' ? (
+              <div
+                title={runningTooltip}
+                className="min-h-[42px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200"
+              >
+                <div className="min-w-0 flex items-center gap-2 flex-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400 shrink-0" />
+                  <span className="truncate font-medium shrink-0 max-w-[65%]">{runningTitle}</span>
+                  {activeStep?.detail && (
+                    <span className="hidden @[520px]:inline truncate text-indigo-300/75 font-normal">
+                      · {activeStep.detail}
+                    </span>
                   )}
                 </div>
+                {doneStepCount > 0 && (
+                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/30 text-[10px] font-medium leading-none">
+                    {doneStepCount} {doneStepCount === 1 ? 'step' : 'steps'}
+                  </span>
+                )}
               </div>
+            ) : (
+              sessionId && (showQuickInvestigate || showQuickSaveAgentReport) && (
+                <div className="min-h-[42px] flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
+                  <span
+                    className="truncate"
+                    title={`Next steps for ${SCOPE_LABELS[scope] || scope}`}
+                  >
+                    {showQuickSaveAgentReport ? 'Next for ' : 'Suggested for '}
+                    <strong>{SCOPE_LABELS[scope] || scope}</strong>
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    {showQuickInvestigate && (
+                      <button
+                        type="button"
+                        onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
+                        title={
+                          adbConnected
+                            ? 'Run deep investigation: compare past bugreports, inspect raw dumpsys, and automatically check Live ADB state'
+                            : 'Run deep chat triage: compare past bugreports, inspect raw dumpsys, and summarize findings here'
+                        }
+                        className={`px-2 py-1 rounded-md font-medium inline-flex items-center gap-1 transition cursor-pointer ${
+                          showQuickSaveAgentReport
+                            ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                            : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Investigate</span>
+                        {adbConnected && (
+                          <span
+                            className={`ml-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold inline-flex items-center gap-1 leading-none border ${
+                              showQuickSaveAgentReport
+                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                : 'bg-white/20 text-white border-white/25'
+                            }`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: '#34d399' }} />
+                            ADB
+                          </span>
+                        )}
+                      </button>
+                    )}
+                    {showQuickSaveAgentReport && (
+                      <button
+                        type="button"
+                        onClick={() => handleAdvisorAction({ actionPreset: 'write_report' })}
+                        title={`Save these findings as a formal 4-section Agent Report under the Agent tab & Canvas for ${SCOPE_LABELS[scope] || scope}`}
+                        className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer shadow-sm"
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>Save Agent Report</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
             )}
             {latestScopeArtifact && (
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 min-w-0">

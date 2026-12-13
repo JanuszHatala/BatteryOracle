@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.49 - 2026-12-13
+
+### Improvements & Fixes
+- **Stabilized Agent Activity & Auto-Scroll ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Replaced the jumping in-thread live reasoning banner with a fixed-height pinned status/action dock above the composer (showing full step details on hover), eliminated the 1-frame `Save Agent Report` flash after saving a Canvas report, and added `ResizeObserver` scroll pinning so active content is never clipped at the bottom.
+- **Custom Window Re-Run & Rebooted Unicast Accuracy ([agent_service.py](agent_service.py), [telemetry_service.py](telemetry_service.py), [llm_manager.py](llm_manager.py), [agent_tools.py](agent_tools.py)):**
+  - Invalidated stale custom-window tool results and enforced `ACTIVE CUSTOM WINDOW OVERRIDE` when custom start/end bounds are adjusted on the same report.
+  - Enabled the `PRIMARY RECENT WAKE DRIVER IS UNICAST` guard even when since-boot broadcast totals are low (such as after an OS update reboot), resolved numeric UIDs (e.g. `uid=10504` -> `eWeLink Smart Home`) in live ADB Wi-Fi multicast inspections, and forbade recommending Google Play Services force-stops or `dumpsys batterystats --reset` filler commands.
+
 ## Version 2.0.48 - 2026-12-12
 
 ### Improvements & Fixes
