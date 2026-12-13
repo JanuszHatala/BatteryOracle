@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.51] - 2026-12-13
+- **Deterministic Forensic Opportunity Engine (`forensic_engine.py`, `telemetry_service.py`, `Dockerfile`):** Added `segment_temporal_bursts`, `build_actionable_opportunity_ledger`, and `format_opportunity_ledger_for_llm` to cross-join apps, partial wakelocks, active Wi-Fi multicast locks, and 15-minute wakeup bursts against `config_snapshot` and Brain rules before LLM inference, plus a companion Night/24h snapshot in `build_executive_digest_for_agent` and `LOW_YIELD` broadcast / `NEAR_PHYSICAL_FLOOR` baseline verdicts.
+- **Global Holistic Device Advisor & Streamlined Prompts (`agent_service.py`, `llm_manager.py`, `InteractiveInvestigationPanel.tsx`, `DiagnosisCard.tsx`):** Added `audit_device` and `save_dossier` holistic presets, elevated `OPPORTUNITY LEDGER FIRST` in `_build_system_prompt` and `single_diagnosis`, switched the Device Advisor's primary quick-action dock to a single global **Audit Report** / **Save Dossier** flow per bugreport, and exposed holistic dossiers in `DiagnosisCard`'s `Agent` tab across scopes.
+
 ## [2.0.50] - 2026-12-13
 - **Diagnostic Mode Underline Tabs (`DiagnosisCard.tsx`):** Replaced the pill-button `One-Shot` / `Agent` switcher with classic bottom-border underline tabs (`role="tablist"`) flush on the Row 2 hairline so they are visually distinct from the `One-Shot` / `Re-Run` action button.
 - **Advisor Chapter Dividers & Subtle Message Timestamps (`InteractiveInvestigationPanel.tsx`):** Differentiated report-change `focus_switch` dividers (indigo gradient chapter divider with report icon) from same-report scope changes (subtle dashed `Scope: ...` divider), and added subtle hover-emphasized `formatTime` timestamps (with full date+seconds tooltips) on user and Agent messages.

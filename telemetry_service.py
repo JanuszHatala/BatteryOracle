@@ -1050,6 +1050,57 @@ def build_executive_digest_for_agent(
         except Exception:
             pass
 
+    # Companion Night / 24h Snapshot + Deterministic Forensic Opportunity Ledger
+    comp_scope = "all" if scope == "night" else "night"
+    comp_kpis = None
+    comp_rollup = None
+    try:
+        cs_dt, ce_dt, c_sl_df = get_effective_telemetry_bounds(report=report, scope=comp_scope)
+        comp_kpis = (
+            parser.compute_window_kpis(c_sl_df, window_start=cs_dt, window_end=ce_dt, full_history_df=df_h)
+            if comp_scope == "night"
+            else parser.compute_window_kpis(c_sl_df, full_history_df=df_h)
+        )
+        comp_rollup = parser.summarize_rollups_in_window(st.get("timeline_rollups"), cs_dt, ce_dt, uid_map=uid_map)
+        comp_label = "24h Full Snapshot" if comp_scope == "all" else "Night Standby Snapshot"
+        comp_wifi_hr = comp_rollup.get("wifi_wakeups_per_hr") if comp_rollup else None
+        comp_wifi_str = f", wifi_wakes={comp_wifi_hr}/hr" if comp_wifi_hr is not None else ""
+        comp_scr_off = comp_kpis.get("screen_off_rate_per_hr")
+        comp_scr_str = f", screen_off={comp_scr_off:.2f}%/hr" if comp_scr_off is not None else ""
+        lines.append(
+            f"• Companion {comp_label}: {comp_kpis.get('start_time')} -> {comp_kpis.get('end_time')} "
+            f"({comp_kpis.get('duration_hrs', 0):.1f}h) | Rate: {comp_kpis.get('rate_per_hr', 0):.2f}%/hr"
+            f"{comp_scr_str}{comp_wifi_str}"
+        )
+    except Exception:
+        pass
+
+    try:
+        import forensic_engine
+        import agent_brain
+        dev_key_led = agent_brain.normalize_device_key(report.get("device_info", ""))
+        prot_led = agent_brain.get_protected_packages(dev_key_led)
+        night_k = kpis if scope == "night" else (comp_kpis if comp_scope == "night" else None)
+        night_r = rollup_summary if scope == "night" else (comp_rollup if comp_scope == "night" else None)
+        ledger = forensic_engine.build_actionable_opportunity_ledger(
+            report,
+            scope=scope,
+            custom_start=custom_start,
+            custom_end=custom_end,
+            protected_packages=prot_led,
+            kpis=kpis,
+            rollup_summary=rollup_summary,
+            night_kpis=night_k,
+            night_rollup=night_r,
+            window_start=s_dt,
+            window_end=e_dt,
+        )
+        ledger_str = forensic_engine.format_opportunity_ledger_for_llm(ledger)
+        if ledger_str:
+            lines.append(ledger_str)
+    except Exception:
+        pass
+
     return "\n".join(lines), kpis
 
 
@@ -1152,6 +1203,36 @@ def run_single_diagnosis(
     safety_alerts = _build_config_safety_alerts(report.get("config_snapshot"), protected_pkgs)
     if safety_alerts:
         filtered_telemetry = "\n".join(safety_alerts) + "\n\n" + filtered_telemetry
+
+    try:
+        import forensic_engine
+        night_k_single = kpis if scope == "night" else None
+        night_r_single = rollup_single if scope == "night" else None
+        if scope != "night":
+            try:
+                ns_dt, ne_dt, n_sl_df = get_effective_telemetry_bounds(report=report, scope="night")
+                night_k_single = parser.compute_window_kpis(n_sl_df, window_start=ns_dt, window_end=ne_dt, full_history_df=report.get("history_data"))
+                night_r_single = parser.summarize_rollups_in_window(st_single.get("timeline_rollups"), ns_dt, ne_dt, uid_map=uid_map_single)
+            except Exception:
+                pass
+        ledger_single = forensic_engine.build_actionable_opportunity_ledger(
+            report,
+            scope=scope,
+            custom_start=custom_start,
+            custom_end=custom_end,
+            protected_packages=protected_pkgs,
+            kpis=kpis,
+            rollup_summary=rollup_single,
+            night_kpis=night_k_single,
+            night_rollup=night_r_single,
+            window_start=s_dt,
+            window_end=e_dt,
+        )
+        ledger_single_str = forensic_engine.format_opportunity_ledger_for_llm(ledger_single)
+        if ledger_single_str:
+            filtered_telemetry = f"{ledger_single_str}\n\n{filtered_telemetry}"
+    except Exception:
+        pass
 
     timezone = db.get_setting("device_timezone", "UTC")
     formatted_diag_prompt = diag_prompt_tmpl.format(

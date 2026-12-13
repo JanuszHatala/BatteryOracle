@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.51 - 2026-12-13
+
+### Improvements & Fixes
+- **Deterministic Forensic Opportunity Engine ([forensic_engine.py](forensic_engine.py), [telemetry_service.py](telemetry_service.py)):**
+  - Pre-joins apps, partial wakelocks, active Wi-Fi multicast locks, and 15-minute wakeup bursts against point-in-time AppOps/Doze/bucket config and pinned Brain rules before AI generation, surfacing hidden idle culprits (such as long background wakelocks on low-mAh apps), time-clustered Wi-Fi bursts, diminishing-returns LAN broadcast verdicts, and physical standby floor estimates.
+  - Injects a companion Night/24h snapshot into the Agent digest so the Advisor sees both daytime idle and overnight standby in one pass.
+- **Global Holistic Device Advisor ([agent_service.py](agent_service.py), [llm_manager.py](llm_manager.py), [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx), [DiagnosisCard.tsx](frontend/src/components/workspace/DiagnosisCard.tsx)):**
+  - Consolidated the Agent's primary workflow into a single global **Audit Report** -> **Save Dossier** flow per bugreport (eliminating repetitive 4-scope prompting while keeping `Investigate Focus` available in `⋯ More`), and made holistic Device Advisor Dossiers viewable from the `Agent` tab across all scopes.
+
 ## Version 2.0.50 - 2026-12-13
 
 ### Improvements & Fixes

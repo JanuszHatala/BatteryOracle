@@ -1435,6 +1435,17 @@ def test_custom_bounds_change_compacts_stale_tools_and_injects_override(monkeypa
     assert "ACTIVE CUSTOM WINDOW OVERRIDE" in prompt
 
 
+def test_audit_device_and_save_dossier_presets_and_ledger_rule():
+    import inspect
+    assert "audit_device" in agent_service._ADVISOR_PRESETS
+    assert "save_dossier" in agent_service._ADVISOR_PRESETS
+    assert "DETERMINISTIC FORENSIC OPPORTUNITY LEDGER" in agent_service._ADVISOR_PRESETS["audit_device"]
+    assert "OPPORTUNITY LEDGER FIRST" in inspect.getsource(agent_service._build_system_prompt)
+    rep = {"id": 97, "custom_name": "Day 85", "filename": "r97.zip"}
+    assert "Audit Device: Day 85 (#97)" in agent_service._format_preset_display_label("audit_device", rep, "all")
+    assert "Save Optimization Dossier: Day 85 (#97)" in agent_service._format_preset_display_label("save_dossier", rep, "all")
+
+
 
 
 

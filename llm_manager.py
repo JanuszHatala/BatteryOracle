@@ -209,6 +209,7 @@ STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 - **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling.
 
 ### 3. 🛠️ Prioritized Action Plan & Trade-Off Matrix
+- **Opportunity Ledger Adherence**: If a `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` appears in telemetry, prioritize its `Verified Actionable ADB Targets` and `Verified Non-ADB Settings / Usage Levers`, skip any package listed under `Already Fully Restricted`, heed `LOW_YIELD` LAN/broadcast verdicts instead of repeating IoT Guest Wi-Fi as Action #1, and cite its `Temporal Wake Pattern` burst windows directly.
 - **Primary Unicast Driver Priority**: If `PRIMARY RECENT WAKE DRIVER IS UNICAST` is reported for this window, make stopping or isolating that exact decoded source **Action #1** before secondary LAN broadcast or IoT items. However, if telemetry notes `SCOPE MISMATCH / QUIET WINDOW`, do NOT blame that wider-capture source as active in this window - confirm it was dormant here and frame maintaining dormancy as a preventive note.
 - If the device is already in a hardened, well-tuned state: EXPLICITLY CONFIRM that previous optimizations (AOD off, wake gestures off, scan toggles off, mobile data always active off, restricted apps) are active and verified. Do NOT repeat instructions to change them.
 - Provide 2 to 4 genuinely NEW, high-impact fixes categorized by:

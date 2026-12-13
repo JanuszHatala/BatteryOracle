@@ -78,10 +78,17 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
     () => scopeArtifacts.filter((a) => a.mode === 'one_shot').sort((a, b) => b.version - a.version),
     [scopeArtifacts]
   );
-  const agentVersions = useMemo(
-    () => scopeArtifacts.filter((a) => a.mode === 'interactive').sort((a, b) => b.version - a.version),
-    [scopeArtifacts]
-  );
+  const agentVersions = useMemo(() => {
+    const exact = artifacts.filter((a) => a.mode === 'interactive' && a.scope === scope);
+    const holistic = scope !== 'all'
+      ? artifacts.filter((a) => a.mode === 'interactive' && a.scope === 'all')
+      : [];
+    return [...exact, ...holistic].sort((a, b) => {
+      if (a.scope === scope && b.scope !== scope) return -1;
+      if (a.scope !== scope && b.scope === scope) return 1;
+      return b.version - a.version;
+    });
+  }, [artifacts, scope]);
 
   const activeVersions = viewMode === 'one_shot' ? oneShotVersions : agentVersions;
   const activeArtifact =
@@ -284,7 +291,7 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
               }}
               options={activeVersions.map((v, idx) => ({
                 value: String(v.id),
-                label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}${idx === 0 ? ' · Latest' : ''}`,
+                label: `v${v.version} · ${formatDateTime(v.created_at, { includeYear: false })}${v.scope !== scope ? ' · Holistic' : ''}${idx === 0 ? ' · Latest' : ''}`,
                 badge: v.mode === 'interactive' ? 'Agent' : 'One-Shot',
               }))}
               className="w-auto min-w-[200px] max-w-[265px]"
@@ -371,7 +378,7 @@ export const DiagnosisCard: React.FC<DiagnosisCardProps> = ({
             <FileText className="w-8 h-8 text-slate-600" />
             <p className="text-sm text-slate-400">
               {viewMode === 'interactive'
-                ? `No Interactive Agent report for ${scopeLabel} yet. Run the Interactive Agent in the right panel to generate one.`
+                ? `No Device Advisor Dossier for this report yet. Click "Audit Report" in the Device Advisor panel on the right.`
                 : `No One-Shot diagnosis generated for ${scopeLabel} yet. Click "One-Shot" above to run it.`}
             </p>
           </div>

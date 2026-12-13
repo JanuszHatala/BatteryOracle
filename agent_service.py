@@ -187,7 +187,8 @@ AVAILABLE TOOLS:
 {chr(10).join(tool_lines) if tool_lines else '(No tools enabled)'}
 
 RULES:
-1. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice. Keep `web_search` focused (at most 2-3 queries per turn unless genuinely distinct facts are missing).
+1. OPPORTUNITY LEDGER FIRST (HIGHEST PRIORITY): Read the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` in the Executive Telemetry Digest first. It is pre-verified against `config_snapshot` and Brain rules. Lead with its `Verified Actionable ADB Targets` and `Verified Non-ADB Settings / Usage Levers`, respect its `Temporal Wake Pattern` burst windows, heed `LOW_YIELD` broadcast verdicts instead of repeating IoT Guest Wi-Fi boilerplate, never re-recommend `Already Fully Restricted` packages, and clearly state the `Physical Standby Floor` when overnight drain is already near the hardware baseline.
+2. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice. Keep `web_search` focused (at most 2-3 queries per turn unless genuinely distinct facts are missing).
 2. ADAPTIVE INQUIRY (NON-SCHEMATIC): Never follow a rigid fixed template (such as always asking 2 questions then immediately writing a report). Decide dynamically based on actual evidence gaps:
    - INVESTIGATE BEFORE SYNTHESIZING: When starting an investigation or generating a Canvas report on a bugreport, ALWAYS call `compare_with_previous_reports` (and `adb_inspect` if Live ADB is Connected and live state verification adds value) before jumping straight to `synthesize_report`.
    - Ask 0 questions and go directly to `synthesize_report` ONLY if telemetry, tools, and Agent Brain already explain a familiar baseline conclusively without any unexplained swing or unverified experiment.
@@ -1407,7 +1408,7 @@ def _run_agent_loop_stream(
                 return
 
             if (
-                active_preset_key in ("investigate", "live_adb_probe")
+                active_preset_key in ("investigate", "audit_device", "live_adb_probe")
                 and tool_calls_this_turn == 0
                 and not force_finalize
                 and not retried_missing_tools
@@ -1431,7 +1432,7 @@ def _run_agent_loop_stream(
                 has_archive = bool(report.get("archive_path"))
                 adb_online = any(d.get("state") == "device" for d in (adb_status.get("devices") or []))
                 needs_investigate_compare = (
-                    active_preset_key == "investigate"
+                    active_preset_key in ("investigate", "audit_device")
                     and len(device_reports) >= 2
                     and not has_compare_or_scope_tool
                 )
@@ -1950,6 +1951,23 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
 
 
 _ADVISOR_PRESETS = {
+    "audit_device": (
+        "Run a holistic Device Advisor Audit across the latest bugreport (both daytime idle and overnight standby) plus multi-day history. "
+        "Do NOT emit `synthesize_report` yet. First call `compare_with_previous_reports` (and `adb_inspect` once if Live ADB is Connected, "
+        "e.g. `dumpsys wifi` with `filter_regex='Multicast|mInIdleMode|StaFrequency'`). "
+        "Then ground your response in the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` in the Executive Digest and reply via `reply_user` "
+        "with a crisp, non-repetitive **Proactive Device Brief** covering: "
+        "(1) **Progress & Floor Status** (did prior tweaks work? 24h daytime idle vs Companion Night rate vs Physical Standby Floor), "
+        "(2) **New / Unaddressed Culprits** (strictly from `Verified Actionable ADB Targets` and `Verified Non-ADB Settings / Usage Levers` — "
+        "never repeating `Already Fully Restricted` apps or `LOW_YIELD` broadcast/router boilerplate), "
+        "(3) **Ready-to-Apply Action Checklist** (exact Settings paths + verified missing `adb shell` commands, or offer approval-gated `adb_execute` if Live ADB is Connected), and "
+        "(4) **Next Step** (save the holistic Optimization Dossier, apply a fix, or stop tweaking if already near the physical floor)."
+    ),
+    "save_dossier": (
+        "Verify multi-day trends (`compare_with_previous_reports`) if not yet fetched for this bugreport, "
+        "then synthesize a complete 4-section holistic **Device Optimization Dossier** (`scope='all'`, covering daytime idle + overnight standby + multi-day trend + verified action checklist) "
+        "strictly grounded in the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER`, active Brain rules, and any live ADB findings."
+    ),
     "investigate": (
         "Run a live interactive forensic investigation for the currently focused bugreport and time window. "
         "Do NOT emit `synthesize_report` yet. First call `compare_with_previous_reports` (and `get_scope_telemetry` / "
@@ -1999,6 +2017,8 @@ def _format_preset_display_label(preset_key: str, report: Dict[str, Any], scope:
     rep_label = (report.get("custom_name") or report.get("filename") or f"Report #{report['id']}").strip()
     scope_label = _SCOPE_DISPLAY_NAMES.get(scope, scope)
     mapping = {
+        "audit_device": f"Audit Device: {rep_label} (#{report['id']}) · Holistic",
+        "save_dossier": f"Save Optimization Dossier: {rep_label} (#{report['id']})",
         "investigate": f"Investigate: {rep_label} (#{report['id']}) · {scope_label}",
         "live_adb_probe": f"Live ADB Probe: {rep_label} (#{report['id']})",
         "propose_experiment": f"Propose Experiment based on {rep_label} (#{report['id']})",
@@ -2202,7 +2222,7 @@ def start_or_continue_device_advisor_stream(
             })
 
     preset_key = (action_preset or "").strip().lower()
-    if preset_key == "write_report":
+    if preset_key in ("write_report", "save_dossier"):
         request_new_report = True
     raw_msg_text = (message or "").strip()
     if raw_msg_text:

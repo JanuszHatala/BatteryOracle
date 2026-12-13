@@ -914,7 +914,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       markAllStepsDone();
       setMemoryUpdates(ev.session?.memory_updates || ev.memory_updates || []);
       if (ev.artifact && (ev.artifact.mode || 'interactive') === 'interactive') {
-        setOptimisticSavedFocus(currentFocusKey);
+        setOptimisticSavedFocus(`${reportId}:${ev.artifact.scope || scope}`);
       }
       if (ev.session?.messages) {
         setMessages(ev.session.messages);
@@ -930,7 +930,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             summary_snippet: ev.artifact!.summary_snippet,
             mode: ev.artifact!.mode,
             focus_report_id: reportId,
-            focus_scope: scope,
+            focus_scope: ev.artifact!.scope || scope,
             created_at: ev.artifact!.created_at
           }
         ]);
@@ -1222,12 +1222,19 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const handleAdvisorAction = async (opts: {
     message?: string;
-    actionPreset?: 'investigate' | 'review_one_shot' | 'evaluate_experiments' | 'write_report' | 'live_adb_probe' | 'propose_experiment';
+    actionPreset?: 'audit_device' | 'save_dossier' | 'investigate' | 'review_one_shot' | 'evaluate_experiments' | 'write_report' | 'live_adb_probe' | 'propose_experiment';
     requestNewReport?: boolean;
   }) => {
     const trimmed = (opts.message ?? '').trim();
     const shortFocus = formatReportShortLabel(reportId, reportName);
+    const isHolisticPreset = opts.actionPreset === 'audit_device' || opts.actionPreset === 'save_dossier';
+    const effScope = isHolisticPreset ? 'all' : scope;
+    const isNewReportReq = Boolean(
+      opts.requestNewReport || opts.actionPreset === 'write_report' || opts.actionPreset === 'save_dossier'
+    );
     const presetLabels: Record<string, string> = {
+      audit_device: `Audit Device: ${shortFocus} · Holistic`,
+      save_dossier: `Save Optimization Dossier: ${shortFocus}`,
       investigate: `Investigate current focus (${shortFocus} · ${SCOPE_LABELS[scope] || scope})`,
       live_adb_probe: `Run live ADB state probe against ${shortFocus}`,
       propose_experiment: `Propose next isolation experiment for ${shortFocus}`,
@@ -1251,12 +1258,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         deviceKey,
         {
           report_id: reportId,
-          scope,
-          custom_start: customStart,
-          custom_end: customEnd,
+          scope: effScope,
+          custom_start: effScope === 'custom' ? customStart : undefined,
+          custom_end: effScope === 'custom' ? customEnd : undefined,
           message: trimmed || undefined,
           action_preset: opts.actionPreset,
-          request_new_report: Boolean(opts.requestNewReport || opts.actionPreset === 'write_report'),
+          request_new_report: isNewReportReq,
           tool_policy_overrides: toolOverrides,
           agent_provider: agentProviderOv || undefined,
           agent_model: agentModelOv || undefined,
@@ -1265,7 +1272,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         },
         handleStreamEvent
       );
-      if (opts.actionPreset === 'write_report' || opts.requestNewReport) {
+      if (isNewReportReq) {
         refreshArtifacts();
       }
     } catch (err) {
@@ -1952,21 +1959,26 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const agentScopeArtifacts = scopeArtifacts.filter((a) => a.mode === 'interactive');
+  const anyAgentArtifactsForReport = artifacts.filter((a) => a.mode === 'interactive');
   const hasAgentForScope = agentScopeArtifacts.length > 0 || optimisticSavedFocus === currentFocusKey;
+  const hasAnyAgentForReport =
+    anyAgentArtifactsForReport.length > 0 || Boolean(optimisticSavedFocus?.startsWith(`${reportId}:`));
   useEffect(() => {
-    if (agentScopeArtifacts.length > 0 && optimisticSavedFocus === currentFocusKey) {
+    if (anyAgentArtifactsForReport.length > 0 && optimisticSavedFocus?.startsWith(`${reportId}:`)) {
       setOptimisticSavedFocus(null);
     }
-  }, [agentScopeArtifacts.length, optimisticSavedFocus, currentFocusKey]);
-  const latestScopeArtifact = agentScopeArtifacts[0] || scopeArtifacts[0];
+  }, [anyAgentArtifactsForReport.length, optimisticSavedFocus, reportId]);
+  const latestScopeArtifact = agentScopeArtifacts[0] || anyAgentArtifactsForReport[0] || scopeArtifacts[0];
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
-  const { hasInvestigatedFocus, hasFocusFindings } = React.useMemo(() => {
+  const { hasInvestigatedFocus, hasAuditedReport, hasReportFindings } = React.useMemo(() => {
     let curRid: number | undefined = undefined;
     let curScope: string | undefined = undefined;
     let investigated = hasAgentForScope;
-    let hasFindings = hasAgentForScope;
+    let auditedReport = hasAnyAgentForReport;
+    let reportFindings = hasAnyAgentForReport;
     let lastUserWasInvestigate = false;
+    let lastUserWasAudit = false;
 
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
@@ -1974,6 +1986,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         curRid = m.report_id ?? curRid;
         curScope = m.scope ?? curScope;
         lastUserWasInvestigate = false;
+        lastUserWasAudit = false;
         continue;
       }
 
@@ -1982,6 +1995,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         if (m.focus_scope !== undefined) curScope = m.focus_scope;
         const content = (m.content || '').trim();
         const preset = (m.preset || '').toLowerCase();
+        lastUserWasAudit =
+          preset === 'audit_device' ||
+          preset === 'investigate' ||
+          content.startsWith('Audit Device:') ||
+          content.startsWith('Investigate:');
         lastUserWasInvestigate =
           preset === 'investigate' ||
           content.startsWith('Investigate:') ||
@@ -1992,24 +2010,32 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       if (m.role === 'assistant') {
         const effRid = m.focus_report_id ?? curRid;
         const effScope = m.focus_scope ?? curScope;
-        const matchesFocus = effRid === reportId && effScope === scope;
+        const matchesReport = effRid === reportId;
+        const matchesFocus = matchesReport && effScope === scope;
         const isNonEmpty =
           m.type === 'artifact' ||
           (m.type === 'reply' && Boolean((m.content || '').trim()));
+        if (matchesReport && isNonEmpty) {
+          reportFindings = true;
+          if (m.type === 'artifact' || lastUserWasAudit) {
+            auditedReport = true;
+          }
+        }
         if (matchesFocus && isNonEmpty) {
-          hasFindings = true;
           if (m.type === 'artifact' || lastUserWasInvestigate) {
             investigated = true;
           }
         }
         lastUserWasInvestigate = false;
+        lastUserWasAudit = false;
       }
     }
     return {
       hasInvestigatedFocus: investigated,
-      hasFocusFindings: hasFindings,
+      hasAuditedReport: auditedReport,
+      hasReportFindings: reportFindings,
     };
-  }, [messages, reportId, scope, hasAgentForScope]);
+  }, [messages, reportId, scope, hasAgentForScope, hasAnyAgentForReport]);
 
   const renderStepIcon = (kind: InvestigationStep['kind']) => {
     if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
@@ -4120,8 +4146,9 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           );
         }
 
-        const showQuickInvestigate = !hasAgentForScope && !hasInvestigatedFocus;
-        const showQuickSaveAgentReport = !hasAgentForScope && hasFocusFindings;
+        const showQuickAudit = !hasAnyAgentForReport && !hasAuditedReport;
+        const showQuickSaveDossier = !hasAnyAgentForReport && hasReportFindings;
+        const shortReportTitle = formatReportShortLabel(reportId, reportName);
         const activeStep = status === 'running' ? steps.find((s) => s.status === 'in_progress') : undefined;
         const doneStepCount = steps.filter((s) => s.status === 'done').length;
         const runningTitle = activeStep ? activeStep.title : 'Inspecting telemetry, config history, and Brain...';
@@ -4150,37 +4177,37 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 )}
               </div>
             ) : (
-              sessionId && (showQuickInvestigate || showQuickSaveAgentReport) && (
+              sessionId && (showQuickAudit || showQuickSaveDossier) && (
                 <div className="min-h-[42px] flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] text-indigo-200">
                   <span
                     className="truncate"
-                    title={`Next steps for ${SCOPE_LABELS[scope] || scope}`}
+                    title={`Holistic Device Advisor for ${reportName || `Report #${reportId}`}`}
                   >
-                    {showQuickSaveAgentReport ? 'Next for ' : 'Suggested for '}
-                    <strong>{SCOPE_LABELS[scope] || scope}</strong>
+                    {showQuickSaveDossier ? 'Ready for ' : 'Device Advisor · '}
+                    <strong>{shortReportTitle}</strong>
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                    {showQuickInvestigate && (
+                    {showQuickAudit && (
                       <button
                         type="button"
-                        onClick={() => handleAdvisorAction({ actionPreset: 'investigate' })}
+                        onClick={() => handleAdvisorAction({ actionPreset: 'audit_device' })}
                         title={
                           adbConnected
-                            ? 'Run deep investigation: compare past bugreports, inspect raw dumpsys, and automatically check Live ADB state'
-                            : 'Run deep chat triage: compare past bugreports, inspect raw dumpsys, and summarize findings here'
+                            ? 'Run holistic Device Advisor Audit (daytime + overnight + multi-day comparison + Live ADB state)'
+                            : 'Run holistic Device Advisor Audit (daytime + overnight + multi-day comparison + Opportunity Ledger)'
                         }
                         className={`px-2 py-1 rounded-md font-medium inline-flex items-center gap-1 transition cursor-pointer ${
-                          showQuickSaveAgentReport
+                          showQuickSaveDossier
                             ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
                             : 'bg-indigo-600 hover:bg-indigo-500 text-white'
                         }`}
                       >
                         <Sparkles className="w-3 h-3" />
-                        <span>Investigate</span>
+                        <span>Audit Report</span>
                         {adbConnected && (
                           <span
                             className={`ml-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold inline-flex items-center gap-1 leading-none border ${
-                              showQuickSaveAgentReport
+                              showQuickSaveDossier
                                 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                 : 'bg-white/20 text-white border-white/25'
                             }`}
@@ -4191,15 +4218,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                         )}
                       </button>
                     )}
-                    {showQuickSaveAgentReport && (
+                    {showQuickSaveDossier && (
                       <button
                         type="button"
-                        onClick={() => handleAdvisorAction({ actionPreset: 'write_report' })}
-                        title={`Save these findings as a formal 4-section Agent Report under the Agent tab & Canvas for ${SCOPE_LABELS[scope] || scope}`}
+                        onClick={() => handleAdvisorAction({ actionPreset: 'save_dossier' })}
+                        title={`Save these holistic findings as a formal 4-section Device Optimization Dossier for ${shortReportTitle}`}
                         className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center gap-1 transition cursor-pointer shadow-sm"
                       >
                         <FileText className="w-3 h-3" />
-                        <span>Save Agent Report</span>
+                        <span>Save Dossier</span>
                       </button>
                     )}
                   </div>
@@ -4254,7 +4281,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
               <div className="flex items-center justify-between gap-1.5 flex-nowrap px-2 pb-1.5 pt-1.5 border-t border-slate-800/60">
                 {leftToolsCluster}
                 <div className="flex items-center gap-1 shrink-0">
-                  {!showQuickSaveAgentReport && (
+                  {!showQuickSaveDossier && (
                     <button
                       type="button"
                       onClick={() => handleSendFollowup(true)}

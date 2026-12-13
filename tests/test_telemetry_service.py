@@ -541,6 +541,54 @@ def test_format_forensics_labels_since_boot_emits_dhd_delta_and_guards_gms_multi
     assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" in txt
     assert "TCP src 192.168.1.50 -> device :41295 (300x [persistent LAN TCP keepalive" in txt
     assert "NEVER recommend force-stopping com.google.android.gms in Settings UI" in txt
+
+
+def test_digest_and_single_diagnosis_include_opportunity_ledger_and_companion_snapshot(monkeypatch):
+    import llm_manager
+    captured = {}
+
+    def fake_llm(messages, **kwargs):
+        captured["single_prompt"] = messages[0]["content"]
+        return "Mock One-Shot"
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+    monkeypatch.setattr(telemetry_service.db, "get_latest_device_profile", lambda: None)
+    monkeypatch.setattr(telemetry_service.db, "get_active_wifi_routers", lambda: [])
+
+    report = {
+        "id": 97,
+        "custom_name": "R97",
+        "filename": "nonexistent.zip",
+        "timestamp_str": "2026-12-13 10:28",
+        "device_info": "Google Blazer | Build: TEST | Capacity: 4825 mAh",
+        "summary_text": "Estimated Power Use:\nScreen: 10 mAh",
+        "history_data": pd.DataFrame({
+            "timestamp": pd.to_datetime(["2026-12-12 10:30:00", "2026-12-12 23:00:00", "2026-12-13 10:00:00"]),
+            "level": [100, 64, 53],
+            "screen": [False, False, False],
+        }),
+        "structured_telemetry": {
+            "apps": [
+                {"uid": "u0a439", "package": "com.estmob.android.sendanywhere", "friendly": "Send Anywhere", "total_mah": 5.26, "fg_mah": 0.0, "bg_mah": 0.68, "fgs_mah": 0.0, "cached_mah": 4.58, "screen_off_mah": 4.89},
+            ],
+            "partial_wakelocks": [
+                {"uid": "u0a439", "package": "com.estmob.android.sendanywhere", "friendly": "Send Anywhere", "tag": "TickJobService", "duration_str": "22m 19s", "count": 5},
+            ],
+        },
+        "config_snapshot": {
+            "source": "bugreport",
+            "appops": {"run_in_background_ignore": [], "run_any_in_background_ignore": []},
+        },
+    }
+
+    digest, _ = telemetry_service.build_executive_digest_for_agent(report, scope="all")
+    assert "Companion Night Standby Snapshot:" in digest
+    assert "DETERMINISTIC FORENSIC OPPORTUNITY LEDGER" in digest
+    assert "com.estmob.android.sendanywhere" in digest
+
+    telemetry_service.run_single_diagnosis(report, scope="all")
+    assert "DETERMINISTIC FORENSIC OPPORTUNITY LEDGER" in captured["single_prompt"]
+    assert "com.estmob.android.sendanywhere" in captured["single_prompt"]
     assert "adb shell am force-stop <package>" not in txt
 
     single_prompt = telemetry_service.llm_manager.DEFAULT_PROMPTS["single_diagnosis"]
@@ -693,6 +741,54 @@ def test_format_forensics_unicast_warning_fires_even_when_broadcast_pct_is_low()
     assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" in txt
     assert "since-boot broadcast/multicast share is only 3.4%" in txt
     assert "NEVER recommend force-stopping com.google.android.gms in Settings UI" in txt
+
+
+def test_digest_and_single_diagnosis_include_opportunity_ledger_and_companion_snapshot(monkeypatch):
+    import llm_manager
+    captured = {}
+
+    def fake_llm(messages, **kwargs):
+        captured["single_prompt"] = messages[0]["content"]
+        return "Mock One-Shot"
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+    monkeypatch.setattr(telemetry_service.db, "get_latest_device_profile", lambda: None)
+    monkeypatch.setattr(telemetry_service.db, "get_active_wifi_routers", lambda: [])
+
+    report = {
+        "id": 97,
+        "custom_name": "R97",
+        "filename": "nonexistent.zip",
+        "timestamp_str": "2026-12-13 10:28",
+        "device_info": "Google Blazer | Build: TEST | Capacity: 4825 mAh",
+        "summary_text": "Estimated Power Use:\nScreen: 10 mAh",
+        "history_data": pd.DataFrame({
+            "timestamp": pd.to_datetime(["2026-12-12 10:30:00", "2026-12-12 23:00:00", "2026-12-13 10:00:00"]),
+            "level": [100, 64, 53],
+            "screen": [False, False, False],
+        }),
+        "structured_telemetry": {
+            "apps": [
+                {"uid": "u0a439", "package": "com.estmob.android.sendanywhere", "friendly": "Send Anywhere", "total_mah": 5.26, "fg_mah": 0.0, "bg_mah": 0.68, "fgs_mah": 0.0, "cached_mah": 4.58, "screen_off_mah": 4.89},
+            ],
+            "partial_wakelocks": [
+                {"uid": "u0a439", "package": "com.estmob.android.sendanywhere", "friendly": "Send Anywhere", "tag": "TickJobService", "duration_str": "22m 19s", "count": 5},
+            ],
+        },
+        "config_snapshot": {
+            "source": "bugreport",
+            "appops": {"run_in_background_ignore": [], "run_any_in_background_ignore": []},
+        },
+    }
+
+    digest, _ = telemetry_service.build_executive_digest_for_agent(report, scope="all")
+    assert "Companion Night Standby Snapshot:" in digest
+    assert "DETERMINISTIC FORENSIC OPPORTUNITY LEDGER" in digest
+    assert "com.estmob.android.sendanywhere" in digest
+
+    telemetry_service.run_single_diagnosis(report, scope="all")
+    assert "DETERMINISTIC FORENSIC OPPORTUNITY LEDGER" in captured["single_prompt"]
+    assert "com.estmob.android.sendanywhere" in captured["single_prompt"]
 
 
 
