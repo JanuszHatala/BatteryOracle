@@ -1930,7 +1930,12 @@ def _ensure_legacy_artifacts_seeded_locked(report_id: int) -> None:
         mode = entry.get("mode") or "one_shot"
         session_id = entry.get("session_id")
         created_at = entry.get("updated_at") or utc_now_str()
-        title, snippet = _extract_artifact_title_and_snippet(text, norm_scope, 1)
+        _, snippet = _extract_artifact_title_and_snippet(text, norm_scope, 1)
+        title = build_descriptive_artifact_title(
+            scope=norm_scope,
+            content_md=text,
+            mode=mode,
+        )
         meta = {"seeded_from_legacy": True}
         if entry.get("qa_rounds") is not None:
             meta["qa_rounds"] = entry.get("qa_rounds")

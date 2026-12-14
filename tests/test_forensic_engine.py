@@ -391,3 +391,166 @@ def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cache
     assert "Cached-Only Radio Tail" in formatted
     assert "Already Fully Restricted" in formatted
     assert "Pinned Protected Apps" in formatted
+
+
+def test_same_cycle_delta_carryover_and_baseline_optimal_stop():
+    prev_report = {
+        "id": 97,
+        "structured_telemetry": {
+            "stats_cycle": {
+                "start_clock_time": "2026-12-12 11:14:36",
+                "time_on_battery_ms": 83_726_290,  # ~23.3h
+            },
+            "apps": [
+                {
+                    "uid": "u0a356",
+                    "package": "com.spotify.music",
+                    "friendly": "Spotify",
+                    "total_mah": 116.0,
+                    "fg_mah": 4.39,
+                    "fgs_mah": 105.0,
+                    "screen_off_mah": 26.07,
+                    "screen_off_breakdown": {"cpu": 2.36, "wakelock": 23.2},
+                },
+                {
+                    "uid": "u0a171",
+                    "package": "com.google.android.apps.weather",
+                    "friendly": "Google Weather",
+                    "total_mah": 1.17,
+                    "screen_off_mah": 1.04,
+                    "screen_off_breakdown": {"cpu": 0.04, "wakelock": 1.0},
+                },
+                {
+                    "uid": "u0a167",
+                    "package": "com.google.android.gms.ui",
+                    "friendly": "Google Play Services",
+                    "total_mah": 64.7,
+                    "screen_off_mah": 57.5,
+                    "screen_off_breakdown": {"mobile_radio": 43.1, "gnss": 5.33, "gnss_duration": "7m 12s 757ms"},
+                },
+            ],
+            "partial_wakelocks": [
+                {
+                    "package": "com.spotify.music",
+                    "friendly": "Spotify",
+                    "tag": "AudioMix",
+                    "duration_str": "3h 3m 11s 149ms",
+                    "count": 0,
+                },
+                {
+                    "package": "com.google.android.apps.weather",
+                    "friendly": "Google Weather",
+                    "tag": "SessionWorker",
+                    "duration_str": "2m 45s 0ms",
+                    "count": 4,
+                },
+            ],
+        },
+    }
+
+    curr_report = {
+        "id": 98,
+        "structured_telemetry": {
+            "stats_cycle": {
+                "start_clock_time": "2026-12-12 11:14:36",
+                "time_on_battery_ms": 143_675_828,  # ~39.9h
+            },
+            "apps": [
+                {
+                    "uid": "u0a356",
+                    "package": "com.spotify.music",
+                    "friendly": "Spotify",
+                    "total_mah": 116.0,
+                    "fg_mah": 4.39,
+                    "fgs_mah": 105.0,
+                    "screen_off_mah": 26.07,
+                    "screen_off_breakdown": {"cpu": 2.36, "wakelock": 23.2},
+                },
+                {
+                    "uid": "u0a171",
+                    "package": "com.google.android.apps.weather",
+                    "friendly": "Google Weather",
+                    "total_mah": 1.64,
+                    "screen_off_mah": 1.445,
+                    "screen_off_breakdown": {"cpu": 0.04, "wakelock": 1.4},
+                },
+                {
+                    "uid": "u0a167",
+                    "package": "com.google.android.gms.ui",
+                    "friendly": "Google Play Services",
+                    "total_mah": 115.0,
+                    "screen_off_mah": 90.9,
+                    "screen_off_breakdown": {"mobile_radio": 66.1, "gnss": 5.33, "gnss_duration": "7m 12s 896ms"},
+                },
+            ],
+            "partial_wakelocks": [
+                {
+                    "package": "com.spotify.music",
+                    "friendly": "Spotify",
+                    "tag": "AudioMix",
+                    "duration_str": "3h 3m 11s 149ms",
+                    "count": 0,
+                },
+                {
+                    "package": "com.google.android.apps.weather",
+                    "friendly": "Google Weather",
+                    "tag": "SessionWorker",
+                    "duration_str": "3m 32s 328ms",
+                    "count": 6,
+                },
+            ],
+            "wifi_multicast_forensics": {
+                "locks_held": [],
+                "wlan_wake_reasons": {
+                    "total_rx_data_wake": 25714,
+                    "rx_unicast": 23357,
+                    "rx_multicast": 173,
+                    "rx_broadcast": 2184,
+                    "broadcast_multicast_pct": 9.2,
+                },
+            },
+            "timeline_rollups": {
+                "bucket_minutes": 15,
+                "buckets": [
+                    {"bucket_start": f"2026-12-13 {h:02d}:00", "wake_reasons": {"860 aoc_chre_bt_offload_data_rx": 35}}
+                    for h in range(8)
+                ],
+            },
+        },
+        "config_snapshot": {
+            "appops": {
+                "run_in_background_ignore": ["com.google.android.apps.weather"],
+                "run_any_in_background_ignore": [],
+            },
+            "doze_whitelist": [],
+            "standby_buckets": {},
+        },
+    }
+
+    ledger = forensic_engine.build_actionable_opportunity_ledger(
+        curr_report,
+        scope="all",
+        kpis={"duration_hrs": 24.0, "rate_per_hr": 2.37, "screen_off_rate_per_hr": 1.47},
+        rollup_summary={"wifi_wakeups_per_hr": 33.0, "cellular_off_pct": 0.0},
+        night_kpis={"duration_hrs": 7.4, "rate_per_hr": 0.81, "screen_off_rate_per_hr": 0.70},
+        night_rollup={"wifi_wakeups_per_hr": 21.4, "cellular_off_pct": 0.0},
+        previous_report=prev_report,
+    )
+
+    assert ledger["cycle_delta"] is not None
+    assert ledger["cycle_delta"]["delta_hrs"] == 16.7
+    assert ledger["cycle_delta"]["gms_gnss_delta_s"] < 0.5
+    carry_pkgs = [c["package"] for c in ledger["cycle_delta"]["zero_growth_carryover"]]
+    assert "com.spotify.music" in carry_pkgs
+
+    # Carry-over Spotify AudioMix (0s delta) should NOT show as active AudioMix culprit; Weather (+47s / +0.4 mAh) is below noise floor
+    assert ledger["actionable_adb"] == []
+    settings_pkgs = [s["package"] for s in ledger["actionable_settings_only"]]
+    assert "com.spotify.music" not in settings_pkgs
+    assert ledger["baseline_verdict"]["status"] == "NEAR_PHYSICAL_FLOOR"
+    assert ledger["optimization_verdict"]["status"] == "BASELINE_OPTIMAL_STOP"
+
+    formatted = forensic_engine.format_opportunity_ledger_for_llm(ledger)
+    assert "Same-Cycle Carry-Over Check" in formatted
+    assert "Zero-growth carry-over" in formatted
+    assert "Optimization Verdict [BASELINE_OPTIMAL_STOP]" in formatted

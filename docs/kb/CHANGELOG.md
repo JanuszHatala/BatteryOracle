@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.56] - 2026-12-14
+- **Same-Cycle Delta Subtraction & Diminishing-Returns Stop Condition (`forensic_engine.py`, `telemetry_service.py`, `tests/test_forensic_engine.py`):** Added `compute_same_cycle_deltas` and `_find_same_cycle_previous_report` to detect unreset Android battery cycles and score incremental energy/wakelock growth cleanly, raised micro-wakelock noise-floor thresholds (`>= 300s` or `>= 180s` with `>= 2.5 mAh`), gated pinned-app floor uplift on active pinned screen-off drain (`>= 10 mAh` or `>= 60s` wakelock), and added `BASELINE_OPTIMAL_STOP` optimization verdicts.
+- **Prompt Adherence & Descriptive Auto-Diagnose Titles (`llm_manager.py`, `agent_service.py`, `db.py`):** Enforced `Same-Cycle Carry-Over Check`, `BASELINE_OPTIMAL_STOP`, and strict `LOW_YIELD` Guest Wi-Fi omission rules across `single_diagnosis` and `_ADVISOR_PRESETS`, and updated `_ensure_legacy_artifacts_seeded_locked` to use `build_descriptive_artifact_title`.
+
 ## [2.0.55] - 2026-12-14
 - **Upload Modal Backdrop & ADB Capture Close Guard (`Modal.tsx`, `UploadModal.tsx`):** Added `closeOnBackdropClick` and `closeOnEscape` props to `Modal`, set `closeOnBackdropClick={false}` on `UploadModal`, and extended `preventClose` / `handleModalClose` to cover both `upload` and `adb` import modes.
 - **Exact Night Window Chart Shading (`DischargeChart.tsx`):** Fixed the `customBoundsMs` fallthrough to hourly matching in `formattedData` and adjusted `nightBands` / `customWindowBands` `endIdx` to `Math.max(currentStartIdx, i - 1)` so adjusted night windows shade exact boundaries.

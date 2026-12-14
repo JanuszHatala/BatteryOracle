@@ -866,6 +866,44 @@ def build_compact_summary(
     return "\n".join(lines)
 
 
+def _find_same_cycle_previous_report(report: Dict[str, Any], dev_key: str) -> Optional[Dict[str, Any]]:
+    """Return the most recent earlier report sharing the same unreset battery stats cycle."""
+    st_curr = report.get("structured_telemetry") or {}
+    sc_curr = st_curr.get("stats_cycle") or {}
+    clk_curr = str(sc_curr.get("start_clock_time") or "").strip()
+    ms_curr = int(sc_curr.get("time_on_battery_ms") or 0)
+    curr_id = report.get("id")
+    if not clk_curr or ms_curr <= 300_000 or not dev_key:
+        return None
+    try:
+        summaries = db.get_all_reports_summary(device_key=dev_key) or []
+    except Exception:
+        return None
+    checked = 0
+    for s in summaries:
+        sid = s.get("id")
+        if not sid or (curr_id and sid == curr_id):
+            continue
+        if curr_id and int(sid) > int(curr_id):
+            continue
+        checked += 1
+        if checked > 3:
+            break
+        try:
+            cand = db.get_report_by_id(int(sid))
+        except Exception:
+            continue
+        if not cand:
+            continue
+        cand_sc = (cand.get("structured_telemetry") or {}).get("stats_cycle") or {}
+        if (
+            str(cand_sc.get("start_clock_time") or "").strip() == clk_curr
+            and 0 < int(cand_sc.get("time_on_battery_ms") or 0) <= ms_curr - 300_000
+        ):
+            return cand
+    return None
+
+
 def build_executive_digest_for_agent(
     report: Dict[str, Any],
     scope: str = "night",
@@ -1082,6 +1120,7 @@ def build_executive_digest_for_agent(
         prot_led = agent_brain.get_protected_packages(dev_key_led)
         night_k = kpis if scope == "night" else (comp_kpis if comp_scope == "night" else None)
         night_r = rollup_summary if scope == "night" else (comp_rollup if comp_scope == "night" else None)
+        same_cycle_prev = _find_same_cycle_previous_report(report, dev_key_led)
         ledger = forensic_engine.build_actionable_opportunity_ledger(
             report,
             scope=scope,
@@ -1094,6 +1133,7 @@ def build_executive_digest_for_agent(
             night_rollup=night_r,
             window_start=s_dt,
             window_end=e_dt,
+            previous_report=same_cycle_prev,
         )
         ledger_str = forensic_engine.format_opportunity_ledger_for_llm(ledger)
         if ledger_str:
@@ -1215,6 +1255,13 @@ def run_single_diagnosis(
                 night_r_single = parser.summarize_rollups_in_window(st_single.get("timeline_rollups"), ns_dt, ne_dt, uid_map=uid_map_single)
             except Exception:
                 pass
+        dev_key_single = ""
+        try:
+            import agent_brain
+            dev_key_single = agent_brain.normalize_device_key(report.get("device_info", ""))
+        except Exception:
+            pass
+        same_cycle_prev_single = _find_same_cycle_previous_report(report, dev_key_single)
         ledger_single = forensic_engine.build_actionable_opportunity_ledger(
             report,
             scope=scope,
@@ -1227,6 +1274,7 @@ def run_single_diagnosis(
             night_rollup=night_r_single,
             window_start=s_dt,
             window_end=e_dt,
+            previous_report=same_cycle_prev_single,
         )
         ledger_single_str = forensic_engine.format_opportunity_ledger_for_llm(ledger_single)
         if ledger_single_str:

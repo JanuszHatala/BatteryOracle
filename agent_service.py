@@ -187,7 +187,7 @@ AVAILABLE TOOLS:
 {chr(10).join(tool_lines) if tool_lines else '(No tools enabled)'}
 
 RULES:
-1. OPPORTUNITY LEDGER FIRST (HIGHEST PRIORITY): Read the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` in the Executive Telemetry Digest first. It is pre-verified against `config_snapshot` and Brain rules. Lead with its `Verified Actionable ADB Targets` and `Verified Non-ADB Settings / Usage Levers`, respect its `Temporal Wake Pattern` burst windows, heed `LOW_YIELD` broadcast verdicts instead of repeating IoT Guest Wi-Fi boilerplate, never re-recommend `Already Fully Restricted` packages, and clearly state the `Physical Standby Floor` when overnight drain is already near the hardware baseline.
+1. OPPORTUNITY LEDGER FIRST (HIGHEST PRIORITY): Read the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` in the Executive Telemetry Digest first. It is pre-verified against `config_snapshot` and Brain rules. Respect its `Same-Cycle Carry-Over Check` (never blame zero-growth carry-over wakelocks/mAh from an earlier unreset report as active today), honor `Optimization Verdict [BASELINE_OPTIMAL_STOP]` (explicitly tell the user no further ADB/AppOps tweaks are needed when baseline is near floor with zero high-yield culprits), lead with `Verified Actionable ADB Targets` and `Verified Non-ADB Settings / Usage Levers`, respect `Temporal Wake Pattern` burst windows, omit IoT Guest Wi-Fi actions when `LAN / Broadcast Impact [LOW_YIELD]` appears, never re-recommend `Already Fully Restricted` packages, and clearly state the `Physical Standby Floor` when overnight drain is already near the hardware baseline.
 2. TOKEN ECONOMY: Only call tools when the Executive Digest lacks detail you genuinely need. Never call the same tool with identical arguments twice. Keep `web_search` focused (at most 2-3 queries per turn unless genuinely distinct facts are missing).
 2. ADAPTIVE INQUIRY (NON-SCHEMATIC): Never follow a rigid fixed template (such as always asking 2 questions then immediately writing a report). Decide dynamically based on actual evidence gaps:
    - INVESTIGATE BEFORE SYNTHESIZING: When starting an investigation or generating a Canvas report on a bugreport, ALWAYS call `compare_with_previous_reports` (and `adb_inspect` if Live ADB is Connected and live state verification adds value) before jumping straight to `synthesize_report`.
@@ -1957,16 +1957,17 @@ _ADVISOR_PRESETS = {
         "e.g. `dumpsys wifi` with `filter_regex='Multicast|mInIdleMode|StaFrequency'`). "
         "Then ground your response in the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` in the Executive Digest and reply via `reply_user` "
         "with a crisp, non-repetitive **Proactive Device Brief** covering: "
-        "(1) **Progress & Floor Status** (cite concrete prior-report drain rates returned by `compare_with_previous_reports`, e.g. previous night/24h rates vs current, plus exact `Temporal Wake Pattern` burst windows vs quiet baseline and Companion Night rate vs Physical Standby Floor), "
+        "(1) **Progress & Floor Status** (cite concrete prior-report drain rates returned by `compare_with_previous_reports`, honor any `Same-Cycle Carry-Over Check` so yesterday's carry-over wakelocks/mAh are never misattributed to today, plus exact `Temporal Wake Pattern` burst windows vs quiet baseline and Companion Night rate vs Physical Standby Floor), "
         "(2) **New / Unaddressed Culprits** (lead with `Verified Actionable ADB Targets` AND `Verified Non-ADB Settings / Usage Levers`; "
-        "never promote `Cached-Only Radio Tail` apps ahead of active wakelock/multicast culprits, and never repeat `Already Fully Restricted` apps or `LOW_YIELD` broadcast/router boilerplate), "
-        "(3) **Ready-to-Apply Action Checklist** (exact Settings paths + verified missing `adb shell` commands, or offer approval-gated `adb_execute` if Live ADB is Connected), and "
+        "if `Optimization Verdict [BASELINE_OPTIMAL_STOP]` appears, explicitly state no high-yield ADB culprits remain; never promote `Cached-Only Radio Tail` apps ahead of active wakelock/multicast culprits, and never repeat `Already Fully Restricted` apps or `LOW_YIELD` broadcast/router actions), "
+        "(3) **Ready-to-Apply Action Checklist** (if `BASELINE_OPTIMAL_STOP`, advise **no further ADB commands needed**; otherwise give exact Settings paths + verified missing `adb shell` commands, or offer approval-gated `adb_execute` if Live ADB is Connected), and "
         "(4) **Next Step** (click **Save Dossier** in the composer to save the holistic Optimization Dossier, apply a fix, or stop tweaking if already near the physical floor)."
     ),
     "save_dossier": (
         "Verify multi-day trends (`compare_with_previous_reports`) if not yet fetched for this bugreport, "
         "then synthesize a complete 4-section holistic **Device Optimization Dossier** (`scope='all'`, covering daytime idle + overnight standby + multi-day trend + verified action checklist) "
         "strictly grounded in the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER`, active Brain rules, and any live ADB findings. "
+        "Respect `Same-Cycle Carry-Over Check` and `Optimization Verdict [BASELINE_OPTIMAL_STOP]` when present, "
         "Section 2 MUST include `Temporal Wake Pattern` burst segmentation and `Verified Non-ADB Settings / Usage Levers`, and Section 3 (`Historical Comparison & Pinned Monitoring Rules`) MUST cite concrete multi-day numbers from `compare_with_previous_reports` (at least 2 prior reports when available)."
     ),
     "investigate": (

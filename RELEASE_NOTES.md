@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.56 - 2026-12-14
+
+### Improvements & Fixes
+- **Same-Cycle Carry-Over Delta Analyzer & Noise-Floor Stop Verdict ([forensic_engine.py](forensic_engine.py), [telemetry_service.py](telemetry_service.py)):**
+  - Automatically detects when consecutive bugreports share the same unreset `Statistics since last charge` start timestamp (after partial charging) and subtracts the earlier report's cumulative counters before scoring, preventing yesterday's wakelocks or active media sessions from being misattributed to today and giving smaller LLMs exact zero-growth vs. new-delta numbers.
+  - Added a `BASELINE_OPTIMAL_STOP` diminishing-returns verdict when overnight standby is already near the realistic physical floor and no high-yield unrestricted culprits remain, and refined physical-floor pinned-app adjustments to measure actual active screen-off load rather than unconditionally adding overhead.
+- **Stronger Ledger Grounding & Auto-Diagnose Title Fix ([llm_manager.py](llm_manager.py), [agent_service.py](agent_service.py), [db.py](db.py)):**
+  - Tightened One-Shot and Holistic Advisor directives to respect `Same-Cycle Carry-Over Check`, `BASELINE_OPTIMAL_STOP`, and `LOW_YIELD` LAN verdicts, and updated legacy/auto-diagnose artifact seeding to use descriptive titles instead of bare section headers.
+
 ## Version 2.0.55 - 2026-12-14
 
 ### Improvements & Fixes
