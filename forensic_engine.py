@@ -244,7 +244,12 @@ def _is_system_uid(pkg: str, uid: str = "") -> bool:
 
 
 def _is_core_system_util(pkg: str) -> bool:
-    return pkg in _CORE_SYSTEM_UTILITIES or pkg.startswith("com.android.providers.")
+    return (
+        pkg in _CORE_SYSTEM_UTILITIES
+        or pkg.startswith("com.android.providers.")
+        or pkg.startswith("com.google.android.appsearch")
+        or pkg.endswith(".apk")
+    )
 
 
 def _is_banking_or_2fa(pkg: str) -> bool:

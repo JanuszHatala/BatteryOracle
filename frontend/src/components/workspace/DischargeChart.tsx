@@ -127,8 +127,8 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
       }
 
       let isNightWindow = false;
-      if (customBoundsMs && pointMs !== null && pointMs >= customBoundsMs.startMs && pointMs <= customBoundsMs.endMs) {
-        isNightWindow = true;
+      if (customBoundsMs && pointMs !== null) {
+        isNightWindow = pointMs >= customBoundsMs.startMs && pointMs <= customBoundsMs.endMs;
       } else if (hour !== null) {
         if (effStartHour > effEndHour) {
           isNightWindow = hour >= effStartHour || hour < effEndHour;
@@ -166,7 +166,7 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
       if (pt.isNightWindow && currentStartIdx === null) {
         currentStartIdx = i;
       } else if (!pt.isNightWindow && currentStartIdx !== null) {
-        bands.push({ startIdx: currentStartIdx, endIdx: i });
+        bands.push({ startIdx: currentStartIdx, endIdx: Math.max(currentStartIdx, i - 1) });
         currentStartIdx = null;
       }
     });
@@ -210,7 +210,7 @@ export const DischargeChart: React.FC<DischargeChartProps> = ({
       if (pt.isCustomWindow && currentStartIdx === null) {
         currentStartIdx = i;
       } else if (!pt.isCustomWindow && currentStartIdx !== null) {
-        bands.push({ startIdx: currentStartIdx, endIdx: i });
+        bands.push({ startIdx: currentStartIdx, endIdx: Math.max(currentStartIdx, i - 1) });
         currentStartIdx = null;
       }
     });

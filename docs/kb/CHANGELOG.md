@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.55] - 2026-12-14
+- **Upload Modal Backdrop & ADB Capture Close Guard (`Modal.tsx`, `UploadModal.tsx`):** Added `closeOnBackdropClick` and `closeOnEscape` props to `Modal`, set `closeOnBackdropClick={false}` on `UploadModal`, and extended `preventClose` / `handleModalClose` to cover both `upload` and `adb` import modes.
+- **Exact Night Window Chart Shading (`DischargeChart.tsx`):** Fixed the `customBoundsMs` fallthrough to hourly matching in `formattedData` and adjusted `nightBands` / `customWindowBands` `endIdx` to `Math.max(currentStartIdx, i - 1)` so adjusted night windows shade exact boundaries.
+- **Mainline APEX Exclusion (`forensic_engine.py`, `tests/test_forensic_engine.py`):** Excluded `.apk` / `com.google.android.appsearch*` Mainline APEX modules in `_is_core_system_util` so `com.google.android.appsearch.apk` is never flagged for AppOps restriction.
+
 ## [2.0.54] - 2026-12-13
 - **Device Advisor `⋯ More` Re-Audit & `Update Dossier` Action (`InteractiveInvestigationPanel.tsx`):** Added `Re-run Holistic Audit` (`audit_device`) to the `⋯ More` menu so users can re-run the global brief after the quick-action dock hides, and switched the composer synthesis button to `Update Dossier` (`save_dossier`) when `hasAnyAgentForReport` is true.
 

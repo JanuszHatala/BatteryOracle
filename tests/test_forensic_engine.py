@@ -328,6 +328,17 @@ def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cache
                     "cached_mah": 0.0,
                     "screen_off_mah": 9.3,
                 },
+                {
+                    "uid": "u0a304",
+                    "package": "com.google.android.appsearch.apk",
+                    "friendly": "AppSearch Service",
+                    "total_mah": 4.26,
+                    "fg_mah": 0.0,
+                    "bg_mah": 4.26,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 0.0,
+                    "screen_off_mah": 3.41,
+                },
             ],
             "partial_wakelocks": [
                 {
@@ -363,6 +374,7 @@ def test_build_opportunity_ledger_excludes_camera_hardware_tts_and_demotes_cache
     assert "com.google.android.tts" not in adb_pkgs
     assert "com.google.android.dialer" not in adb_pkgs
     assert "com.google.android.projection.gearhead" not in adb_pkgs
+    assert "com.google.android.appsearch.apk" not in adb_pkgs
     assert "com.google.android.apps.tachyon" not in adb_pkgs
     assert "com.google.android.apps.maps" not in adb_pkgs
 

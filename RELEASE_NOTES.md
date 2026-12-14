@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.55 - 2026-12-14
+
+### Improvements & Fixes
+- **Upload Modal Backdrop Lock ([Modal.tsx](frontend/src/components/ui/Modal.tsx), [UploadModal.tsx](frontend/src/components/reports/UploadModal.tsx)):**
+  - Disabled backdrop-click dismissal on the Import Android Bugreport modal (and Escape/close while an upload or ADB capture is in progress) so clicking outside never hides an active import.
+- **Exact Night Window Shading on Discharge Curve ([DischargeChart.tsx](frontend/src/components/workspace/DischargeChart.tsx)):**
+  - Fixed a fallthrough bug where points outside an adjusted night range still matched the hourly check (causing shading to start earlier than the adjusted start time), and clamped band end indices so shaded regions stop cleanly at the last in-window sample.
+- **Mainline APEX System Module Exclusion ([forensic_engine.py](forensic_engine.py)):**
+  - Excluded Android Mainline APEX packages (e.g. `com.google.android.appsearch.apk`) from `Verified Actionable ADB Targets`.
+
 ## Version 2.0.54 - 2026-12-13
 
 ### Improvements & Fixes

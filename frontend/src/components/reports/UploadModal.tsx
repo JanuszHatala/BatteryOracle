@@ -174,7 +174,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   );
 
   const handleModalClose = () => {
-    if (modalState === 'uploading' && importMode === 'upload') return;
+    if (modalState === 'uploading') return;
     if (modalState === 'completed' && completedReport) {
       finishAndOpenReport(completedReport);
       return;
@@ -474,7 +474,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       onClose={handleModalClose}
       title={modalTitle}
       maxWidth="lg"
-      preventClose={modalState === 'uploading' && importMode === 'upload'}
+      preventClose={modalState === 'uploading'}
+      closeOnBackdropClick={false}
+      closeOnEscape={modalState !== 'uploading'}
     >
       {modalState === 'idle' ? (
         <form onSubmit={handleSubmit} className="space-y-5">
