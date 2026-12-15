@@ -540,6 +540,7 @@ def test_same_cycle_delta_carryover_and_baseline_optimal_stop():
     assert ledger["cycle_delta"] is not None
     assert ledger["cycle_delta"]["delta_hrs"] == 16.7
     assert ledger["cycle_delta"]["gms_gnss_delta_s"] < 0.5
+    assert ledger["cycle_delta"]["gms_scr_off_delta_mah"] == 33.4
     carry_pkgs = [c["package"] for c in ledger["cycle_delta"]["zero_growth_carryover"]]
     assert "com.spotify.music" in carry_pkgs
 
@@ -553,4 +554,5 @@ def test_same_cycle_delta_carryover_and_baseline_optimal_stop():
     formatted = forensic_engine.format_opportunity_ledger_for_llm(ledger)
     assert "Same-Cycle Carry-Over Check" in formatted
     assert "Zero-growth carry-over" in formatted
+    assert "33.4mAh screen-off" in formatted
     assert "Optimization Verdict [BASELINE_OPTIMAL_STOP]" in formatted

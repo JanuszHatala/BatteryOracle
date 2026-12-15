@@ -2889,12 +2889,21 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       {/* Always-Visible Docked Panel Area (above bottom toolbar, never hidden by scroll) */}
       {activePanel && (
         <div
-          className={`shrink-0 advisor-drawer-panel rounded-xl p-3 ${
+          className={`relative shrink-0 advisor-drawer-panel rounded-xl p-3 ${
             activePanel === 'adb'
               ? 'h-[470px] max-h-[65vh] flex flex-col overflow-hidden'
               : 'max-h-[48vh] overflow-y-auto space-y-2.5'
           }`}
         >
+          <button
+            type="button"
+            onClick={() => setActivePanel(null)}
+            aria-label="Close panel"
+            title="Close panel"
+            className="advisor-drawer-close-btn absolute top-2.5 right-2.5 z-20 w-6 h-6 rounded-md inline-flex items-center justify-center transition cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
           {activePanel === 'models' && (() => {
             const defaultAgentProv = globalSettings?.agent_llm_provider || globalSettings?.active_llm_provider || 'Google Gemini';
             const defaultAgentMod = globalSettings?.agent_llm_model || globalSettings?.active_llm_model || '';
@@ -2908,7 +2917,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
             return (
               <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                   <div>
                     <div className="text-xs font-semibold text-slate-100">Session Model Overrides</div>
                     <div className="text-[11px] text-slate-400">
@@ -2922,14 +2931,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     <Button variant="primary" size="sm" onClick={() => handleApplySessionModels(false)} disabled={savingModels}>
                       {savingModels ? 'Saving...' : 'Apply'}
                     </Button>
-                    <button
-                      type="button"
-                      onClick={() => setActivePanel(null)}
-                      className="p-1 text-slate-400 hover:text-slate-200 rounded"
-                      title="Close panel"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
 
@@ -3036,7 +3037,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
           {activePanel === 'artifacts' && (
             <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                 <span className="text-xs font-semibold text-slate-200">
                   Report Artifacts Library ({artifacts.length})
                 </span>
@@ -3062,14 +3063,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     }`}
                   >
                     All Scopes ({artifacts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActivePanel(null)}
-                    className="p-1 text-slate-400 hover:text-slate-200 rounded"
-                    title="Close panel"
-                  >
-                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -3191,16 +3184,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
           {activePanel === 'tools' && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                 <span className="text-xs font-semibold text-slate-200">Session Tool Policies</span>
-                <button
-                  type="button"
-                  onClick={() => setActivePanel(null)}
-                  className="p-1 text-slate-400 hover:text-slate-200 rounded"
-                  title="Close panel"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
               </div>
               {tools.length === 0 ? (
                 <div className="text-xs text-slate-400">No tools registered.</div>
@@ -3231,7 +3216,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
           {activePanel === 'brain' && (
             <div className="space-y-2.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                 <div className="flex items-center gap-1.5">
                   <Brain className="w-3.5 h-3.5 text-amber-400" />
                   <span className="font-semibold text-slate-100">Agent Brain · {deviceKey}</span>
@@ -3253,14 +3238,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       Full Brain Manager
                     </Button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setActivePanel(null)}
-                    className="p-1 text-slate-400 hover:text-slate-200 rounded"
-                    title="Close panel"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               </div>
 
@@ -3331,7 +3308,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             ];
             return (
               <div className="space-y-2.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                   <div>
                     <div className="font-semibold text-slate-100">Context Window Occupancy</div>
                     <div className="text-[11px] text-slate-400">
@@ -3349,14 +3326,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <Brain className="w-3 h-3 mr-1 text-amber-400" />
                       Brain
                     </Button>
-                    <button
-                      type="button"
-                      onClick={() => setActivePanel(null)}
-                      className="p-1 text-slate-400 hover:text-slate-200 rounded"
-                      title="Close panel"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
 
@@ -3390,7 +3359,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
           {activePanel === 'experiments' && (
             <div className="space-y-3 text-xs">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                 <div className="flex items-center gap-1.5 font-semibold text-slate-200">
                   <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
                   <span>Cross-Day Experiments · {deviceDisplayName || deviceKey}</span>
@@ -3407,9 +3376,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       Evaluate on {formatReportShortLabel(reportId, reportName)}
                     </Button>
                   )}
-                  <button type="button" onClick={() => setActivePanel(null)} className="p-1 text-slate-400 hover:text-slate-200 rounded">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               </div>
 
@@ -3504,7 +3470,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
             <div className="flex flex-col h-full min-h-0 gap-2 text-xs">
               {/* Pinned Top Section */}
               <div className="shrink-0 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 pr-8">
                   <div className="flex items-center gap-1.5 font-semibold text-slate-200 min-w-0">
                     <Terminal className={`w-3.5 h-3.5 shrink-0 ${isOnline ? 'text-emerald-400' : 'text-slate-400'}`} />
                     <span className="truncate">Live & Wireless ADB</span>
@@ -3564,14 +3530,6 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       <RefreshCw className={`w-3 h-3 mr-1 ${adbBusy || adbAction === 'refresh' ? 'animate-spin' : ''}`} />
                       {adbAction === 'refresh' ? 'Refreshing...' : 'Refresh'}
                     </Button>
-                    <button
-                      type="button"
-                      onClick={() => setActivePanel(null)}
-                      className="p-1 text-slate-400 hover:text-slate-200 rounded cursor-pointer"
-                      title="Close ADB panel"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </div>
 

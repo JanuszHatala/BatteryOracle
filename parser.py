@@ -2465,8 +2465,8 @@ def format_timeline_activity_for_llm(activity_data, uid_map=None):
     return "\n".join(out)
 
 
-def get_latest_night_window(min_time, max_time, start_hour=23, end_hour=7):
-    """Find the most recent contiguous overnight window within [min_time, max_time]."""
+def get_latest_night_window(min_time, max_time, start_hour=23, end_hour=7, history_df=None):
+    """Find the most recent contiguous overnight window within [min_time, max_time], trimming active sleep-edge usage."""
     candidate_end = max_time.replace(hour=end_hour, minute=0, second=0, microsecond=0)
     if max_time < candidate_end:
         if max_time.hour < end_hour:
@@ -2481,13 +2481,71 @@ def get_latest_night_window(min_time, max_time, start_hour=23, end_hour=7):
 
     candidate_start = max(min_time, candidate_start)
     candidate_end = min(max_time, candidate_end)
-    
-    # Ensure returned objects are pure python datetime for Streamlit widgets compatibility
+
+    if (
+        history_df is not None
+        and not history_df.empty
+        and "Time" in history_df.columns
+        and "Screen" in history_df.columns
+        and (candidate_end - candidate_start).total_seconds() >= 4 * 3600
+    ):
+        df = history_df.sort_values(by="Time")
+        has_charging = "Charging" in df.columns
+
+        def _is_idle_row(row) -> bool:
+            scr = str(row.get("Screen") or "").strip().lower()
+            chg = str(row.get("Charging") or "").strip().lower() if has_charging else "no"
+            return scr == "off" and chg != "yes"
+
+        # 1. Leading trim (up to 2.0h after candidate_start, preserving >= 4.0h)
+        lead_limit = candidate_start + pd.Timedelta(hours=2)
+        prior_rows = df[df["Time"] <= candidate_start]
+        init_idle = _is_idle_row(prior_rows.iloc[-1]) if not prior_rows.empty else True
+        lead_rows = df[(df["Time"] >= candidate_start) & (df["Time"] <= lead_limit)]
+        has_active_lead = (not init_idle) or any(not _is_idle_row(r) for _, r in lead_rows.iterrows())
+        if has_active_lead and not lead_rows.empty:
+            lead_list = lead_rows.to_dict("records")
+            for idx_r, r in enumerate(lead_list):
+                if not _is_idle_row(r):
+                    continue
+                t_off = r["Time"]
+                # Verify continuous idle for >= 30 minutes
+                stable_until = t_off + pd.Timedelta(minutes=30)
+                stayed_idle = True
+                for nxt in lead_list[idx_r + 1:]:
+                    if nxt["Time"] >= stable_until:
+                        break
+                    if not _is_idle_row(nxt):
+                        stayed_idle = False
+                        break
+                if stayed_idle and (candidate_end - t_off).total_seconds() >= 4 * 3600:
+                    candidate_start = t_off
+                    break
+
+        # 2. Trailing trim (up to 1.5h before candidate_end, preserving >= 4.0h)
+        trail_start = max(candidate_start + pd.Timedelta(hours=4), candidate_end - pd.Timedelta(hours=1, minutes=30))
+        if trail_start < candidate_end:
+            trail_rows = df[(df["Time"] >= trail_start) & (df["Time"] <= candidate_end)]
+            if not trail_rows.empty:
+                t_list = trail_rows.to_dict("records")
+                active_secs = 0.0
+                first_wake_t = None
+                for idx_r, r in enumerate(t_list):
+                    if not _is_idle_row(r):
+                        if first_wake_t is None:
+                            first_wake_t = r["Time"]
+                        next_t = t_list[idx_r + 1]["Time"] if idx_r + 1 < len(t_list) else candidate_end
+                        active_secs += max(0.0, (next_t - r["Time"]).total_seconds())
+                has_charging_tail = has_charging and any(str(r.get("Charging") or "").strip().lower() == "yes" for r in t_list)
+                if (active_secs >= 120.0 or has_charging_tail) and first_wake_t is not None:
+                    if (first_wake_t - candidate_start).total_seconds() >= 4 * 3600:
+                        candidate_end = first_wake_t
+
     if hasattr(candidate_start, "to_pydatetime"):
         candidate_start = candidate_start.to_pydatetime()
     if hasattr(candidate_end, "to_pydatetime"):
         candidate_end = candidate_end.to_pydatetime()
-        
+
     return candidate_start, candidate_end
 
 

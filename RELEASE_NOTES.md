@@ -4,6 +4,17 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.57 - 2026-12-15
+
+### Improvements & Fixes
+- **Full JSON Repair Buffer & Night Sleep-Edge Trimming ([agent_service.py](agent_service.py), [parser.py](parser.py), [telemetry_service.py](telemetry_service.py)):**
+  - Increased `agent_step_repair` input buffer from 4,000 to 16,000 characters so full 4-section synthesized Device Advisor Dossiers are never truncated during format repair.
+  - Added generic sleep-edge trimming to `get_latest_night_window` when `history_df` is available, trimming active evening screen-on/charging tails and morning wake-up clusters while preserving a minimum 4-hour overnight window.
+- **Carry-Over Camera & Pinned Wakelock Clarity ([forensic_engine.py](forensic_engine.py), [llm_manager.py](llm_manager.py)):**
+  - Flagged low-growth cumulative camera carry-over, surfaced `gms_scr_off_delta_mah` and pinned app wakelock deltas (`+... wl`) in the Opportunity Ledger, and tightened `single_diagnosis` to omit Router/Guest Wi-Fi actions when `LOW_YIELD` + `BASELINE_OPTIMAL_STOP` apply.
+- **Consistent Top-Right `X` Close Buttons ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx), [DeviceProfileView.tsx](frontend/src/components/profiles/DeviceProfileView.tsx), [AgentBrainPanel.tsx](frontend/src/components/profiles/AgentBrainPanel.tsx), [index.css](frontend/src/index.css)):**
+  - Pinned a consistent top-right `X` close button across the ADB panel and all Device Advisor drawer panels, plus the collapsible ADB Capture Command and Add Agent Memory panels.
+
 ## Version 2.0.56 - 2026-12-14
 
 ### Improvements & Fixes

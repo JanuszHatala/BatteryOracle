@@ -184,7 +184,7 @@ def get_effective_telemetry_bounds(
         return r_min, r_max, df_h
 
     if scope == "night":
-        auto_s, auto_e = parser.get_latest_night_window(r_min, r_max, night_start, night_end)
+        auto_s, auto_e = parser.get_latest_night_window(r_min, r_max, night_start, night_end, history_df=df_h)
         if hasattr(auto_s, "to_pydatetime"):
             auto_s = auto_s.to_pydatetime()
         if hasattr(auto_e, "to_pydatetime"):
@@ -260,7 +260,7 @@ def build_telemetry_payload(
         try:
             n_start = int(db.get_setting("night_start_hour", "23"))
             n_end = int(db.get_setting("night_end_hour", "7"))
-            auto_s, auto_e = parser.get_latest_night_window(r_min, r_max, n_start, n_end)
+            auto_s, auto_e = parser.get_latest_night_window(r_min, r_max, n_start, n_end, history_df=df_h)
             if hasattr(auto_s, "to_pydatetime"):
                 auto_s = auto_s.to_pydatetime()
             if hasattr(auto_e, "to_pydatetime"):

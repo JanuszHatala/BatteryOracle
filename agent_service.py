@@ -1201,7 +1201,7 @@ def _run_agent_loop_stream(
             repair_resp = llm_manager.call_llm_tracked(
                 messages=[
                     {"role": "system", "content": "Convert the following text into valid JSON matching one of the 4 agent actions (tool_call, ask_user, reply_user, synthesize_report). Return JSON ONLY."},
-                    {"role": "user", "content": raw_stripped[:4000]},
+                    {"role": "user", "content": raw_stripped[:16000]},
                 ],
                 report_id=report["id"],
                 action_type="agent_step_repair",

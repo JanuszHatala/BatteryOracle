@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.57] - 2026-12-15
+- **JSON Repair Buffer & Night Sleep-Edge Trimming (`agent_service.py`, `parser.py`, `telemetry_service.py`):** Expanded `agent_step_repair` slice to `raw_stripped[:16000]` to eliminate Dossier truncation, and updated `get_latest_night_window` to trim active evening/morning screen-on/charging edges using `history_df` (preserving `>= 4h` sleep span and explicit `custom_night_*` overrides).
+- **Forensic Delta & Prompt Discipline (`forensic_engine.py`, `llm_manager.py`):** Added low-growth camera carry-over detection, `gms_scr_off_delta_mah`, and pinned wakelock delta (`+... wl`) formatting in `forensic_engine.py`, and tightened `single_diagnosis` rules for pinned monitoring packages and `LOW_YIELD` + `BASELINE_OPTIMAL_STOP` router omission.
+- **Unified Panel Close Buttons (`InteractiveInvestigationPanel.tsx`, `DeviceProfileView.tsx`, `AgentBrainPanel.tsx`, `index.css`):** Replaced per-panel inline close icons with a single pinned top-right `.advisor-drawer-close-btn` (`X`) across all 7 Advisor drawer panels (with `pr-8` header clearance) and added top-right `X` close buttons to the collapsible ADB Capture Command and Add Agent Memory panels.
+
 ## [2.0.56] - 2026-12-14
 - **Same-Cycle Delta Subtraction & Diminishing-Returns Stop Condition (`forensic_engine.py`, `telemetry_service.py`, `tests/test_forensic_engine.py`):** Added `compute_same_cycle_deltas` and `_find_same_cycle_previous_report` to detect unreset Android battery cycles and score incremental energy/wakelock growth cleanly, raised micro-wakelock noise-floor thresholds (`>= 300s` or `>= 180s` with `>= 2.5 mAh`), gated pinned-app floor uplift on active pinned screen-off drain (`>= 10 mAh` or `>= 60s` wakelock), and added `BASELINE_OPTIMAL_STOP` optimization verdicts.
 - **Prompt Adherence & Descriptive Auto-Diagnose Titles (`llm_manager.py`, `agent_service.py`, `db.py`):** Enforced `Same-Cycle Carry-Over Check`, `BASELINE_OPTIMAL_STOP`, and strict `LOW_YIELD` Guest Wi-Fi omission rules across `single_diagnosis` and `_ADVISOR_PRESETS`, and updated `_ensure_legacy_artifacts_seeded_locked` to use `build_descriptive_artifact_title`.

@@ -328,6 +328,7 @@ def compute_same_cycle_deltas(
     top_deltas: List[Dict[str, Any]] = []
     gms_gnss_delta_s = 0.0
     gms_mr_delta_mah = 0.0
+    gms_scr_off_delta_mah = 0.0
 
     all_pkgs = set(curr_apps.keys()) | set(curr_wl.keys())
     for pkg in all_pkgs:
@@ -386,14 +387,17 @@ def compute_same_cycle_deltas(
         if pkg == "com.google.android.gms" or pkg.startswith("com.google.android.gms."):
             gms_gnss_delta_s += d_gnss_s
             gms_mr_delta_mah += d_mr
+            gms_scr_off_delta_mah += d_scr
 
         uid = str(ca.get("uid") or "")
+        c_cam = float(cbd.get("camera") or 0.0)
         if not _is_system_uid(pkg, uid):
             if (
                 ((c_wl_s >= 180.0 or c_scr >= 10.0) and d_wl_s < 15.0 and max(0.0, d_scr - d_cam) < 1.5 and d_cam < 1.0)
                 or (c_wl_s >= 600.0 and d_wl_s < 5.0 and max(0.0, d_scr - d_cam) < 5.0)
+                or (c_cam >= 10.0 and d_cam < 5.0 and d_wl_s < 15.0 and max(0.0, d_scr - d_cam) < 1.5)
             ):
-                reason_tag = cw.get("top_wl_tag") or ("camera" if float(cbd.get("camera") or 0.0) >= 10.0 else "carry-over")
+                reason_tag = cw.get("top_wl_tag") or ("camera" if c_cam >= 10.0 else "carry-over")
                 if "/" in str(reason_tag):
                     reason_tag = str(reason_tag).split("/")[-1]
                 zero_growth_carryover.append({
@@ -427,6 +431,7 @@ def compute_same_cycle_deltas(
         "top_deltas": top_deltas[:5],
         "gms_gnss_delta_s": round(gms_gnss_delta_s, 2),
         "gms_mr_delta_mah": round(gms_mr_delta_mah, 1),
+        "gms_scr_off_delta_mah": round(gms_scr_off_delta_mah, 1),
     }
 
 
@@ -588,10 +593,11 @@ def build_actionable_opportunity_ledger(
         if pkg in protected_set:
             active_pinned_drain_mah += effective_idle_mah
             active_pinned_wl_s += wl_total_s
+            wl_note = f", +{_fmt_duration_short(wl_total_s)} wl" if wl_total_s >= 60.0 else ""
             note = (
-                f"{total_mah:.1f} mAh delta / {screen_off_mah:.1f} mAh screen-off, DozeWL={doze_wl}"
+                f"{total_mah:.1f} mAh delta / {screen_off_mah:.1f} mAh screen-off{wl_note}, DozeWL={doze_wl}"
                 if cycle_delta
-                else f"{cum_total_mah:.1f} mAh total / {cum_screen_off_mah:.1f} mAh screen-off, DozeWL={doze_wl}"
+                else f"{cum_total_mah:.1f} mAh total / {cum_screen_off_mah:.1f} mAh screen-off{wl_note}, DozeWL={doze_wl}"
             )
             advice = (
                 "Protected by pinned monitoring rule (never restrict via AppOps/Settings). "
@@ -877,7 +883,10 @@ def format_opportunity_ledger_for_llm(ledger: Dict[str, Any], max_chars: int = 4
             )
             parts.append(f"Top true new deltas: {td_s}")
         if cdelta.get("gms_gnss_delta_s") is not None:
-            parts.append(f"GMS delta: +{cdelta['gms_gnss_delta_s']:.1f}s GNSS, +{cdelta.get('gms_mr_delta_mah', 0.0):.1f}mAh mobile radio")
+            parts.append(
+                f"GMS delta: +{cdelta.get('gms_scr_off_delta_mah', 0.0):.1f}mAh screen-off "
+                f"(+{cdelta['gms_gnss_delta_s']:.1f}s GNSS, +{cdelta.get('gms_mr_delta_mah', 0.0):.1f}mAh mobile radio)"
+            )
         lines.append("• Same-Cycle Carry-Over Check: " + " | ".join(parts) + ".")
 
     burst_line = (ledger.get("burst_analysis") or {}).get("summary_line")

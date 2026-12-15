@@ -653,6 +653,37 @@ def test_sanitize_ai_output_collapses_all_skipped_code_fences():
     assert "# SKIPPED (already restricted in this bugreport config):" in cleaned_mixed
 
 
+def test_get_latest_night_window_trims_active_sleep_edges():
+    import pandas as pd
+    df = pd.DataFrame({
+        "Time": pd.to_datetime([
+            "2026-12-14 21:58:00",
+            "2026-12-14 22:00:08",
+            "2026-12-14 22:13:24",
+            "2026-12-15 03:00:00",
+            "2026-12-15 05:30:00",
+            "2026-12-15 05:45:00",
+            "2026-12-15 06:05:00",
+        ]),
+        "Level": [59, 58, 57, 52, 50, 50, 48],
+        "Screen": ["on", "on", "off", "off", "on", "off", "on"],
+        "Charging": ["no", "no", "no", "no", "no", "no", "no"],
+    })
+    min_t = df["Time"].min().to_pydatetime()
+    max_t = df["Time"].max().to_pydatetime()
+
+    # Without history_df: keeps raw hour boundaries
+    raw_s, raw_e = parser.get_latest_night_window(min_t, max_t, start_hour=22, end_hour=6)
+    assert raw_s.hour == 22 and raw_s.minute == 0
+    assert raw_e.hour == 6 and raw_e.minute == 0
+
+    # With history_df: trims 22:00->22:13 evening screen-on and 05:30->06:00 morning wake-up
+    trim_s, trim_e = parser.get_latest_night_window(min_t, max_t, start_hour=22, end_hour=6, history_df=df)
+    assert trim_s == pd.Timestamp("2026-12-14 22:13:24").to_pydatetime()
+    assert trim_e == pd.Timestamp("2026-12-15 05:30:00").to_pydatetime()
+
+
+
 
 
 

@@ -548,23 +548,34 @@ export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
       {/* Collapsible ADB Script Box */}
       {showAdbScript && (
         <Card className="p-4 border-indigo-500/30 bg-slate-900/90 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-indigo-300">
               📋 Run this command with your Android phone connected via USB Debugging:
             </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                navigator.clipboard.writeText(ADB_CAPTURE_SCRIPT);
-                setCopiedAdb(true);
-                setTimeout(() => setCopiedAdb(false), 2000);
-              }}
-              className="text-xs"
-            >
-              {copiedAdb ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedAdb ? 'Copied!' : 'Copy Command'}</span>
-            </Button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  navigator.clipboard.writeText(ADB_CAPTURE_SCRIPT);
+                  setCopiedAdb(true);
+                  setTimeout(() => setCopiedAdb(false), 2000);
+                }}
+                className="text-xs"
+              >
+                {copiedAdb ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedAdb ? 'Copied!' : 'Copy Command'}</span>
+              </Button>
+              <button
+                type="button"
+                onClick={() => setShowAdbScript(false)}
+                aria-label="Close panel"
+                title="Close panel"
+                className="p-1 text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
           <pre className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto whitespace-pre">
             {ADB_CAPTURE_SCRIPT}

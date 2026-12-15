@@ -380,6 +380,18 @@ export const AgentBrainPanel: React.FC<AgentBrainPanelProps> = ({ initialDeviceK
 
         {showAdd && (
           <form onSubmit={handleCreate} className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="sm:col-span-2 flex items-center justify-between pb-1 border-b border-slate-800/80">
+              <span className="text-xs font-semibold text-slate-200">Add Agent Memory</span>
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                aria-label="Close panel"
+                title="Close panel"
+                className="p-1 text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
             <Input value={newDevice} onChange={(e) => setNewDevice(e.target.value)} placeholder="Device Key (e.g. Manufacturer Model)" />
             <Select
               size="sm"
