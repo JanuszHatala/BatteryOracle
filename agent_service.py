@@ -218,7 +218,7 @@ RULES:
    - Never invent vendor-specific router toggles (such as claiming a mesh router app has a multicast forwarding toggle) unless verified in the registered router profile or via `web_search`.
    - When the user explicitly asks to search the internet or clarify vendor-specific router/OS options and `web_search` is available, call `web_search` before answering.
 8. NO REDUNDANT ADB, GMS SAFETY & HARDWARE IRQ GLOSSARY:
-   - Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert, and never invent package names not confirmed in telemetry/config. mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math).
+   - Never recommend AppOps or settings commands that are already active in the bugreport config unless flagging an OS revert, and never invent package names not confirmed in telemetry/config. mAh = energy, NEVER wakeup counts. Valid `adb shell` syntax only (no nested `adb shell` inside quotes, no LaTeX math). Also never re-recommend settings already confirmed applied in Brain memory (`[user_preference]` / `[environment_fact]`) as new action items; instead acknowledge them as active hardening and note their measured telemetry impact.
    - STRICT GMS SAFETY & CONFIG ALERTS: NEVER recommend `adb shell cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and triggers severe WorkManager retry thrashing. If `⚠️ CONFIG SAFETY ALERT` or `⚠️ CONFIG MISMATCH` appears in telemetry, explicitly flag the active restriction and offer the `allow` restore command rather than praising it or claiming the package is unrestricted.
    - HARDWARE IRQ GLOSSARY: `dhdpcie_*` / `wlan_rx_wake` / `wlan_oob_irq_wake` = WLAN PCIe/driver wakeups (NOT cellular modem); `cp2ap_wakeup` / `modem*` = cellular modem-to-AP wakeups; `*-rtc` = hardware Real-Time Clock alarm; `aoc_*` / `slpi` / `chre` = always-on sensor hub wakeups.
 9. STRICT JSON OUTPUT ONLY - respond with ONE of these exact JSON structures:
@@ -318,20 +318,47 @@ def _build_conversation_context(session: Dict[str, Any]) -> str:
             t_lines.append(f"[{t.get('tool')}({json.dumps(t.get('args', {}))})]:\n{t.get('output', '')}")
         parts.append("\n".join(t_lines))
 
-    # Anchor post-report conversation to the latest interactive artifact for this scope (falling back to any latest artifact)
+    # Hybrid artifact context:
+    # - Anchor to the latest Interactive Dossier across scopes for this report (preferring current scope).
+    # - Index One-Shot reports on demand only (catalog without body text) to avoid anchoring bias.
+    norm_scope = (session.get("scope") or "all").lower().strip()
     try:
-        arts = db.list_report_artifacts(session["report_id"], scope=session["scope"])
-        latest_art = next((a for a in arts if a.get("mode") == "interactive"), None)
-        if latest_art is None:
-            latest_art = db.get_latest_report_artifact(session["report_id"], session["scope"])
+        all_arts = db.list_report_artifacts(session["report_id"])
     except Exception:
-        latest_art = None
-    if latest_art:
-        body = (latest_art.get("content_md") or "")[:2200]
+        all_arts = []
+    interactive_arts = [a for a in all_arts if (a.get("mode") or "").lower() == "interactive"]
+    one_shot_arts = [a for a in all_arts if (a.get("mode") or "").lower() == "one_shot"]
+
+    if interactive_arts:
+        interactive_arts.sort(
+            key=lambda a: (0 if (a.get("scope") or "").lower().strip() == norm_scope else 1, -int(a.get("id") or 0))
+        )
+        latest_dossier = interactive_arts[0]
+        body = (latest_dossier.get("content_md") or "")[:2200]
         parts.append(
-            f"=== LATEST GENERATED REPORT ARTIFACT (v{latest_art['version']} · {latest_art['mode']} · {latest_art['created_at']}) ===\n"
+            f"=== ACTIVE INTERACTIVE DOSSIER (v{latest_dossier['version']} · {latest_dossier['scope']} · {latest_dossier['created_at']}) ===\n"
             f"{body}"
         )
+
+    if one_shot_arts:
+        latest_by_scope: Dict[str, Dict[str, Any]] = {}
+        for a in sorted(one_shot_arts, key=lambda item: -int(item.get("id") or 0)):
+            sc = (a.get("scope") or "all").lower().strip()
+            if sc not in latest_by_scope:
+                latest_by_scope[sc] = a
+        scope_order = {"all": 0, "night": 1, "screen_off": 2, "custom": 3}
+        catalog_items = sorted(
+            latest_by_scope.values(),
+            key=lambda a: scope_order.get((a.get("scope") or "all").lower().strip(), 99),
+        )
+        cat_lines = ["=== AVAILABLE ONE-SHOT REPORTS (ON-DEMAND VIA inspect_saved_diagnoses) ==="]
+        for a in catalog_items:
+            cat_lines.append(f"- {a['scope']} v{a['version']} ({a['created_at']}): {a.get('title') or ''}")
+        cat_lines.append(
+            "Note: One-Shot body text is intentionally NOT auto-attached to avoid anchoring bias. "
+            'Call inspect_saved_diagnoses(mode="one_shot", scope=...) only if asked to review, verify, or compare against a One-Shot report.'
+        )
+        parts.append("\n".join(cat_lines))
 
     active_msgs = [m for m in (session.get("messages") or []) if not m.get("compacted")]
     if active_msgs:

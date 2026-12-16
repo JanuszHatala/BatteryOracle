@@ -882,6 +882,15 @@ def test_descriptive_artifact_title_and_no_duplicate_v1_seeding():
     )
     assert title == "Night Drain (2.50%/hr, -20%) · Wi-Fi Wakeups & GPS Spike"
 
+    # Normalize lowercase LLM heading in descriptive title
+    norm_title = db.build_descriptive_artifact_title(
+        scope="night",
+        kpis={"rate_per_hr": 0.61, "drop_pct": 5},
+        content_md="### 2. root-Cause Analysis (Actionable Culprits)\nDetails",
+        mode="one_shot",
+    )
+    assert norm_title == "Night Drain (0.61%/hr, -5%) · Root-Cause Analysis (Actionable Culprits)"
+
     # Seeding twice is strictly idempotent and never duplicates v1
     db.update_report_analysis(rid, "## Diagnosis\nTest analysis.", "trace", "2026-12-03 10:00:00", scope="all", meta={"mode": "one_shot"})
     db.ensure_legacy_artifacts_seeded(rid)
@@ -892,29 +901,44 @@ def test_descriptive_artifact_title_and_no_duplicate_v1_seeding():
 
 def test_conversation_context_anchors_to_latest_interactive_artifact():
     rid = _seed_report()
-    db.create_report_artifact(
-        report_id=rid,
-        scope="night",
-        mode="interactive",
-        title="Interactive Night v1",
-        content_md="Interactive body v1",
-    )
+    # Case 1: Only One-Shot reports exist -> catalog-only (never auto-attach One-Shot body text)
     db.create_report_artifact(
         report_id=rid,
         scope="night",
         mode="one_shot",
-        title="One-Shot Night v2",
-        content_md="One-shot body v2",
+        title="Night Drain (0.61%/hr, -5%) · One-Shot",
+        content_md="One-shot body should not be auto-attached",
     )
-    ctx = agent_service._build_conversation_context({
+    ctx_one_shot_only = agent_service._build_conversation_context({
         "report_id": rid,
         "scope": "night",
         "trace": [],
         "qa_history": [],
         "messages": [],
     })
-    assert "Interactive body v1" in ctx
-    assert "One-shot body v2" not in ctx
+    assert "One-shot body should not be auto-attached" not in ctx_one_shot_only
+    assert "AVAILABLE ONE-SHOT REPORTS (ON-DEMAND VIA inspect_saved_diagnoses)" in ctx_one_shot_only
+    assert "night v1" in ctx_one_shot_only
+
+    # Case 2: Holistic Interactive Dossier saved on scope='all' -> anchored even when viewing scope='night'
+    db.create_report_artifact(
+        report_id=rid,
+        scope="all",
+        mode="interactive",
+        title="Holistic Dossier v1",
+        content_md="Interactive holistic body v1",
+    )
+    ctx_with_dossier = agent_service._build_conversation_context({
+        "report_id": rid,
+        "scope": "night",
+        "trace": [],
+        "qa_history": [],
+        "messages": [],
+    })
+    assert "ACTIVE INTERACTIVE DOSSIER" in ctx_with_dossier
+    assert "Interactive holistic body v1" in ctx_with_dossier
+    assert "One-shot body should not be auto-attached" not in ctx_with_dossier
+    assert "AVAILABLE ONE-SHOT REPORTS (ON-DEMAND VIA inspect_saved_diagnoses)" in ctx_with_dossier
 
 
 def test_synthesize_report_completeness_retry(monkeypatch):

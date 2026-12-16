@@ -4,6 +4,16 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.58 - 2026-12-16
+
+### Improvements & Fixes
+- **Hybrid Device Advisor Context & Transparent UI Strip ([agent_service.py](agent_service.py), [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Stopped auto-attaching One-Shot report prose into the Device Advisor prompt so the Agent reasons independently without anchoring bias, while indexing all available One-Shot reports on demand (`inspect_saved_diagnoses`) and anchoring any saved Holistic Interactive Dossier across scopes.
+  - Replaced the `"Conversing about v1 (One-Shot)"` composer strip with a clear status line (`Dossier vN · K One-Shots on demand` / `Advisor context · K One-Shots on demand`) and direct Canvas link (`Open Dossier` / `View <Scope> vN`).
+- **Brain-Aware GMS Settings & Scoped Wakeup Clarity ([forensic_engine.py](forensic_engine.py), [telemetry_service.py](telemetry_service.py), [llm_manager.py](llm_manager.py), [parser.py](parser.py), [db.py](db.py)):**
+  - Gated Google Play Services (`com.google.android.gms`) settings levers on genuine elevation (`gnss_mah >= 1.0`, `screen_off_mah >= 45.0`, or active multicast lock) and omitted Find My Device suggestions once confirmed set to `Without network` in Agent Brain memory.
+  - Instructed both One-Shot and Device Advisor prompts not to re-recommend already-applied Brain settings as new action items, labeled cumulative `TOP KERNEL WAKEUP REASONS` explicitly as non-window-clamped in targeted scopes, and normalized lowercase leading characters in auto-extracted artifact titles.
+
 ## Version 2.0.57 - 2026-12-15
 
 ### Improvements & Fixes

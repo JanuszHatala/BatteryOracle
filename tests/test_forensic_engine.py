@@ -556,3 +556,67 @@ def test_same_cycle_delta_carryover_and_baseline_optimal_stop():
     assert "Zero-growth carry-over" in formatted
     assert "33.4mAh screen-off" in formatted
     assert "Optimization Verdict [BASELINE_OPTIMAL_STOP]" in formatted
+
+
+def test_gms_settings_lever_gated_by_elevation_and_brain_memory():
+    # 1. Normal baseline GMS (36.6 mAh screen-off, 0.25 mAh GNSS, no mcast lock) -> NO settings nagging
+    base_report = {
+        "structured_telemetry": {
+            "apps": [
+                {
+                    "uid": "u0a100",
+                    "package": "com.google.android.gms.ui",
+                    "friendly": "Google Play Services",
+                    "total_mah": 38.7,
+                    "fg_mah": 0.0,
+                    "fgs_mah": 0.0,
+                    "screen_off_mah": 36.6,
+                    "screen_off_breakdown": {"mobile_radio": 31.1, "gnss": 0.25, "gnss_duration": "18s"},
+                }
+            ],
+            "partial_wakelocks": [],
+            "wifi_multicast_forensics": {"locks_held": []},
+        },
+        "config_snapshot": {"appops": {}, "doze_whitelist": [], "standby_buckets": {}},
+    }
+    ledger_base = forensic_engine.build_actionable_opportunity_ledger(base_report, scope="all")
+    assert [s["package"] for s in ledger_base["actionable_settings_only"]] == []
+
+    # 2. Elevated GNSS GMS (5.3 mAh GNSS) without Brain confirmation -> emits Find My Device + Location Accuracy
+    elevated_report = {
+        "structured_telemetry": {
+            "apps": [
+                {
+                    "uid": "u0a100",
+                    "package": "com.google.android.gms.ui",
+                    "friendly": "Google Play Services",
+                    "total_mah": 58.0,
+                    "fg_mah": 0.0,
+                    "fgs_mah": 0.0,
+                    "screen_off_mah": 55.0,
+                    "screen_off_breakdown": {"mobile_radio": 40.0, "gnss": 5.3, "gnss_duration": "7m 12s"},
+                }
+            ],
+            "partial_wakelocks": [],
+            "wifi_multicast_forensics": {"locks_held": []},
+        },
+        "config_snapshot": {"appops": {}, "doze_whitelist": [], "standby_buckets": {}},
+    }
+    ledger_elev = forensic_engine.build_actionable_opportunity_ledger(elevated_report, scope="all")
+    assert len(ledger_elev["actionable_settings_only"]) == 1
+    assert "Find My Device" in ledger_elev["actionable_settings_only"][0]["recommendation"]
+
+    # 3. Same elevated report WITH Brain memory confirming Find My Device -> Without network -> omits Find My Device
+    memories = [
+        {
+            "category": "user_preference",
+            "entity_key": "setting:google:find_my_device_network",
+            "summary": "Find My Device offline network set to 'Without network'.",
+        }
+    ]
+    ledger_mem = forensic_engine.build_actionable_opportunity_ledger(
+        elevated_report, scope="all", active_memories=memories
+    )
+    assert len(ledger_mem["actionable_settings_only"]) == 1
+    assert "Find My Device" not in ledger_mem["actionable_settings_only"][0]["recommendation"]
+    assert "Google Location Accuracy" in ledger_mem["actionable_settings_only"][0]["recommendation"]

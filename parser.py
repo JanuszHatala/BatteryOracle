@@ -2945,7 +2945,12 @@ The user is specifically investigating battery drain for: {scope_description}.
 
         wrs = structured_telemetry.get("wakeup_reasons") or []
         if wrs:
-            sec.append("\n=== ⏰ TOP KERNEL WAKEUP REASONS ===")
+            if filter_mode in ("night", "screen_off", "custom"):
+                sec.append(
+                    "\n=== ⏰ TOP KERNEL WAKEUP REASONS (CUMULATIVE CYCLE - NOT WINDOW-CLAMPED; USE IN-WINDOW COUNTS ABOVE FOR THIS SCOPE) ==="
+                )
+            else:
+                sec.append("\n=== ⏰ TOP KERNEL WAKEUP REASONS (CUMULATIVE CYCLE) ===")
             for r in wrs[:10]:
                 sec.append(f"• {r['reason']}: {r['duration_str']} ({r['count']} times)")
 

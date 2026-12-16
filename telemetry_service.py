@@ -1121,6 +1121,7 @@ def build_executive_digest_for_agent(
         night_k = kpis if scope == "night" else (comp_kpis if comp_scope == "night" else None)
         night_r = rollup_summary if scope == "night" else (comp_rollup if comp_scope == "night" else None)
         same_cycle_prev = _find_same_cycle_previous_report(report, dev_key_led)
+        active_mems_led = db.list_agent_memory(device_key=dev_key_led, status="active")
         ledger = forensic_engine.build_actionable_opportunity_ledger(
             report,
             scope=scope,
@@ -1134,6 +1135,7 @@ def build_executive_digest_for_agent(
             window_start=s_dt,
             window_end=e_dt,
             previous_report=same_cycle_prev,
+            active_memories=active_mems_led,
         )
         ledger_str = forensic_engine.format_opportunity_ledger_for_llm(ledger)
         if ledger_str:
@@ -1262,6 +1264,7 @@ def run_single_diagnosis(
         except Exception:
             pass
         same_cycle_prev_single = _find_same_cycle_previous_report(report, dev_key_single)
+        active_mems_single = db.list_agent_memory(device_key=dev_key_single, status="active") if dev_key_single else []
         ledger_single = forensic_engine.build_actionable_opportunity_ledger(
             report,
             scope=scope,
@@ -1275,6 +1278,7 @@ def run_single_diagnosis(
             window_start=s_dt,
             window_end=e_dt,
             previous_report=same_cycle_prev_single,
+            active_memories=active_mems_single,
         )
         ledger_single_str = forensic_engine.format_opportunity_ledger_for_llm(ledger_single)
         if ledger_single_str:

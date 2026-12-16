@@ -435,6 +435,21 @@ def compute_same_cycle_deltas(
     }
 
 
+def _is_fmd_offline_already_disabled(active_memories: Optional[List[Dict[str, Any]]]) -> bool:
+    """Return True when active Brain memory already confirms Find My Device offline network is off."""
+    for mem in active_memories or []:
+        if not isinstance(mem, dict):
+            continue
+        ek = str(mem.get("entity_key") or "").lower()
+        sm = str(mem.get("summary") or "").lower()
+        combined = f"{ek} {sm}"
+        if ("find_my_device" in combined or "find my device" in combined) and (
+            "without network" in combined or "disabled" in combined or " off" in combined
+        ):
+            return True
+    return False
+
+
 def build_actionable_opportunity_ledger(
     report: Dict[str, Any],
     scope: str = "all",
@@ -448,6 +463,7 @@ def build_actionable_opportunity_ledger(
     window_start: Any = None,
     window_end: Any = None,
     previous_report: Optional[Dict[str, Any]] = None,
+    active_memories: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Cross-join telemetry tables against config_snapshot & Brain rules into verified opportunities."""
     st = report.get("structured_telemetry") or {}
@@ -562,14 +578,16 @@ def build_actionable_opportunity_ledger(
 
         is_gms = pkg == "com.google.android.gms" or pkg.startswith("com.google.android.gms.")
         if is_gms:
-            if screen_off_mah >= 15.0 or has_mcast_lock:
-                mr_mah = mobile_radio_mah
-                gnss_mah = float((d_entry or {}).get("gnss_mah") if cycle_delta else (scr_bd.get("gnss") or 0.0))
-                gnss_dur = (
-                    _fmt_duration_short(float((d_entry or {}).get("gnss_s") or 0.0))
-                    if cycle_delta
-                    else (scr_bd.get("gnss_duration") or "")
-                )
+            mr_mah = mobile_radio_mah
+            gnss_mah = float((d_entry or {}).get("gnss_mah") if cycle_delta else (scr_bd.get("gnss") or 0.0))
+            gnss_dur = (
+                _fmt_duration_short(float((d_entry or {}).get("gnss_s") or 0.0))
+                if cycle_delta
+                else (scr_bd.get("gnss_duration") or "")
+            )
+            fmd_done = _is_fmd_offline_already_disabled(active_memories)
+            # Only surface a GMS settings lever when GNSS, mobile-radio screen-off, or multicast lock is genuinely elevated.
+            if gnss_mah >= 1.0 or screen_off_mah >= 45.0 or has_mcast_lock:
                 delta_prefix = "delta " if cycle_delta else ""
                 reason_parts = [f"{screen_off_mah:.1f} mAh {delta_prefix}screen-off"]
                 if mr_mah >= 5.0:
@@ -578,16 +596,29 @@ def build_actionable_opportunity_ledger(
                     reason_parts.append(f"{gnss_mah:.1f} mAh GNSS" + (f" ({gnss_dur})" if gnss_dur else ""))
                 if has_mcast_lock:
                     reason_parts.append(f"holding mDNS multicast lock ({locks[0].get('tag', 'mDNS')})")
-                actionable_settings_only.append({
-                    "package": pkg,
-                    "friendly": friendly,
-                    "reason": ", ".join(reason_parts),
-                    "recommendation": (
-                        "NEVER AppOps-restrict or force-stop GMS. Optionally set "
-                        "Settings > Google > All services > Find My Device > Find your offline devices to 'Without network', "
-                        "and review Google Location Accuracy if background mobile-radio/GNSS polling is higher than needed."
-                    ),
-                })
+
+                rec_parts: List[str] = []
+                if not fmd_done:
+                    rec_parts.append(
+                        "Optionally set Settings > Google > All services > Find My Device > Find your offline devices to 'Without network'"
+                    )
+                if gnss_mah >= 1.0 or mr_mah >= 25.0:
+                    rec_parts.append(
+                        "review Google Location Accuracy if background mobile-radio/GNSS polling is higher than needed"
+                    )
+                if has_mcast_lock and not rec_parts:
+                    rec_parts.append(
+                        "mDNS/Cast multicast lock is standard GMS discovery; do not force-stop GMS"
+                    )
+
+                if rec_parts:
+                    rec_text = "NEVER AppOps-restrict or force-stop GMS. " + "; ".join(rec_parts) + "."
+                    actionable_settings_only.append({
+                        "package": pkg,
+                        "friendly": friendly,
+                        "reason": ", ".join(reason_parts),
+                        "recommendation": rec_text,
+                    })
             continue
 
         if pkg in protected_set:

@@ -1863,6 +1863,8 @@ def build_descriptive_artifact_title(
                 cand = cand[1:].strip()
             low = cand.lower()
             if cand and not any(low.startswith(g) for g in generic_prefixes):
+                if cand[0].islower():
+                    cand = cand[0].upper() + cand[1:]
                 headline = cand[:56]
                 break
 

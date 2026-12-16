@@ -1960,6 +1960,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const scopeArtifacts = artifacts.filter((a) => a.scope === scope);
   const agentScopeArtifacts = scopeArtifacts.filter((a) => a.mode === 'interactive');
   const anyAgentArtifactsForReport = artifacts.filter((a) => a.mode === 'interactive');
+  const activeDossierArtifact = agentScopeArtifacts[0] || anyAgentArtifactsForReport[0];
+  const oneShotArtifacts = artifacts.filter((a) => a.mode === 'one_shot');
+  const oneShotCount = oneShotArtifacts.length;
+  const currentScopeOneShot = scopeArtifacts.find((a) => a.mode === 'one_shot') || oneShotArtifacts[0];
   const hasAgentForScope = agentScopeArtifacts.length > 0 || optimisticSavedFocus === currentFocusKey;
   const hasAnyAgentForReport =
     anyAgentArtifactsForReport.length > 0 || Boolean(optimisticSavedFocus?.startsWith(`${reportId}:`));
@@ -1968,7 +1972,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       setOptimisticSavedFocus(null);
     }
   }, [anyAgentArtifactsForReport.length, optimisticSavedFocus, reportId]);
-  const latestScopeArtifact = agentScopeArtifacts[0] || anyAgentArtifactsForReport[0] || scopeArtifacts[0];
+  const latestScopeArtifact = activeDossierArtifact || currentScopeOneShot;
   const visibleLibraryArtifacts = libraryFilter === 'scope' ? scopeArtifacts : artifacts;
 
   const { hasInvestigatedFocus, hasAuditedReport, hasReportFindings } = React.useMemo(() => {
@@ -4201,24 +4205,59 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 </div>
               )
             )}
-            {latestScopeArtifact && (
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 min-w-0">
-                <span
-                  title={`Conversing about Report v${latestScopeArtifact.version} (${latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})`}
-                  className="truncate min-w-0"
-                >
-                  Conversing about <strong className="text-indigo-300">v{latestScopeArtifact.version}</strong> ({latestScopeArtifact.mode === 'interactive' ? 'Interactive' : 'One-Shot'})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCanvasArtifact(latestScopeArtifact)}
-                  title={`Open Report v${latestScopeArtifact.version} in Canvas`}
-                  className="text-indigo-400 hover:text-indigo-300 underline whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Open v{latestScopeArtifact.version} in Canvas
-                </button>
-              </div>
-            )}
+            {(activeDossierArtifact || oneShotCount > 0) && (() => {
+              const oneShotLabelMap: Record<string, string> = {
+                all: 'Full',
+                night: 'Night',
+                screen_off: 'Screen Off',
+                custom: 'Custom',
+              };
+              const oneShotScopeShort = currentScopeOneShot
+                ? (oneShotLabelMap[currentScopeOneShot.scope] || currentScopeOneShot.scope)
+                : '';
+              return (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 min-w-0">
+                  {activeDossierArtifact ? (
+                    <>
+                      <span
+                        title={`Active Holistic Dossier v${activeDossierArtifact.version} is anchored in Agent context.${oneShotCount > 0 ? ' One-Shot reports are indexed on demand via inspect_saved_diagnoses.' : ''}`}
+                        className="truncate min-w-0"
+                      >
+                        Dossier <strong className="text-indigo-300">v{activeDossierArtifact.version}</strong>
+                        {oneShotCount > 0 ? ` · ${oneShotCount} One-Shot${oneShotCount === 1 ? '' : 's'} on demand` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCanvasArtifact(activeDossierArtifact)}
+                        title={`Open Dossier v${activeDossierArtifact.version} in Canvas`}
+                        className="text-indigo-400 hover:text-indigo-300 underline whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Open Dossier
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        title="One-Shot reports are indexed on demand (not auto-attached to avoid anchoring bias). Ask the Agent to verify or compare any One-Shot anytime."
+                        className="truncate min-w-0"
+                      >
+                        Advisor context · <strong className="text-indigo-300">{oneShotCount} One-Shot{oneShotCount === 1 ? '' : 's'}</strong> on demand
+                      </span>
+                      {currentScopeOneShot && (
+                        <button
+                          type="button"
+                          onClick={() => setCanvasArtifact(currentScopeOneShot)}
+                          title={`View ${oneShotScopeShort} One-Shot v${currentScopeOneShot.version} in Canvas`}
+                          className="text-indigo-400 hover:text-indigo-300 underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          View {oneShotScopeShort} v{currentScopeOneShot.version}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
             <div className="bg-slate-900 border border-slate-700/80 rounded-xl focus-within:border-indigo-500 transition-colors shadow-inner flex flex-col">
               <textarea
                 ref={followupTextareaRef}

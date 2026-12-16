@@ -683,6 +683,21 @@ def test_get_latest_night_window_trims_active_sleep_edges():
     assert trim_e == pd.Timestamp("2026-12-15 05:30:00").to_pydatetime()
 
 
+def test_get_filtered_telemetry_labels_cumulative_wakeup_reasons_by_scope():
+    st = {
+        "global_hardware": {"screen": 10.0},
+        "apps": [],
+        "partial_wakelocks": [],
+        "wakeup_reasons": [{"reason": "860 aoc_chre_bt_offload_data_rx", "duration_str": "20m", "count": 2293}],
+    }
+    kpis = {"duration_hrs": 8.2, "start_pct": 88, "end_pct": 83, "rate_per_hr": 0.61, "screen_on_min": 1.1}
+    night_tel = parser.get_filtered_telemetry_for_llm("", "night", kpis, structured_telemetry=st)
+    assert "TOP KERNEL WAKEUP REASONS (CUMULATIVE CYCLE - NOT WINDOW-CLAMPED" in night_tel
+
+    all_tel = parser.get_filtered_telemetry_for_llm("", "all", kpis, structured_telemetry=st)
+    assert "TOP KERNEL WAKEUP REASONS (CUMULATIVE CYCLE) ===" in all_tel
+
+
 
 
 
