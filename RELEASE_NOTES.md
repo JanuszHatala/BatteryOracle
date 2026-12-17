@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.61 - 2026-12-17
+
+### Improvements & Fixes
+- **Overnight Historical Focus & Cleaner Advisor Sign-Off ([agent_service.py](agent_service.py)):**
+  - Automatically directs historical/causality follow-ups about overnight, sleep, or standby drain to inspect `scope='night'` comparisons (even when asked from the `Full Timeline` view) so daytime bursts never mask overnight inflection points.
+  - Restricted **Save Dossier** next-step prompts strictly to fresh audits where no Interactive Dossier exists yet, keeping conversational Q&A sign-offs clean.
+
 ## Version 2.0.60 - 2026-12-17
 
 ### Improvements & Fixes

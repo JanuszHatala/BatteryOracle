@@ -1573,24 +1573,29 @@ def test_historical_causality_guardrail_forces_compare_tool_and_transitions(monk
         json.dumps({"action": "reply_user", "thought": "grounded answer", "message_markdown": "Verified historical answer.\n\n**Next Step:** Done.", "memory_updates": []}),
     ]
     call_idx = {"n": 0}
+    seen_prompts = []
 
     def fake_llm(**kwargs):
         i = min(call_idx["n"], len(replies) - 1)
         call_idx["n"] += 1
+        seen_prompts.append(str(kwargs.get("messages") or ""))
         return replies[i]
 
     monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+    # Test from scope='all' while asking an overnight/historical question -> must force scope='night'
     events = _parse_sse(
         list(
             agent_service.start_or_continue_device_advisor_stream(
                 device_key="Google Blazer",
                 report_id=r3_id,
-                scope="night",
+                scope="all",
                 message="Tell me from historical reports what reduced my overnight battery drain?",
             )
         )
     )
     assert call_idx["n"] == 3
+    assert "scope='night'" in seen_prompts[1]
+    assert "[Historical Config & Build Transitions]" in seen_prompts[1]
     tool_events = [e for e in events if e.get("type") == "tool_result" and e.get("tool") == "compare_with_previous_reports"]
     assert len(tool_events) == 1
     assert any(

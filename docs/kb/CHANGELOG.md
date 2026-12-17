@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.61] - 2026-12-17
+- **Overnight Scope Targeting & Next-Step Hygiene (`agent_service.py`, `tests/test_agent_service.py`):** Updated the historical causality retry guardrail to select `scope='night'` when the question mentions overnight/night/sleep/standby/idle (referencing `[Historical Config & Build Transitions]`), and updated Rule 5 so `Save Dossier` is suggested only on fresh audits without an existing Interactive Dossier.
+
 ## [2.0.60] - 2026-12-17
 - **Historical Causality Guardrail & Enriched Comparison (`agent_service.py`, `agent_tools.py`, `tests/test_agent_service.py`):** Added `_is_historical_causality_question` free-text verification retry in `agent_service.py`, strengthened Rule 6 against misattributing older already-active settings, raised `compare_with_previous_reports` max count to 20 (cap 5200), and added `build=`, `mob=`, `ign=`, active `locks=`, and chronological `[Historical Config & Build Transitions]`.
 - **DozeWL Lookup, Email Client Protection & Unconditional `LOW_YIELD` (`forensic_engine.py`, `llm_manager.py`, `tests/test_forensic_engine.py`):** Read `cfg["doze"]["whitelist_user_apps"]` into `doze_wl_set`, relaxed `cached_radio_tail` (`>= 0.80`, `< 90s`, `cpu < 0.75`), added `_CORE_EMAIL_CLIENTS` settings-only guidance, and updated `LOW_YIELD Network Verdict` in `single_diagnosis` to unconditionally omit Guest Wi-Fi / IoT VLAN isolation in Section 3.

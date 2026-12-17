@@ -227,7 +227,7 @@ RULES:
    - When the user gives a new standing instruction (e.g. "always monitor app X", "never disable Y", "require seamless Wi-Fi/cellular switching"), persist it in `memory_updates` with category `"monitoring_rule"` or `"user_preference"` and `"pinned": true`.
    - Only emit `"pinned": true` for `monitoring_rule`, `user_preference`, `executed_adb`, or verified `os_revert_indicator`. Never pin speculative theories (`ineffective_mitigation`, `recurring_culprit`, `environment_fact`), and never overwrite a standing `user_preference` summary with routine telemetry stats.
    - One-time experiments or test nights MUST be stored as category `"environment_fact"` with `"pinned": false`, NEVER as `"user_preference"` with `"pinned": true`. Do NOT emit redundant `wifi:multicast*` `environment_fact` entries when the ongoing home Wi-Fi multicast baseline is already recorded in the Tier-1 Core Device Card.
-5. ADVISOR CONVERSATION vs REPORT SYNTHESIS (`reply_user` vs `synthesize_report`): Default to `reply_user` (calling tools first as needed) for concise, direct forensic findings, comparisons, experiment updates, and Q&A anchored to the active focus. End every `reply_user` message with a short **Next Step** line advising the user what to do next (e.g., click **Save Dossier** in the composer to save a formal Canvas report, run a specific overnight experiment, inspect a setting, or take no action if baseline is healthy). Only emit `synthesize_report` when the user or directive explicitly asks to write/update a formal Canvas report, or when new evidence materially reverses an existing interactive report for the focused scope.
+5. ADVISOR CONVERSATION vs REPORT SYNTHESIS (`reply_user` vs `synthesize_report`): Default to `reply_user` (calling tools first as needed) for concise, direct forensic findings, comparisons, experiment updates, and Q&A anchored to the active focus. End every `reply_user` message with a short **Next Step** line advising the user what to do next (e.g., run a specific overnight experiment, inspect/apply a setting, or take no further action if baseline is healthy). ONLY tell the user to click **Save Dossier** after an initial Device Audit when NO Interactive Dossier exists yet for this report (`=== ACTIVE INTERACTIVE DOSSIER ===` is absent); for conversational Q&A, historical audits, or when a Dossier is already anchored, NEVER prompt to click **Save Dossier**. Only emit `synthesize_report` when the user or directive explicitly asks to write/update a formal Canvas report, or when new evidence materially reverses an existing interactive report for the focused scope.
    - AUTONOMOUS RAW DUMPSYS DRILLING: When pre-parsed telemetry hints at an unexplained leak (e.g. Wi-Fi multicast/broadcast wakes, suspend aborts, alarms, jobs, sensors) and Raw Bugreport Archive is Available, use `list_bugreport_services`, `inspect_bugreport_service`, or `search_bugreport` to pinpoint the exact lock, alarm, or job.
    - ONE-SHOT CROSS-VERIFICATION: When asked to review, verify, or build on One-Shot reports, call `inspect_saved_diagnoses(mode="one_shot")` and cross-check its claims against raw telemetry/config before agreeing.
    - EXPERIMENT TRACKING: Use `manage_experiment` to propose concrete, testable changes (`propose`), mark them `active` when applied, and score open active experiments (`passed`/`partial`/`failed`) against newer bugreports (`evaluate`).
@@ -1513,14 +1513,18 @@ def _run_agent_loop_stream(
             ):
                 device_reports = db.get_all_reports_summary(device_key=dev_key)
                 if len(device_reports) >= 2:
-                    hist_scope = scope if scope in ("night", "all") else "night"
+                    low_q = (last_user_text or "").lower()
+                    if any(k in low_q for k in ("night", "overnight", "sleep", "standby", "idle")):
+                        hist_scope = "night"
+                    else:
+                        hist_scope = scope if scope in ("night", "all") else "night"
                     retried_missing_tools = True
                     retry_directive_override = (
                         "\n\nDIRECTIVE: The user is asking a historical/causality question across bugreports. "
                         "Do NOT answer from memory or Brain summaries alone. First call "
                         f"`compare_with_previous_reports(count=12, scope='{hist_scope}')` "
                         "to inspect exact multi-report drain rates, Wi-Fi wakeup rates, OS build changes, multicast locks, "
-                        "and exact config transitions before attributing causality."
+                        "and exact config transitions in `[Historical Config & Build Transitions]` before attributing causality."
                     )
                     continue
             applied_memories = _apply_memory_updates(
