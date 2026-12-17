@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.60] - 2026-12-17
+- **Historical Causality Guardrail & Enriched Comparison (`agent_service.py`, `agent_tools.py`, `tests/test_agent_service.py`):** Added `_is_historical_causality_question` free-text verification retry in `agent_service.py`, strengthened Rule 6 against misattributing older already-active settings, raised `compare_with_previous_reports` max count to 20 (cap 5200), and added `build=`, `mob=`, `ign=`, active `locks=`, and chronological `[Historical Config & Build Transitions]`.
+- **DozeWL Lookup, Email Client Protection & Unconditional `LOW_YIELD` (`forensic_engine.py`, `llm_manager.py`, `tests/test_forensic_engine.py`):** Read `cfg["doze"]["whitelist_user_apps"]` into `doze_wl_set`, relaxed `cached_radio_tail` (`>= 0.80`, `< 90s`, `cpu < 0.75`), added `_CORE_EMAIL_CLIENTS` settings-only guidance, and updated `LOW_YIELD Network Verdict` in `single_diagnosis` to unconditionally omit Guest Wi-Fi / IoT VLAN isolation in Section 3.
+
 ## [2.0.59] - 2026-12-17
 - **Interactive Discharge Curve Zoom (`frontend/src/components/workspace/DischargeChart.tsx`):** Added `zoomRange` drag-to-zoom selection (`onMouseDown`/`onMouseMove`/`onMouseUp` with live `ReferenceArea` highlight), 1-click `Zoom Night` / `Zoom Custom` focus jump, `ZoomIn` / `ZoomOut` / `ChevronLeft` / `ChevronRight` / `RotateCcw` controls, double-click reset, clipped `ReferenceArea` bands, auto-fitted Y-axis domain (`>= 10%` span), and a live zoomed-range KPI summary strip (`%` delta and `%/hr`).
 

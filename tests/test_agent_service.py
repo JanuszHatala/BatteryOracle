@@ -1470,6 +1470,136 @@ def test_audit_device_and_save_dossier_presets_and_ledger_rule():
     assert "Save Optimization Dossier: Day 85 (#97)" in agent_service._format_preset_display_label("save_dossier", rep, "all")
 
 
+def test_historical_causality_guardrail_forces_compare_tool_and_transitions(monkeypatch):
+    import pandas as pd
+
+    r1_id = db.save_report(
+        file_hash="hist_guard_1",
+        filename="20261211_bugreport.zip",
+        custom_name="Day 83",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 11 06 00 00",
+        device_info="Google Blazer | Build: CP3A.261005.005 | Android 16",
+        summary_text="Estimated Power Use:\n",
+        chart_df=pd.DataFrame({"Component": ["Wi-Fi"], "mAh": [100.0]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-12-10 22:00:00", "2026-12-11 06:00:00"]),
+            "Level": [90, 75],
+            "Screen": ["off", "off"],
+            "Charging": ["no", "no"],
+        }),
+        config_snapshot={
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "0"}},
+            "doze": {},
+            "appops": {"run_in_background_ignore": ["com.example.old"], "run_any_in_background_ignore": []},
+        },
+        structured_telemetry={"apps": [], "wakeup_reasons": [], "partial_wakelocks": []},
+    )
+    r2_id = db.save_report(
+        file_hash="hist_guard_2",
+        filename="20261213_bugreport.zip",
+        custom_name="Day 85",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 13 06 00 00",
+        device_info="Google Blazer | Build: CP4A.261205.008.B3 | Android 16",
+        summary_text="Estimated Power Use:\n",
+        chart_df=pd.DataFrame({"Component": ["Wi-Fi"], "mAh": [20.0]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-12-12 22:00:00", "2026-12-13 06:00:00"]),
+            "Level": [90, 84],
+            "Screen": ["off", "off"],
+            "Charging": ["no", "no"],
+        }),
+        config_snapshot={
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "0"}},
+            "doze": {},
+            "appops": {"run_in_background_ignore": ["com.example.old", "com.example.new"], "run_any_in_background_ignore": []},
+        },
+        structured_telemetry={
+            "apps": [],
+            "wakeup_reasons": [],
+            "partial_wakelocks": [],
+            "wifi_multicast_forensics": {"locks_held": [{"package": "com.coolkit", "tag": "mDNS"}]},
+        },
+    )
+    r3_id = db.save_report(
+        file_hash="hist_guard_3",
+        filename="20261214_bugreport.zip",
+        custom_name="Day 86",
+        description="",
+        initial_analysis="",
+        timestamp_str="2026 12 14 06 00 00",
+        device_info="Google Blazer | Build: CP4A.261205.008.B3 | Android 16",
+        summary_text="Estimated Power Use:\n",
+        chart_df=pd.DataFrame({"Component": ["Wi-Fi"], "mAh": [18.0]}),
+        history_df=pd.DataFrame({
+            "Time": pd.to_datetime(["2026-12-13 22:00:00", "2026-12-14 06:00:00"]),
+            "Level": [90, 85],
+            "Screen": ["off", "off"],
+            "Charging": ["no", "no"],
+        }),
+        config_snapshot={
+            "source": "bugreport",
+            "settings": {"global": {"mobile_data_always_on": "0"}},
+            "doze": {},
+            "appops": {"run_in_background_ignore": ["com.example.old", "com.example.new"], "run_any_in_background_ignore": []},
+        },
+        structured_telemetry={"apps": [], "wakeup_reasons": [], "partial_wakelocks": []},
+    )
+
+    cur = db.get_report_by_id(r3_id)
+    cmp_out = agent_tools.execute_tool("compare_with_previous_reports", {"count": 10}, cur, scope="night")
+    assert "build=CP3A.261005.005" in cmp_out
+    assert "locks=['com.coolkit']" in cmp_out
+    assert "mob=0, ign=" in cmp_out
+    assert "[Historical Config & Build Transitions]" in cmp_out
+    assert f"R#{r1_id} -> R#{r2_id}:" in cmp_out
+    assert "CP3A.261005.005 -> CP4A.261205.008.B3" in cmp_out
+    assert "com.example.new" in cmp_out
+
+    assert agent_service._is_historical_causality_question(
+        "Tell me from historical reports what reduced the high battery drain over nights?"
+    )
+    assert not agent_service._is_historical_causality_question("What is my current battery level?")
+
+    # Ensure free-text historical question without tool calls triggers retry -> compare_with_previous_reports
+    replies = [
+        json.dumps({"action": "reply_user", "thought": "answer from memory", "message_markdown": "Memory guess.", "memory_updates": []}),
+        json.dumps({"action": "tool_call", "thought": "fetch history", "tool": "compare_with_previous_reports", "args": {"count": 12, "scope": "night"}}),
+        json.dumps({"action": "reply_user", "thought": "grounded answer", "message_markdown": "Verified historical answer.\n\n**Next Step:** Done.", "memory_updates": []}),
+    ]
+    call_idx = {"n": 0}
+
+    def fake_llm(**kwargs):
+        i = min(call_idx["n"], len(replies) - 1)
+        call_idx["n"] += 1
+        return replies[i]
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+    events = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=r3_id,
+                scope="night",
+                message="Tell me from historical reports what reduced my overnight battery drain?",
+            )
+        )
+    )
+    assert call_idx["n"] == 3
+    tool_events = [e for e in events if e.get("type") == "tool_result" and e.get("tool") == "compare_with_previous_reports"]
+    assert len(tool_events) == 1
+    assert any(
+        e.get("type") == "assistant_message"
+        and "Verified historical answer" in str((e.get("message") or {}).get("content") or "")
+        for e in events
+    )
+
+
 
 
 

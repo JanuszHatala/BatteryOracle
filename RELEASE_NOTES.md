@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.60 - 2026-12-17
+
+### Improvements & Fixes
+- **Grounded Historical Causality Audits ([agent_service.py](agent_service.py), [agent_tools.py](agent_tools.py)):**
+  - Enforced automatic multi-report tool verification (`compare_with_previous_reports`) when asking free-text historical or "what changed over time" questions so the Device Advisor cannot guess timelines from memory.
+  - Enriched `compare_with_previous_reports` (up to 20 reports) with OS build IDs, active multicast lock holders, `mobile_data_always_on` / AppOps ignore counts, and a chronological `[Historical Config & Build Transitions]` timeline showing the exact report boundary where any OS update or setting changed.
+- **Doze Whitelist, Email & `LOW_YIELD` Accuracy ([forensic_engine.py](forensic_engine.py), [llm_manager.py](llm_manager.py)):**
+  - Fixed `DozeWL` lookup to read `config_snapshot["doze"]["whitelist_user_apps"]`, calibrated `cached_radio_tail` and protected core push-email clients (e.g., Gmail, Outlook) from aggressive `RUN_IN_BACKGROUND ignore` ADB recommendations, and made `LOW_YIELD` Guest Wi-Fi omission unconditional across all Section 3 subsections.
+
 ## Version 2.0.59 - 2026-12-17
 
 ### Improvements & Fixes

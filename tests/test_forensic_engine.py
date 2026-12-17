@@ -620,3 +620,74 @@ def test_gms_settings_lever_gated_by_elevation_and_brain_memory():
     assert len(ledger_mem["actionable_settings_only"]) == 1
     assert "Find My Device" not in ledger_mem["actionable_settings_only"][0]["recommendation"]
     assert "Google Location Accuracy" in ledger_mem["actionable_settings_only"][0]["recommendation"]
+
+
+def test_nested_doze_wl_and_core_email_cached_tail_protection():
+    report = {
+        "structured_telemetry": {
+            "apps": [
+                {
+                    "uid": "u0a147",
+                    "package": "online.hatala.whereami",
+                    "friendly": "Whereami",
+                    "total_mah": 50.0,
+                    "fg_mah": 10.0,
+                    "fgs_mah": 30.0,
+                    "cached_mah": 0.0,
+                    "screen_off_mah": 30.0,
+                    "screen_off_breakdown": {"cpu": 5.0, "mobile_radio": 15.0, "gnss": 8.0},
+                },
+                {
+                    "uid": "u0a246",
+                    "package": "com.google.android.gm",
+                    "friendly": "Gmail",
+                    "total_mah": 28.9,
+                    "fg_mah": 0.8,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 24.5,
+                    "screen_off_mah": 21.3,
+                    "screen_off_breakdown": {"cpu": 0.36, "mobile_radio": 18.8},
+                },
+                {
+                    "uid": "u0a247",
+                    "package": "com.microsoft.office.outlook",
+                    "friendly": "Outlook",
+                    "total_mah": 22.0,
+                    "fg_mah": 1.0,
+                    "fgs_mah": 0.0,
+                    "cached_mah": 2.0,
+                    "screen_off_mah": 14.0,
+                    "screen_off_breakdown": {"cpu": 2.0, "mobile_radio": 11.0},
+                },
+            ],
+            "partial_wakelocks": [
+                {"package": "com.google.android.gm", "friendly": "Gmail", "tag": "GmailSync", "duration_str": "53s", "count": 5},
+                {"package": "com.microsoft.office.outlook", "friendly": "Outlook", "tag": "OutlookSync", "duration_str": "45s", "count": 4},
+            ],
+            "wifi_multicast_forensics": {"locks_held": []},
+        },
+        "config_snapshot": {
+            "source": "bugreport",
+            "appops": {"run_in_background_ignore": [], "run_any_in_background_ignore": []},
+            "doze": {"whitelist_user_apps": ["online.hatala.whereami"]},
+            "standby_buckets": {},
+        },
+    }
+    ledger = forensic_engine.build_actionable_opportunity_ledger(
+        report,
+        scope="all",
+        protected_packages=["online.hatala.whereami"],
+    )
+    pinned = ledger["pinned_protected"]
+    assert len(pinned) == 1
+    assert "DozeWL=True" in pinned[0]["note"]
+
+    adb_pkgs = [x["package"] for x in ledger["actionable_adb"]]
+    assert "com.google.android.gm" not in adb_pkgs
+    assert "com.microsoft.office.outlook" not in adb_pkgs
+
+    tail_pkgs = [x["package"] for x in ledger["cached_radio_tail"]]
+    assert "com.google.android.gm" in tail_pkgs
+
+    settings_pkgs = [x["package"] for x in ledger["actionable_settings_only"]]
+    assert "com.microsoft.office.outlook" in settings_pkgs

@@ -42,6 +42,16 @@ _CORE_MESSENGERS: Set[str] = {
     "jp.naver.line.android",
 }
 
+_CORE_EMAIL_CLIENTS: Set[str] = {
+    "com.google.android.gm",
+    "com.microsoft.office.outlook",
+    "com.fsck.k9",
+    "net.thunderbird.android",
+    "ch.protonmail.android",
+    "me.proton.android.mail",
+    "com.samsung.android.email.provider",
+}
+
 _BANKING_2FA_KEYWORDS: Tuple[str, ...] = (
     "bank",
     "bzwbk",
@@ -471,7 +481,7 @@ def build_actionable_opportunity_ledger(
     appops_cfg = cfg.get("appops") or {}
     bg_ign_set = set(appops_cfg.get("run_in_background_ignore") or [])
     any_ign_set = set(appops_cfg.get("run_any_in_background_ignore") or [])
-    doze_wl_set = set(cfg.get("doze_whitelist") or [])
+    doze_wl_set = set(cfg.get("doze_whitelist") or []) | set((cfg.get("doze") or {}).get("whitelist_user_apps") or [])
     buckets_cfg = cfg.get("standby_buckets") or {}
     has_config = bool(cfg)
 
@@ -688,9 +698,9 @@ def build_actionable_opportunity_ledger(
 
         is_cached_radio_tail = (
             total_mah > 0.0
-            and (cached_mah / total_mah) >= 0.85
-            and wl_total_s < 30.0
-            and cpu_mah < 0.5
+            and (cached_mah / total_mah) >= 0.80
+            and wl_total_s < 90.0
+            and cpu_mah < 0.75
             and not has_mcast_lock
         )
         if is_cached_radio_tail and effective_idle_mah >= 3.0:
@@ -702,6 +712,19 @@ def build_actionable_opportunity_ledger(
                 "mobile_radio_mah": round(mobile_radio_mah, 1),
                 "config_state": f"bg_ign={bg_ign}, any_ign={any_ign}, bucket={bucket_label}" if has_config else "config unknown",
             })
+            continue
+
+        if pkg in _CORE_EMAIL_CLIENTS and not has_mcast_lock and wl_total_s < 300.0:
+            if effective_idle_mah >= 5.0:
+                actionable_settings_only.append({
+                    "package": pkg,
+                    "friendly": friendly,
+                    "reason": f"{effective_idle_mah:.1f} mAh screen-off ({mobile_radio_mah:.1f} mAh mobile radio), push email client",
+                    "recommendation": (
+                        "Avoid AppOps RUN_IN_BACKGROUND ignore if you rely on timely push email; "
+                        "optionally trim synced folders/labels or attachment auto-download inside the app's own settings."
+                    ),
+                })
             continue
 
         # Evaluate actionable ADB restriction criteria (exclude trivial sub-noise widgets/syncs)

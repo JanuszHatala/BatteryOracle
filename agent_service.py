@@ -18,6 +18,32 @@ MAX_TOOL_CALLS_PER_TURN = 6
 MAX_SAFETY_ROUNDS = 12
 DEFAULT_SOFT_CONTEXT_BUDGET = 16000
 
+_HISTORICAL_CAUSALITY_PATTERNS = (
+    "historical",
+    "history",
+    "across reports",
+    "over time",
+    "previous reports",
+    "over nights",
+    "past nights",
+    "what changed",
+    "what actually happened",
+    "what reduced",
+    "what caused",
+    "evolution",
+    "trend",
+    "compare",
+    "biggest influence",
+    "made the difference",
+)
+
+
+def _is_historical_causality_question(text: str) -> bool:
+    low = (text or "").lower().strip()
+    if not low:
+        return False
+    return any(p in low for p in _HISTORICAL_CAUSALITY_PATTERNS)
+
 
 def _get_soft_budget() -> int:
     try:
@@ -207,7 +233,7 @@ RULES:
    - EXPERIMENT TRACKING: Use `manage_experiment` to propose concrete, testable changes (`propose`), mark them `active` when applied, and score open active experiments (`passed`/`partial`/`failed`) against newer bugreports (`evaluate`).
    - LIVE ADB SAFETY & PROACTIVE VERIFICATION: When Live ADB is Connected, prefer calling `adb_inspect` to verify current live deviceidle/appops/wifi/setting state whenever comparing historical recommendations or checking whether a restriction is still active on the live phone. Only call `adb_inspect` / `adb_execute` when Live ADB is Connected. Never propose `adb_execute` on `com.google.android.gms` or pinned `[monitoring_rule]` packages. When the user says they ran ADB commands and asks to verify/check them, run `adb_inspect` (e.g. `cmd appops get <package>`) if Live ADB is Connected; if Live ADB is Disconnected, log their confirmation in `memory_updates` (`executed_adb`) AND explicitly note that Live ADB is currently disconnected so live verification could not be performed yet.
 6. HISTORICAL & CAUSALITY RIGOR: Whenever the user compares reports, asks about a drain trend, or asks whether previously recommended ADB commands/settings caused a change:
-   - Call `compare_with_previous_reports(count=4)` (or higher) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain.
+   - Call `compare_with_previous_reports(count=4)` (or higher, up to 12-20 for multi-day evolution questions) to examine multi-night KPIs, charging flags, top apps, kernel wakeups, OS build updates, active multicast locks, and exact config diffs. Check whether a suspected culprit (such as a Wi-Fi wakeup) also occurred at similar or higher levels on low-drain baseline nights before claiming it dictates standby drain. Never credit a setting (such as `mobile_data_always_on=0` or an older AppOps restriction) for a recent drain drop if `compare_with_previous_reports` shows it was already active during earlier high-drain reports.
    - If the user refers to commands recommended in a prior report, call `inspect_saved_diagnoses(report_id=<prev_id>)` and verify via the config diff or `inspect_package_details` / `inspect_system_settings` (with `report_id=<prev_id>`) whether each command actually changed `config_snapshot` before claiming correlation or side effects.
    - NEVER invent, extrapolate, or use "..." placeholder timestamps or guessed drain rates for reports not explicitly returned by a tool. Only include reports and exact timestamps present in tool output.
    - When `⚠️ DATA INTEGRITY WARNING` appears in the Executive Digest (indicating `Statistics since last charge` reset after the audited window or under-accounts the drop), treat **Battery History Window Forensics** (CPU awake %, in-window kernel wake reasons & suspend aborts, cellular high-TX, coulomb drop, in-window app events, active Wi-Fi multicast lock holders, and 24h `Wifi []` attribution) as primary ground truth and NEVER claim a kernel wakeup disappeared based on a post-reset summary table.
@@ -1125,14 +1151,18 @@ def _run_agent_loop_stream(
     consecutive_dedups = 0
     retry_directive_override = ""
 
-    # Detect active turn preset attached to the trailing user message (if no assistant reply followed it yet)
+    # Detect active turn preset and latest user text attached to the trailing user message
     active_preset_key = ""
+    last_user_text = ""
     for m in reversed(session.get("messages") or []):
         if m.get("role") == "assistant":
             break
-        if m.get("role") == "user" and m.get("preset"):
-            active_preset_key = str(m.get("preset") or "").strip().lower()
-            break
+        if m.get("role") == "user":
+            if not last_user_text:
+                last_user_text = str(m.get("content") or "").strip()
+            if m.get("preset"):
+                active_preset_key = str(m.get("preset") or "").strip().lower()
+                break
     preset_instruction = _ADVISOR_PRESETS.get(active_preset_key, "")
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
@@ -1471,6 +1501,26 @@ def _run_agent_loop_stream(
                         f"\n\nDIRECTIVE: Before replying for `{active_preset_key}` on Report #{report['id']} (scope='{scope}'), "
                         f"run at least one live verification tool (`compare_with_previous_reports` with scope='{scope}', `adb_inspect`, `get_scope_telemetry`, "
                         "or `inspect_bugreport_service`) so your findings include verified comparisons, raw dumpsys, or live device checks."
+                    )
+                    continue
+
+            if (
+                not active_preset_key
+                and _is_historical_causality_question(last_user_text)
+                and tool_calls_this_turn == 0
+                and not force_finalize
+                and not retried_missing_tools
+            ):
+                device_reports = db.get_all_reports_summary(device_key=dev_key)
+                if len(device_reports) >= 2:
+                    hist_scope = scope if scope in ("night", "all") else "night"
+                    retried_missing_tools = True
+                    retry_directive_override = (
+                        "\n\nDIRECTIVE: The user is asking a historical/causality question across bugreports. "
+                        "Do NOT answer from memory or Brain summaries alone. First call "
+                        f"`compare_with_previous_reports(count=12, scope='{hist_scope}')` "
+                        "to inspect exact multi-report drain rates, Wi-Fi wakeup rates, OS build changes, multicast locks, "
+                        "and exact config transitions before attributing causality."
                     )
                     continue
             applied_memories = _apply_memory_updates(

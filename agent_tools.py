@@ -559,7 +559,7 @@ def execute_tool(
         return _cap_output("\n".join(lines), limit=3500)
 
     elif tool_id == "compare_with_previous_reports":
-        count = min(15, max(1, int(args.get("count", 4))))
+        count = min(20, max(1, int(args.get("count", 4))))
         eff_scope = str(args.get("scope") or scope).strip().lower() or scope
         scope_label = eff_scope
         if eff_scope == "custom":
@@ -632,10 +632,30 @@ def execute_tool(
                 if (wf.get("wifi_multicast_pct") or 0) > 0:
                     forensic_str += f", mcast={wf['wifi_multicast_pct']}%"
             reset_tag = " [STATS RESET]" if wf.get("stats_reset_detected") else ""
+            meta_parts: List[str] = []
+            os_build = agent_brain.parse_device_metadata(rep.get("device_info", "")).get("os_build") or ""
+            if os_build:
+                meta_parts.append(f"build={os_build}")
+            cfg = rep.get("config_snapshot") or {}
+            if cfg.get("source") == "bugreport":
+                mob = ((cfg.get("settings") or {}).get("global") or {}).get("mobile_data_always_on", "?")
+                appops = cfg.get("appops") or {}
+                ign_cnt = len(
+                    set((appops.get("run_in_background_ignore") or []) + (appops.get("run_any_in_background_ignore") or []))
+                )
+                meta_parts.append(f"mob={mob}, ign={ign_cnt}")
+            locks = [
+                l.get("package")
+                for l in ((st.get("wifi_multicast_forensics") or {}).get("locks_held") or [])
+                if l.get("package")
+            ]
+            if locks:
+                meta_parts.append(f"locks={locks}")
+            meta_str = (" | " + ", ".join(meta_parts)) if meta_parts else ""
             return (
                 f"- {tag}R#{rep['id']} [{ts_short}]{reset_tag}: rate={k.get('rate_per_hr', 0):.2f}%/hr, "
                 f"drop={k.get('drop_pct', 0)}% ({dur:.1f}h), screen_off={k.get('screen_off_rate_per_hr', k.get('rate_per_hr', 0)):.2f}%/hr, "
-                f"chg={chg}{forensic_str} | top={top_app_str} | wake={wake_str}"
+                f"chg={chg}{forensic_str} | top={top_app_str} | wake={wake_str}{meta_str}"
             )
 
         def _fmt_detail_block(rep: Dict[str, Any], label_prefix: str) -> List[str]:
@@ -695,6 +715,61 @@ def execute_tool(
             lines.append(f"\n[Config Diff R#{prev_reports[0]['id']} -> R#{cur_id}]")
             lines.extend(_diff_config_snapshots(prev_reports[0].get("config_snapshot") or {}, report.get("config_snapshot") or {}))
 
+            if len(prev_reports) >= 2:
+                chrono_reps = list(reversed(prev_reports)) + [report]
+                transitions: List[str] = []
+
+                def _cfg_state(r_item: Dict[str, Any]) -> Dict[str, Any]:
+                    c = r_item.get("config_snapshot") or {}
+                    sg = (c.get("settings") or {}).get("global") or {}
+                    ss = (c.get("settings") or {}).get("secure") or {}
+                    ao = c.get("appops") or {}
+                    ign_set = set((ao.get("run_in_background_ignore") or []) + (ao.get("run_any_in_background_ignore") or []))
+                    return {
+                        "has_cfg": c.get("source") == "bugreport",
+                        "build": agent_brain.parse_device_metadata(r_item.get("device_info", "")).get("os_build") or "",
+                        "mob": sg.get("mobile_data_always_on"),
+                        "aod": ss.get("doze_always_on"),
+                        "wscan": sg.get("wifi_scan_always_enabled"),
+                        "bscan": sg.get("ble_scan_always_enabled"),
+                        "ign": ign_set,
+                    }
+
+                prev_s = _cfg_state(chrono_reps[0])
+                for nxt in chrono_reps[1:]:
+                    cur_s = _cfg_state(nxt)
+                    prev_rid = chrono_reps[chrono_reps.index(nxt) - 1]["id"]
+                    diffs: List[str] = []
+                    if prev_s["build"] and cur_s["build"] and prev_s["build"] != cur_s["build"]:
+                        diffs.append(f"build {prev_s['build']} -> {cur_s['build']}")
+                    if prev_s["has_cfg"] and cur_s["has_cfg"]:
+                        for fld, lbl in (
+                            ("mob", "mobile_data_always_on"),
+                            ("aod", "doze_always_on"),
+                            ("wscan", "wifi_scan_always_enabled"),
+                            ("bscan", "ble_scan_always_enabled"),
+                        ):
+                            if prev_s[fld] is not None and cur_s[fld] is not None and prev_s[fld] != cur_s[fld]:
+                                diffs.append(f"{lbl}: {prev_s[fld]} -> {cur_s[fld]}")
+                        added_ign = sorted(cur_s["ign"] - prev_s["ign"])
+                        removed_ign = sorted(prev_s["ign"] - cur_s["ign"])
+                        if added_ign:
+                            diffs.append(f"AppOps +[{', '.join(added_ign[:6])}{'...' if len(added_ign) > 6 else ''}]")
+                        if removed_ign:
+                            diffs.append(f"AppOps -[{', '.join(removed_ign[:6])}{'...' if len(removed_ign) > 6 else ''}]")
+                    if diffs:
+                        transitions.append(f"- R#{prev_rid} -> R#{nxt['id']}: " + "; ".join(diffs))
+                    prev_s = cur_s
+
+                lines.append("\n[Historical Config & Build Transitions]")
+                if transitions:
+                    lines.extend(transitions)
+                else:
+                    lines.append(
+                        f"No changes in OS build, mobile_data_always_on, AOD, scan toggles, or AppOps across R#{chrono_reps[0]['id']}..R#{cur_id} "
+                        f"(these settings were already active before R#{chrono_reps[0]['id']})."
+                    )
+
         lines.append("\n[Detailed Breakdown (Recent Reports)]")
         lines.extend(_fmt_detail_block(report, f"- CURRENT R#{cur_id} [{_fmt_short_ts(report.get('timestamp_str', ''))}]"))
         for pr in prev_reports[:3]:
@@ -705,7 +780,7 @@ def execute_tool(
                 gap_str = f" ({delta_h}h earlier)"
             lines.extend(_fmt_detail_block(pr, f"- R#{pr['id']} [{_fmt_short_ts(pr.get('timestamp_str', ''))}{gap_str}]"))
 
-        return _cap_output("\n".join(lines), limit=4200)
+        return _cap_output("\n".join(lines), limit=5200)
 
     elif tool_id == "compare_package_history":
         target = str(args.get("package_or_uid") or args.get("package") or "").strip().lower()
