@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.59 - 2026-12-17
+
+### Improvements & Fixes
+- **Interactive Discharge Curve & Timeline Zoom ([DischargeChart.tsx](frontend/src/components/workspace/DischargeChart.tsx)):**
+  - Added mouse drag-to-zoom directly on the Discharge Curve & Timeline chart, plus 1-click **Zoom Night** / **Zoom Custom** focus buttons and **Zoom In / Zoom Out / Pan / Reset** controls (with double-click to reset).
+  - Automatically fits the Y-axis to the zoomed battery percentage range (expanding small overnight drops for clear step-by-step inspection) and shows a live summary strip with the zoomed window's start/end timestamps, `%` delta, and discharge rate (`%/hr`).
+
 ## Version 2.0.58 - 2026-12-16
 
 ### Improvements & Fixes

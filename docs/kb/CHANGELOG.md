@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.59] - 2026-12-17
+- **Interactive Discharge Curve Zoom (`frontend/src/components/workspace/DischargeChart.tsx`):** Added `zoomRange` drag-to-zoom selection (`onMouseDown`/`onMouseMove`/`onMouseUp` with live `ReferenceArea` highlight), 1-click `Zoom Night` / `Zoom Custom` focus jump, `ZoomIn` / `ZoomOut` / `ChevronLeft` / `ChevronRight` / `RotateCcw` controls, double-click reset, clipped `ReferenceArea` bands, auto-fitted Y-axis domain (`>= 10%` span), and a live zoomed-range KPI summary strip (`%` delta and `%/hr`).
+
 ## [2.0.58] - 2026-12-16
 - **Hybrid Advisor Artifact Context & Honest UI Strip (`agent_service.py`, `InteractiveInvestigationPanel.tsx`, `tests/test_agent_service.py`):** Updated `_build_conversation_context` to anchor the latest Interactive Dossier across scopes (`ACTIVE INTERACTIVE DOSSIER`) and index One-Shot reports only as a compact on-demand catalog (`AVAILABLE ONE-SHOT REPORTS (ON-DEMAND VIA inspect_saved_diagnoses)`) without auto-attaching One-Shot body text; updated `InteractiveInvestigationPanel.tsx` to display `Dossier vN · K One-Shots on demand` / `Advisor context · K One-Shots on demand` instead of `"Conversing about v1 (One-Shot)"`.
 - **GMS Settings Gating, Brain-Hardening Discipline & Title/Header Polish (`forensic_engine.py`, `telemetry_service.py`, `llm_manager.py`, `parser.py`, `db.py`):** Added `active_memories` parameter and `_is_fmd_offline_already_disabled` to `build_actionable_opportunity_ledger` (wired from both `build_executive_digest_for_agent` and `run_single_diagnosis`), gated GMS settings suggestions on elevated GNSS/screen-off/multicast activity, instructed prompts not to re-recommend Brain-confirmed settings, labeled `TOP KERNEL WAKEUP REASONS` as `CUMULATIVE CYCLE - NOT WINDOW-CLAMPED` in targeted scopes, and normalized lowercase leading characters in `build_descriptive_artifact_title`.
