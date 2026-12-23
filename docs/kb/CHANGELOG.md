@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.63] - 2026-12-23
+- **Report-Loading Performance (`parser.py`, `api_server.py`, `db.py`):** Pre-compiled static regexes in `sanitize_ai_output`, added `uid.lower() in out_lower` fast-path skip before dynamic UID regexes, hoisted `extract_uid_mapping_from_text` once per report in `_format_report_detail`, added SSE-safe `_SafeGZipMiddleware` (`minimum_size=1000`), and enabled SQLite `WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, and `temp_store=MEMORY`.
+- **Synology Migration Guide (`docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md`):** Added ZIP upload workflow, CLI `docker compose up -d` option, Package Settings path, and `192.168.2.0/24` subnet example.
+
 ## [2.0.62] - 2026-12-23
 - **Cloudflare Access Auth & Phase 1 RBAC (`auth.py`, `api_server.py`, `schemas.py`, `requirements.txt`, `Dockerfile`, `tests/test_auth.py`):** Added `PyJWT[crypto]>=2.9.0`, `auth.py` (RS256 JWKS verification with key-rotation retry, `CF_ACCESS_*` dynamic env config, fail-closed LAN bypass blocking `Cf-Ray`/`Cf-Connecting-IP`/`Cf-Access-Jwt-Assertion` and `CF_ACCESS_PUBLIC_HOSTS`, email allowlist, and `require_admin`), HTTP auth middleware exempting `/api/v1/health` and `OPTIONS`, `GET /api/v1/auth/me`, CORS tightening when enabled, and admin protection on `/api/v1/settings*` and `/api/v1/adb/*`.
 - **Frontend Auth Identity & Credentials (`frontend/src/types/api.ts`, `frontend/src/api/client.ts`, `frontend/src/App.tsx`, `frontend/src/components/layout/Header.tsx`):** Added `AuthMeResponse`, `credentials: 'same-origin'` on all fetch/SSE calls, 401 session-expiry messaging, `api.getAuthMe()`, admin-only gating for Settings calls/modal, header user pill + role badge + `/cdn-cgi/access/logout` link, and `LAN` bypass indicator.

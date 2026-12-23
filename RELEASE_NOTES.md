@@ -4,6 +4,17 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.63 - 2026-12-23
+
+### Performance & Infrastructure
+- **Fast Bugreport Loading ([parser.py](parser.py), [api_server.py](api_server.py), [db.py](db.py)):**
+  - Pre-compiled static regexes in `sanitize_ai_output` and added a fast substring guard so dynamic UID regexes run only for UIDs actually present in the text, cutting `GET /api/v1/reports/{id}` formatting latency from ~2.5s to tens of milliseconds (especially noticeable on NAS CPUs).
+  - Extracted `uid_map` once per report in `_format_report_detail` instead of re-parsing `summary_text` for every analysis scope.
+  - Added SSE-safe GZip compression middleware for JSON and static assets (bypassing streaming endpoints).
+  - Enabled SQLite WAL mode, `synchronous=NORMAL`, `busy_timeout=5000`, and `temp_store=MEMORY` for faster concurrent reads on Synology storage.
+- **Synology Migration Guide ([docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md](docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md)):**
+  - Updated with ZIP upload workflow, CLI `docker compose up -d` option, and `192.168.2.0/24` CIDR guidance.
+
 ## Version 2.0.62 - 2026-12-23
 
 ### Improvements & Fixes

@@ -501,6 +501,35 @@ def clean_markdown_breaks(text: str) -> str:
             cleaned.append('\n'.join(proc_lines))
     return ''.join(cleaned)
 
+_RE_IGHTARROW = re.compile(r"(?<=\s|\d|%)ightarrow\b")
+_RE_ADB_DEVICEIDLE = re.compile(r'\badb\s+shell\s+deviceidle\b')
+_RE_ADB_DEVICEIDLE_DEEP = re.compile(r'\badb\s+shell\s+dumpsys\s+deviceidle\s+deep\b')
+_RE_ADB_BATSTAT_RESET = re.compile(r'(?m)^(\s*adb\s+shell\s+dumpsys\s+batterystats\s+--reset\b[^\n#]*)$')
+_RE_CMD_UNSUSPENDED = re.compile(r'\bcmd\s+package\s+unsuspended\b')
+_RE_DUMPSYS_MULTICALISTS = re.compile(r'\bdumpsys\s+wifi\s+multicalists?\b')
+_RE_APPOPS_MISSING_OP = re.compile(
+    r'\b(cmd\s+appops\s+set\s+[a-zA-Z0-9_]+\.[a-zA-Z0-9\._]+)\s+(allow|ignore|default|deny)\b',
+    re.IGNORECASE,
+)
+_RE_BARE_CMD_LINES = re.compile(
+    r'(?m)^(\s*)(?!(?:adb\s+shell|#|\/\/))\b(cmd\s+appops|cmd\s+package|dumpsys|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend|grant|revoke)|am\s+broadcast)\b'
+)
+_RE_BARE_CMD_INLINE = re.compile(
+    r'(`)(?!\s*adb\s+shell\s+)\s*(cmd\s+appops|cmd\s+package|dumpsys\s+deviceidle|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend))\b'
+)
+_RE_NESTED_ADB_DQ = re.compile(r'(\badb\s+shell\s+"[^"\n]*?)\badb\s+shell\s+')
+_RE_NESTED_ADB_SQ = re.compile(r"(\badb\s+shell\s+'[^'\n]*?)\badb\s+shell\s+")
+_RE_ADB_PKG_GUARD = re.compile(
+    r'\bcmd\s+appops\s+set\s+([a-zA-Z0-9\._]+)\s+(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|WAKE_LOCK)\s+ignore\b'
+    r'|\bcmd\s+package\s+suspend\s+([a-zA-Z0-9\._]+)\b'
+    r'|\bpm\s+disable-user(?:\s+--user\s+\d+)?\s+([a-zA-Z0-9\._]+)\b'
+    r'|\bam\s+force-stop\s+([a-zA-Z0-9\._]+)\b',
+    re.IGNORECASE,
+)
+_RE_CODE_FENCE = re.compile(r"```[a-zA-Z0-9_-]*\n(.*?)\n```", re.DOTALL)
+_GENERIC_APP_PREFIXES = r'(?:(?:Social|Sync|Media|System|Messaging|System Sync|Companion)\s*(?:/\s*[A-Za-z]+)?\s*App|Google Photos(?:\s*/\s*Media Services)?)'
+
+
 def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protected_packages=None):
     """Post-process AI-generated markdown text to ensure no bare UIDs remain and no raw HTML breaks disrupt tables.
     Converts any remaining 'App u0a167', '`u0a167`', or bare 'u0a167' to 'Google Play Services (u0a167)'.
@@ -513,38 +542,29 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
     text = text.replace("\r\n", "\n")
     text = text.replace(r"\longrightarrow", "→").replace(r"\rightarrow", "→").replace(r"\Rightarrow", "→")
     text = text.replace("\x0dightarrow", "→")
-    text = re.sub(r"(?<=\s|\d|%)ightarrow\b", "→", text)
+    text = _RE_IGHTARROW.sub("→", text)
     text = text.replace("\r", "")
 
     # 2. Fix common LLM ADB command syntax errors & ensure host 'adb shell' prefix
     # Android shell does not have a standalone 'deviceidle' binary; it belongs to 'dumpsys deviceidle'
-    text = re.sub(r'\badb\s+shell\s+deviceidle\b', 'adb shell dumpsys deviceidle', text)
-    text = re.sub(r'\badb\s+shell\s+dumpsys\s+deviceidle\s+deep\b', 'adb shell dumpsys deviceidle force-idle deep', text)
-    text = re.sub(
-        r'(?m)^(\s*adb\s+shell\s+dumpsys\s+batterystats\s+--reset\b[^\n#]*)$',
+    text = _RE_ADB_DEVICEIDLE.sub('adb shell dumpsys deviceidle', text)
+    text = _RE_ADB_DEVICEIDLE_DEEP.sub('adb shell dumpsys deviceidle force-idle deep', text)
+    text = _RE_ADB_BATSTAT_RESET.sub(
         r'\1  # CAUTION: resets batterystats counters (use only right before a controlled test)',
         text,
     )
-    text = re.sub(r'\bcmd\s+package\s+unsuspended\b', 'cmd package unsuspend', text)
-    text = re.sub(r'\bdumpsys\s+wifi\s+multicalists?\b', 'dumpsys wifi', text)
+    text = _RE_CMD_UNSUSPENDED.sub('cmd package unsuspend', text)
+    text = _RE_DUMPSYS_MULTICALISTS.sub('dumpsys wifi', text)
     # Fix malformed 'cmd appops set <package> <mode>' missing the op name (insert RUN_IN_BACKGROUND)
-    text = re.sub(
-        r'\b(cmd\s+appops\s+set\s+[a-zA-Z0-9_]+\.[a-zA-Z0-9\._]+)\s+(allow|ignore|default|deny)\b',
-        r'\1 RUN_IN_BACKGROUND \2',
-        text,
-        flags=re.IGNORECASE,
-    )
+    text = _RE_APPOPS_MISSING_OP.sub(r'\1 RUN_IN_BACKGROUND \2', text)
 
     # Prefix bare on-device commands (cmd appops, dumpsys, settings, pm, am) with 'adb shell '
-    pattern_lines = r'(?m)^(\s*)(?!(?:adb\s+shell|#|\/\/))\b(cmd\s+appops|cmd\s+package|dumpsys|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend|grant|revoke)|am\s+broadcast)\b'
-    text = re.sub(pattern_lines, r'\1adb shell \2', text)
-
-    pattern_inline = r'(`)(?!\s*adb\s+shell\s+)\s*(cmd\s+appops|cmd\s+package|dumpsys\s+deviceidle|settings\s+(?:put|get|delete)|pm\s+(?:disable|enable|suspend))\b'
-    text = re.sub(pattern_inline, r'\1adb shell \2', text)
+    text = _RE_BARE_CMD_LINES.sub(r'\1adb shell \2', text)
+    text = _RE_BARE_CMD_INLINE.sub(r'\1adb shell \2', text)
 
     # Collapse invalid nested 'adb shell "... && adb shell ..."' into single outer adb shell
-    text = re.sub(r'(\badb\s+shell\s+"[^"\n]*?)\badb\s+shell\s+', r'\1', text)
-    text = re.sub(r"(\badb\s+shell\s+'[^'\n]*?)\badb\s+shell\s+", r'\1', text)
+    text = _RE_NESTED_ADB_DQ.sub(r'\1', text)
+    text = _RE_NESTED_ADB_SQ.sub(r'\1', text)
 
     if isinstance(summary_or_map, dict):
         uid_map = summary_or_map
@@ -554,24 +574,29 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
         uid_map = extract_uid_mapping_from_text("")
 
     out = text
+    out_lower = out.lower()
     for uid, raw_label in sorted(uid_map.items(), key=lambda x: len(x[0]), reverse=True):
         if uid.isdigit():
             continue
+        if uid.lower() not in out_lower:
+            continue
         friendly = COMMON_APP_LABELS.get(raw_label, raw_label)
         target = f"{friendly} ({uid})"
+        esc_uid = re.escape(uid)
 
         # 0. Clean generic hallucinated labels invented by the LLM (e.g. "Social App (u0a544)", "Sync App (u0a149)")
-        generic_prefixes = r'(?:(?:Social|Sync|Media|System|Messaging|System Sync|Companion)\s*(?:/\s*[A-Za-z]+)?\s*App|Google Photos(?:\s*/\s*Media Services)?)'
-        out = re.sub(rf'{generic_prefixes}\s*\([`\']?{re.escape(uid)}[`\']?\)', target, out, flags=re.IGNORECASE)
-
+        new_out = re.sub(rf'{_GENERIC_APP_PREFIXES}\s*\([`\']?{esc_uid}[`\']?\)', target, out, flags=re.IGNORECASE)
         # 1. Clean backticks or quotes inside parentheses if preceded by app name, e.g. "App Name (`u0a123`)" -> "App Name (u0a123)"
-        out = re.sub(rf'([A-Za-z0-9_\.\s\-\/\*]+?)\([`\']?{re.escape(uid)}[`\']?\)', rf'\1({uid})', out)
+        new_out = re.sub(rf'(?<=[A-Za-z0-9_\.\s\-\/\*])\([`\']?{esc_uid}[`\']?\)', rf'({uid})', new_out)
         # 2. Replace 'App `u0a167`', 'App u0a167', 'UID `u0a167`', 'app u0a167'
-        out = re.sub(rf'(?i)\b(?:app|uid)\s+[`\']?{re.escape(uid)}[`\']?', target, out)
+        new_out = re.sub(rf'(?i)\b(?:app|uid)\s+[`\']?{esc_uid}[`\']?', target, new_out)
         # 3. Replace standalone backtick-wrapped `u0a167`
-        out = re.sub(rf'`{re.escape(uid)}`', target, out)
+        new_out = re.sub(rf'`{esc_uid}`', target, new_out)
         # 4. Replace bare u0a167 not preceded by '(' or already inside friendly name
-        out = re.sub(rf'(?<!\()\b{re.escape(uid)}\b(?!\))', target, out)
+        new_out = re.sub(rf'(?<!\()\b{esc_uid}\b(?!\))', target, new_out)
+        if new_out != out:
+            out = new_out
+            out_lower = out.lower()
 
     # 5. Deterministic ADB safety, protection & redundancy guard
     bg_ign = set()
@@ -586,16 +611,9 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
         known_pkgs |= bg_ign | any_ign | doze_wl | sb_pkgs
     protected_set = {p.strip() for p in (protected_packages or []) if isinstance(p, str) and p.strip()}
 
-    adb_pkg_re = re.compile(
-        r'\bcmd\s+appops\s+set\s+([a-zA-Z0-9\._]+)\s+(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|WAKE_LOCK)\s+ignore\b'
-        r'|\bcmd\s+package\s+suspend\s+([a-zA-Z0-9\._]+)\b'
-        r'|\bpm\s+disable-user(?:\s+--user\s+\d+)?\s+([a-zA-Z0-9\._]+)\b'
-        r'|\bam\s+force-stop\s+([a-zA-Z0-9\._]+)\b',
-        re.IGNORECASE,
-    )
     guarded_lines = []
     for ln in out.splitlines():
-        m_cmd = adb_pkg_re.search(ln)
+        m_cmd = _RE_ADB_PKG_GUARD.search(ln)
         if m_cmd and not ln.lstrip().startswith("#"):
             pkg_name = m_cmd.group(1) or m_cmd.group(3) or m_cmd.group(4) or m_cmd.group(5)
             op_name = (m_cmd.group(2) or "").upper()
@@ -645,12 +663,7 @@ def sanitize_ai_output(text, summary_or_map=None, config_snapshot=None, protecte
             return "*(ADB command omitted: target package is already restricted or absent in this bugreport.)*"
         return m.group(0)
 
-    out = re.sub(
-        r"```[a-zA-Z0-9_-]*\n(.*?)\n```",
-        _collapse_all_skipped_fence,
-        out,
-        flags=re.DOTALL,
-    )
+    out = _RE_CODE_FENCE.sub(_collapse_all_skipped_fence, out)
 
     return out
 

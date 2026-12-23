@@ -868,5 +868,12 @@ def test_utc_timestamp_helpers():
     assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", str_ts)
 
 
+def test_gzip_compresses_large_json_responses(client):
+    res = client.get("/api/v1/prompts", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    assert res.headers.get("content-encoding") == "gzip"
+    assert "prompts" in res.json()
+
+
 
 
