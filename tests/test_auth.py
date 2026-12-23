@@ -8,12 +8,20 @@ from fastapi.testclient import TestClient
 
 import api_server
 import auth
+import db
 
 TEST_TEAM_DOMAIN = "myteam.cloudflareaccess.com"
 TEST_ISSUER = f"https://{TEST_TEAM_DOMAIN}"
 TEST_AUD = "test-audience-tag-123"
 TEST_ADMIN_EMAIL = "admin@example.com"
 TEST_USER_EMAIL = "user@example.com"
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    test_db_path = str(tmp_path / "test_auth.db")
+    monkeypatch.setattr(db, "DB_PATH", test_db_path)
+    db.init_db()
 
 
 @pytest.fixture(scope="module")
