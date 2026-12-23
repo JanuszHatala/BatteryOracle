@@ -1,6 +1,6 @@
-# BatteryOracle Synology NAS + Cloudflare Access + Watchtower Migration Guide
+# BatteryOracle Synology NAS Migration Guide (ZIP Upload + LAN First + Cloudflare Access + Watchtower)
 
-This runbook walks step by step through migrating BatteryOracle (and all local data: SQLite DB, raw `archives/`, ADB RSA keys, and `bugreports/`) from your local Docker environment to a **Synology DSM 7.x NAS**, exposing it through your existing **Cloudflare Tunnel (`cloudflared`)** protected by **Cloudflare Access (Zero Trust)**, and keeping it automatically updated with your existing **Watchtower** container.
+Step-by-step runbook for migrating BatteryOracle and all local data (`data/battery_oracle.db`, `data/archives/`, `data/adb/`, and `bugreports/`) to a **Synology DSM 7.x NAS** without `rsync`, verifying it on your **local network first**, and then exposing it through your existing **Cloudflare Tunnel (`cloudflared`)** protected by **Cloudflare Access (Zero Trust)** with automatic **Watchtower** updates.
 
 ---
 
@@ -15,230 +15,240 @@ This runbook walks step by step through migrating BatteryOracle (and all local d
     3. The `Host` header does not match `CF_ACCESS_PUBLIC_HOSTS`.
     4. The direct client IP falls inside `CF_ACCESS_BYPASS_CIDRS`.
   - `/api/v1/health` is always unauthenticated for Docker and Watchtower healthchecks.
-- **Auto-updates:** Watchtower monitors containers labeled `com.centurylinklabs.watchtower.enable=true` every 300 seconds (`WATCHTOWER_POLL_INTERVAL=300`) and cleans up old images (`WATCHTOWER_CLEANUP=true`).
+- **Auto-updates:** Watchtower monitors containers labeled `com.centurylinklabs.watchtower.enable=true` every 300 seconds (`WATCHTOWER_POLL_INTERVAL=300`) and removes old images (`WATCHTOWER_CLEANUP=true`).
 
 ---
 
-## Step 1: Publish the Up-to-Date Image to GHCR
+## Pre-Check: GitHub Image & Cleanup Permissions
 
-GitHub Actions (`.github/workflows/docker-publish.yml`) builds and pushes `ghcr.io/januszhatala/batteryoracle:latest` (`linux/amd64` + `linux/arm64`) **only from `main`**.
-
-1. Push `feat/cloudflare-access-synology` and merge it into `main` via Pull Request.
-2. Open GitHub -> **Actions** -> **Build and Publish Docker Image** and wait until the job completes green.
-3. Verify the image tag exists on GitHub -> **Packages** -> `batteryoracle` (`latest`).
-4. Note: `.github/workflows/cleanup-storage.yml` runs daily to delete Actions artifacts (>1 day), unused caches (>3 days), and old untagged GHCR digests (keeping the newest 5 untagged versions).
+1. **Image published:** `ghcr.io/januszhatala/batteryoracle:latest` (`linux/amd64` + `linux/arm64`) builds automatically from `main` via `.github/workflows/docker-publish.yml`.
+2. **Optional GHCR cleanup permission** (for `.github/workflows/cleanup-storage.yml` to prune old untagged image digests, keeping the newest 5):
+   - Open your **user Packages page** (not Repository Settings -> Actions):
+     `https://github.com/JanuszHatala?tab=packages`
+   - Click **`batteryoracle`** -> **Package settings** (bottom-right sidebar).
+   - Under **Manage Actions access**, click **Add Repository**, pick **`JanuszHatala/BatteryOracle`**, and set the role to **Write**.
 
 ---
 
-## Step 2: Prepare a Clean Local Data Snapshot (macOS)
+## Phase 1: Pack & Upload Local Data to Synology NAS (ZIP Method)
 
-Stop the local container first so SQLite flushes any open journal/WAL pages cleanly:
+### 1.1 Stop Local Container & Verify SQLite Integrity (macOS)
 
 ```bash
 cd /Users/jh/DevWorkspaces/jh/ProjektyIT/Android/BatteryOracle
 docker compose down
-```
 
-Verify database integrity and row counts:
-
-```bash
 sqlite3 data/battery_oracle.db "PRAGMA integrity_check;"
 sqlite3 data/battery_oracle.db "SELECT COUNT(*) AS reports, COUNT(archive_path) AS with_archive FROM reports;"
 ```
 
-Expected output: `ok` for integrity check, plus your report count (e.g. `89|10`).
+Confirm `integrity_check` prints `ok` and note your counts (e.g. `89|10`).
+
+### 1.2 Create a Clean ZIP Bundle (macOS)
+
+This excludes stale `.bak.*` files, `.DS_Store`, macOS resource forks, and the empty `battery_history.db`:
+
+```bash
+cd /Users/jh/DevWorkspaces/jh/ProjektyIT/Android/BatteryOracle
+zip -r battery-oracle-migration.zip data bugreports \
+  -x "*.bak.*" "*.DS_Store" "*__MACOSX*" "data/battery_history.db"
+```
+
+Check the bundle size (expected ~950 MB) and contents:
+
+```bash
+ls -lh battery-oracle-migration.zip
+```
+
+*(If you want a quick upload without the raw 620 MB `bugreports/` fallback folder, omit `bugreports` from the `zip` command; active raw archives live inside `data/archives/`.)*
+
+### 1.3 Upload & Extract on Synology NAS (File Station)
+
+1. Open **DSM File Station**.
+2. Navigate to `/docker/` and create a new folder named **`battery-oracle`** (`/volume1/docker/battery-oracle`).
+3. Upload `battery-oracle-migration.zip` into `/docker/battery-oracle/`.
+4. Right-click `battery-oracle-migration.zip` -> **Extract** -> **Extract Here**.
+5. Verify the resulting structure inside `/docker/battery-oracle/`:
+   ```text
+   /volume1/docker/battery-oracle/
+   ├── data/
+   │   ├── adb/
+   │   ├── archives/
+   │   └── battery_oracle.db
+   └── bugreports/
+   ```
+6. Delete `battery-oracle-migration.zip` from both the NAS and your Mac once extraction succeeds.
+
+*(No SQL edits are needed: DB `archive_path` rows use `/app/data/archives/<hash>.zip`, which matches the container bind mount `./data:/app/data`.)*
 
 ---
 
-## Step 3: Create Folders on Synology & Transfer Data
+## Phase 2: Deploy & Test on Synology NAS (Local Network Only First)
 
-SSH into your Synology NAS (or create folders via File Station under `/volume1/docker/battery-oracle`):
+### 2.1 Create `/volume1/docker/battery-oracle/.env`
 
-```bash
-ssh <synology-user>@<nas-ip> "mkdir -p /volume1/docker/battery-oracle/data/archives /volume1/docker/battery-oracle/data/adb /volume1/docker/battery-oracle/bugreports"
+Create a file named `.env` in `/volume1/docker/battery-oracle/` (via File Station text editor or SSH). Keep Cloudflare Access **disabled** during initial LAN verification:
+
+```env
+IMAGE=ghcr.io/januszhatala/batteryoracle:latest
+HOST_PORT=8088
+
+# Valid modes: auto | host_bridge | local (direct Wireless ADB over LAN)
+ADB_CONNECTION_MODE=local
+
+# Disabled during Phase 2 LAN-only testing; set to true in Phase 4
+CF_ACCESS_ENABLED=false
+CF_ACCESS_TEAM_DOMAIN=
+CF_ACCESS_AUD=
+CF_ACCESS_ADMIN_EMAILS=
+CF_ACCESS_ALLOWED_EMAILS=
+CF_ACCESS_PUBLIC_HOSTS=
+CF_ACCESS_JWKS_CACHE_SECONDS=300
+
+# Direct LAN bypass (fail-closed once CF_ACCESS_ENABLED=true)
+CF_ACCESS_BYPASS_LAN=true
+CF_ACCESS_BYPASS_CIDRS=192.168.1.0/24
+
+# Optional LLM API keys (leave blank if already saved in the migrated SQLite DB)
+GEMINI_API_KEY=
+OPENROUTER_API_KEY=
+OPENAI_API_KEY=
 ```
 
-From macOS, sync `data/` (skipping `.bak.*`, `.DS_Store`, and empty `battery_history.db`) and `bugreports/`:
+*(Replace `192.168.1.0/24` with your actual home LAN subnet, e.g., `192.168.0.0/24` or `10.0.0.0/24`.)*
 
-```bash
-rsync -avh --progress \
-  --exclude '*.bak.*' \
-  --exclude '.DS_Store' \
-  --exclude 'battery_history.db' \
-  ./data/ <synology-user>@<nas-ip>:/volume1/docker/battery-oracle/data/
+### 2.2 Deploy in Synology Container Manager
 
-rsync -avh --progress \
-  --exclude '.DS_Store' \
-  ./bugreports/ <synology-user>@<nas-ip>:/volume1/docker/battery-oracle/bugreports/
-```
+1. Copy [docker-compose.synology.yml](../docker-compose.synology.yml) into `/volume1/docker/battery-oracle/compose.yaml` (or upload it directly during project creation).
+2. Open **Container Manager** -> **Project** -> **Create**:
+   - **Project Name:** `battery-oracle`
+   - **Path:** `/docker/battery-oracle`
+   - **Source:** Use existing `compose.yaml` (or upload `docker-compose.synology.yml`)
+3. Click **Next** -> **Next** -> **Done** and wait until status is **Healthy** (~15 seconds).
 
-Verify archive paths and permissions on the NAS:
+### 2.3 Verify Everything Locally on Your LAN
 
-- DB rows store container paths like `/app/data/archives/<hash>.zip`. Because `./data` is mounted to `/app/data`, all existing archive paths remain valid with **no SQL edits needed**.
-- Ensure `data/adb` keys are readable/writable by the container (current image runs as `root`).
+1. **Health endpoint:**
+   ```bash
+   curl -s http://<NAS-LAN-IP>:8088/api/v1/health
+   # Expected: {"status":"ok","version":"2.0.62"}
+   ```
+2. **Migrated SQLite report & archive counts:**
+   ```bash
+   docker exec battery-oracle python -c "import sqlite3; c=sqlite3.connect('/app/data/battery_oracle.db'); print(c.execute('SELECT COUNT(*), COUNT(archive_path) FROM reports').fetchone())"
+   ```
+   Confirm counts match Phase 1 (`(89, 10)`).
+3. **Browser check:** Open `http://<NAS-LAN-IP>:8088` on your LAN.
+   - Verify all reports load cleanly.
+   - Open a report with an attached archive to confirm raw forensics work.
+   - Check **Device Profile & Audit** -> ADB mode is `local` (migrated keys in `/app/data/adb`).
+4. **Watchtower label check:**
+   ```bash
+   docker inspect battery-oracle --format '{{index .Config.Labels "com.centurylinklabs.watchtower.enable"}}'
+   # Expected: true
+   docker logs --tail 20 watchtower
+   ```
+5. **Wireless ADB check (optional):**
+   ```bash
+   docker exec battery-oracle ls -la /app/data/adb /root/.android
+   docker exec battery-oracle adb connect <phone-ip>:<port>
+   ```
 
 ---
 
-## Step 4: Configure Cloudflare Zero Trust (Tunnel + Access)
+## Phase 3: Configure Cloudflare Tunnel & Zero Trust Access
 
-### 4.1 Add Public Hostname to Your Existing Tunnel
+### 3.1 Check Your Existing `cloudflared` Docker Network
 
-1. Go to **Cloudflare Zero Trust Dashboard** -> **Networks** -> **Tunnels** -> select your Synology tunnel -> **Configure** -> **Public Hostnames**.
-2. Click **Add a public hostname**:
-   - **Subdomain:** `battery` (or your chosen name)
-   - **Domain:** `<yourdomain.com>`
-   - **Service Type:** `HTTP`
-   - **URL:**
-     - **Preferred (shared Docker network):** `battery-oracle:8088`
-     - **Alternative (host network / LAN IP):** `<NAS-LAN-IP>:8088`
-3. Save the hostname.
-
-### 4.2 Find Your Existing `cloudflared` Docker Network (Optional, Preferred)
-
-On your Synology NAS:
+On your Synology NAS (SSH):
 
 ```bash
 docker inspect cloudflared --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
 ```
 
-If it prints a bridge network name (e.g. `cloudflare_default`), you can uncomment the `networks:` section at the bottom of `docker-compose.synology.yml` and replace `<cloudflared-network>` with that name. If it prints `host`, route the tunnel to `http://<NAS-LAN-IP>:8088` instead.
+- **If it prints a bridge network name** (e.g., `cloudflare_default`):
+  - Uncomment the `networks:` block at the bottom of `/volume1/docker/battery-oracle/compose.yaml` and replace `<cloudflared-network>` with that name.
+  - Use tunnel target: `http://battery-oracle:8088`.
+- **If it prints `host`:**
+  - Leave `networks:` commented out.
+  - Use tunnel target: `http://<NAS-LAN-IP>:8088`.
 
-### 4.3 Create a Self-Hosted Access Application
+### 3.2 Add Public Hostname to Your Existing Tunnel
 
-1. Go to **Cloudflare Zero Trust Dashboard** -> **Access** -> **Applications** -> **Add an application** -> **Self-hosted**.
+1. Open **Cloudflare Zero Trust Dashboard** -> **Networks** -> **Tunnels**.
+2. Click your existing Synology tunnel -> **Configure** -> **Public Hostnames** -> **Add a public hostname**.
+3. Set:
+   - **Subdomain:** `battery` (or your chosen name)
+   - **Domain:** `<yourdomain.com>`
+   - **Service Type:** `HTTP`
+   - **URL:** `battery-oracle:8088` (shared Docker network) **or** `<NAS-LAN-IP>:8088` (host network)
+4. Click **Save hostname**.
+
+### 3.3 Create a Self-Hosted Access Application
+
+1. Open **Cloudflare Zero Trust Dashboard** -> **Access** -> **Applications** -> **Add an application** -> **Self-hosted**.
 2. Configure:
    - **Application name:** `BatteryOracle`
-   - **Session duration:** `24 hours` (or `7 days` for convenience)
+   - **Session duration:** `24 hours` (or `7 days`)
    - **Application domain:** `battery.<yourdomain.com>`
 3. Add an **Access Policy**:
    - **Policy name:** `Allowed Users`
    - **Action:** `Allow`
    - **Include rule:** `Emails` -> enter your admin email (and any additional allowed user emails).
-4. Under **Settings** / **Overview**, copy these two values for your `.env`:
-   - **Application Audience (AUD) Tag** -> `CF_ACCESS_AUD`
-   - **Team Domain** (`<team>.cloudflareaccess.com` found in Zero Trust Settings -> Custom Pages / Team Domain) -> `CF_ACCESS_TEAM_DOMAIN`
-5. Keep `CF_Authorization` cookie defaults (`HTTP Only` enabled, `SameSite=Lax`) so SPA `fetch(..., { credentials: 'same-origin' })` and SSE streams carry the cookie cleanly.
+4. Keep `CF_Authorization` cookie defaults (`HTTP Only` enabled, `SameSite=Lax`) so SPA `fetch(..., { credentials: 'same-origin' })` and SSE streams work seamlessly.
+5. Copy these two values for Phase 4:
+   - **Application Audience (AUD) Tag** (from the Access application overview/settings) -> `CF_ACCESS_AUD`
+   - **Team Domain** (`<your-team>.cloudflareaccess.com`, under Zero Trust **Settings** -> **Custom Pages**) -> `CF_ACCESS_TEAM_DOMAIN`
 
 ---
 
-## Step 5: Create `.env` on Synology
+## Phase 4: Enable Auth on NAS & Run Security Smoke Tests
 
-Create `/volume1/docker/battery-oracle/.env` on the NAS (do **not** commit this file to git):
+### 4.1 Update `/volume1/docker/battery-oracle/.env`
 
 ```env
-# Image & Port
-IMAGE=ghcr.io/januszhatala/batteryoracle:latest
-HOST_PORT=8088
-
-# ADB mode inside Synology container: local = direct Wireless ADB over LAN
-ADB_CONNECTION_MODE=local
-
-# Cloudflare Access JWT Verification
 CF_ACCESS_ENABLED=true
 CF_ACCESS_TEAM_DOMAIN=<your-team>.cloudflareaccess.com
 CF_ACCESS_AUD=<your-application-audience-tag>
 CF_ACCESS_ADMIN_EMAILS=<your-admin-email@example.com>
 CF_ACCESS_ALLOWED_EMAILS=<your-admin-email@example.com>
 CF_ACCESS_PUBLIC_HOSTS=battery.<yourdomain.com>
-CF_ACCESS_JWKS_CACHE_SECONDS=300
-
-# Direct LAN bypass (fail-closed: blocked whenever Cf-Ray / Cf-Connecting-IP / public Host is present)
 CF_ACCESS_BYPASS_LAN=true
 CF_ACCESS_BYPASS_CIDRS=192.168.1.0/24
-
-# Optional LLM API keys (leave blank if configured inside the app DB Settings UI)
-GEMINI_API_KEY=
-OPENROUTER_API_KEY=
-OPENAI_API_KEY=
 ```
 
-> **Note:** Adjust `CF_ACCESS_BYPASS_CIDRS` to match your actual LAN subnet (for example `192.168.0.0/24` or `10.0.0.0/24`). To grant another person non-admin access, add their email to the Cloudflare Access Policy and to `CF_ACCESS_ALLOWED_EMAILS`, leaving them **out** of `CF_ACCESS_ADMIN_EMAILS`.
+*(To add a non-admin user later, include their email in both the Cloudflare Access Policy and `CF_ACCESS_ALLOWED_EMAILS`, leaving them **out** of `CF_ACCESS_ADMIN_EMAILS`.)*
 
----
+### 4.2 Recreate the Container
 
-## Step 6: Deploy via Synology Container Manager
-
-1. Open **Container Manager** in DSM -> **Project** -> **Create**.
-2. Set:
-   - **Project Name:** `battery-oracle`
-   - **Path:** `/volume1/docker/battery-oracle`
-   - **Source:** Upload `docker-compose.synology.yml` (or copy it to `/volume1/docker/battery-oracle/compose.yaml` first).
-3. Click **Next** -> **Next** -> **Done**.
-4. Wait until the container status becomes **Healthy** (usually ~15 seconds).
-
-Check logs and data count on the NAS:
+In **Container Manager** -> **Project** -> `battery-oracle` -> **Action** -> **Build** (or **Restart** after editing `.env` / `compose.yaml`), or via SSH:
 
 ```bash
-docker logs --tail 50 battery-oracle
-docker exec battery-oracle sqlite3 /app/data/battery_oracle.db "SELECT COUNT(*) FROM reports;"
+cd /volume1/docker/battery-oracle && docker compose up -d
 ```
 
-*(If `sqlite3` is not installed inside the container, use `docker exec battery-oracle python -c "import sqlite3; c=sqlite3.connect('/app/data/battery_oracle.db'); print(c.execute('SELECT COUNT(*) FROM reports').fetchone())"`.)*
-
----
-
-## Step 7: Verify Watchtower Auto-Updates
-
-Your existing Watchtower config already matches our label setup:
-
-- `WATCHTOWER_LABEL_ENABLE=true` -> watches only containers with `com.centurylinklabs.watchtower.enable=true`
-- `WATCHTOWER_CLEANUP=true` -> removes superseded images automatically
-- `WATCHTOWER_POLL_INTERVAL=300` -> checks GHCR every 5 minutes
-
-Verify Watchtower recognizes `battery-oracle`:
-
-```bash
-docker inspect battery-oracle --format '{{index .Config.Labels "com.centurylinklabs.watchtower.enable"}}'
-# Expected output: true
-
-docker logs --tail 30 watchtower
-```
-
-From now on, merging a PR into `main` triggers GitHub Actions to publish a new `:latest` image, and Watchtower automatically pulls and restarts `battery-oracle` within 5 minutes without touching `./data` or `./bugreports`.
-
----
-
-## Step 8: Verify Wireless ADB Over LAN
-
-Because `ADB_CONNECTION_MODE=local` and `./data/adb:/root/.android` is mounted:
-
-1. From your LAN browser (or signed in as Admin via Cloudflare), open **Device Profile & Audit** (or ADB panel) and confirm mode is `local`.
-2. Verify ADB sees your migrated RSA keys inside the container:
-   ```bash
-   docker exec battery-oracle ls -la /app/data/adb /root/.android
-   ```
-3. On your Android phone (on the same LAN), enable **Wireless debugging** and connect via `<phone-ip>:<port>` in the BatteryOracle UI or via:
-   ```bash
-   docker exec battery-oracle adb connect <phone-ip>:<port>
-   ```
-
----
-
-## Step 9: Post-Migration Security & Smoke-Test Checklist
-
-Run every check below before decommissioning your local Docker setup:
+### 4.3 Security & End-to-End Verification Checklist
 
 1. **Healthcheck stays open:**
    ```bash
    curl -i http://<NAS-LAN-IP>:8088/api/v1/health
-   # Expected: 200 OK {"status":"ok","version":"2.0.62"}
+   # Expected: HTTP/1.1 200 OK {"status":"ok","version":"2.0.62"}
    ```
 2. **Direct LAN bypass works:**
-   Open `http://<NAS-LAN-IP>:8088` from a LAN device -> app loads directly showing a subtle **`LAN`** badge in the header and all migrated reports + archives.
-3. **Fail-closed spoof test (CRITICAL):**
-   Simulate traffic arriving from `cloudflared` (same LAN IP, with Cloudflare header, no JWT):
+   Open `http://<NAS-LAN-IP>:8088` from a LAN browser -> loads directly with a **`LAN`** badge in the header.
+3. **Fail-closed spoof tests (critical):**
    ```bash
+   # Simulates cloudflared arriving from NAS IP with Cloudflare header, no JWT
    curl -i -H "Cf-Ray: spoof-test" http://<NAS-LAN-IP>:8088/api/v1/reports
-   # Expected: 401 Unauthorized {"detail":"Cloudflare Access authentication required."}
+   # Expected: HTTP/1.1 401 Unauthorized
 
+   # Simulates request targeting the public hostname without JWT
    curl -i -H "Host: battery.<yourdomain.com>" http://<NAS-LAN-IP>:8088/api/v1/reports
-   # Expected: 401 Unauthorized
+   # Expected: HTTP/1.1 401 Unauthorized
    ```
-4. **Public internet gate works:**
+4. **Public internet gate:**
    Open `https://battery.<yourdomain.com>` in an incognito window -> redirected to Cloudflare Access login screen.
 5. **Verified identity & Sign Out:**
-   Sign in with your admin email -> header displays your email, **`Admin`** badge, and Sign Out button (`/cdn-cgi/access/logout`).
-6. **Non-admin RBAC (optional if inviting other users):**
+   Sign in with your admin email -> header displays your email, **`Admin`** badge, and working Sign Out button (`/cdn-cgi/access/logout`).
+6. **Non-admin RBAC (optional):**
    Sign in with a non-admin email -> reports load, **LLM & Prompts** button is hidden, and `GET /api/v1/settings` + `GET /api/v1/adb/status` return `403 Forbidden`.
-7. **Archive readability:**
-   Open a report with an attached raw archive and verify forensic/raw service inspection works.
