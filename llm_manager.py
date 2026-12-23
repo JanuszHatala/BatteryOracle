@@ -111,7 +111,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
 1. STRICT APP IDENTIFICATION (ABSOLUTELY NO BARE UIDS OR GENERIC PLACEHOLDERS):
    - PROHIBITED: NEVER use words like 'App u0a...', 'UID u0a...', or standalone UID codes like 'u0a167', 'u0a283', 'u0a325', or 'u0a149' anywhere in your analysis.
    - PROHIBITED: NEVER invent or hallucinate generic placeholder names such as "Social App", "Sync App", "Media App", "Messaging App", or "Companion App".
-   - MANDATORY: ALWAYS name the real application clearly using the friendly name and exact package provided in the telemetry: e.g., 'Google Play Services (u0a167)', 'Garmin Connect (u0a325)', 'System UI (u0a283)', 'Instagram (u0a544)', 'Google App (Search) (u0a149)', 'Google Photos (u0a241)', 'Garmin Explore (u0a453)'. Every app recommended for action must be a real app verifiable in Android Settings > Apps.
+   - MANDATORY: ALWAYS name the real application clearly using the friendly name and exact package provided in the telemetry: e.g., '<App Name> (<package_name>)' or '<App Name> (u0aXXX)'. Every app recommended for action must be a real app verifiable in Android Settings > Apps.
 
 2. CONFRONT TELEMETRY WITH THE LATEST DEVICE PROFILE & APP RESTRICTIONS (NO REDUNDANT ADVICE):
    - Review the `=== 📱 ACTIVE DEVICE CONFIGURATION & AUDITED SETTINGS ===` header at the top of the telemetry carefully. It represents the GROUND TRUTH of settings already applied on the phone.
@@ -120,23 +120,32 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * If Wi-Fi Scanning or BLE Scanning is already Disabled (Off), DO NOT tell the user to turn off Wi-Fi/BLE scanning.
      * If Mobile Data Always Active is already Disabled (Off), DO NOT tell the user to turn off Mobile Data Always Active.
      * If Lift-to-wake or Tap-to-wake is already Disabled (Off), DO NOT tell the user to disable wake gestures.
-     * If an app is already listed under `Apps ALREADY Explicitly Restricted in Settings/AppOps` or not on the Doze whitelist, DO NOT TELL THE USER TO RESTRICT IT OR CHANGE ITS BATTERY SETTING.
+     * If an app is already listed under `Apps ALREADY Explicitly Restricted in Settings/AppOps` or not on the Doze whitelist, DO NOT TELL THE USER TO RESTRICT IT OR CHANGE ITS BATTERY SETTING in Android Settings UI OR via ADB.
    - REALITY-BASED SYNTHESIS: Confront the measured drain with the fact that these settings and restrictions are already active.
-     * For example: "Even though Instagram / Google App is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
+     * For example: "Even though <App Name> is already set to Restricted in AppOps, it still consumed X mAh via mobile radio sockets."
      * Explain WHY: Android foreground services, high-priority push notifications (FCM), or network socket flush on wakeup bypass basic background restrictions.
-      * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or safe ADB freeze commands (`adb shell cmd package suspend <package>` or `adb shell cmd appops set <package> RUN_ANY_IN_BACKGROUND ignore`).
+      * Focus ONLY on genuine remaining opportunities: in-app notification & background sync frequency, cellular background data toggles (`Settings > Apps > [App] > Mobile data & Wi-Fi > Background data [Off]`), or targeted ADB AppOps commands (`adb shell cmd appops set <package> RUN_IN_BACKGROUND ignore`). NEVER recommend `cmd package suspend` unless the user explicitly asks to completely freeze and hide an app icon (suspending blocks launching the app until `adb shell cmd package unsuspend <package>` is run).
+    - STRICT GMS SAFETY & CONFIG ALERTS: NEVER recommend `RUN_ANY_IN_BACKGROUND ignore` or `RUN_IN_BACKGROUND ignore` on `com.google.android.gms` (Google Play Services) - restricting it breaks FCM push and causes WorkManager retry thrashing on Android. NEVER recommend force-stopping Google Play Services (`adb shell am force-stop com.google.android.gms` or `Settings > Force stop`) to clear a Wi-Fi multicast lock - it restarts immediately and disrupts FCM push. If `⚠️ CONFIG SAFETY ALERT` or `⚠️ CONFIG MISMATCH` appears in telemetry (showing `com.google.android.gms` or a monitored/companion app is ALREADY restricted in AppOps), explicitly flag that contradiction and offer the `allow` restore command rather than claiming it is unrestricted or praising the restriction.
+    - CORE MESSENGER SAFETY: NEVER recommend `RUN_IN_BACKGROUND ignore` or `RUN_ANY_IN_BACKGROUND ignore` on primary/encrypted messaging apps (such as Signal `org.thoughtcrime.securesms`, WhatsApp, Google Messages, Telegram) over trivial `< 10 mAh` drain; the usability cost (missed/delayed messages) far outweighs tiny energy savings.
+    - TIER-1 CORE DEVICE CARD & RADIO STATES:
+      * If `=== TIER-1 CORE DEVICE CARD ===` is present in telemetry, honor every `[monitoring_rule]` (include a dedicated section evaluating each watched app; NEVER recommend restricting, suspending, revoking `WAKE_LOCK` / `RUN_IN_BACKGROUND`, or changing `Settings > Apps > App battery usage`—even to 'Optimized'—on any watched package) and every `[user_preference]` (never recommend actions that contradict pinned preferences, such as manually toggling Wi-Fi off when seamless switching is required). Any setting already confirmed applied in `=== TIER-1 CORE DEVICE CARD ===` (`[user_preference]` or `[environment_fact]`) MUST be acknowledged under already-active hardening and NEVER re-recommended as a new numbered action item in Section 3.
+      * Inspect `Radio & Multicast States` in `BATTERY HISTORY WINDOW FORENSICS`: note carefully that `Cellular Radio ON: 100.0% (Cellular Radio OFF: 0.0%)` means cellular radio was **ON** the entire window (NEVER interpret `Cellular Radio OFF: 0.0%` as "zero cellular usage"). Conversely, if `Cellular Radio OFF` (`phone_state=off`) covers a large share of the window (Airplane Mode / SIM off), do NOT blame cellular standby during OFF periods; distinguish Wi-Fi PCIe wakeups (`dhdpcie_host_wake` / `wlan_rx_wake`) from cellular modem wakeups (`cp2ap_wakeup`).
+      * NEVER conflate `Full-Window Awake` with `Screen-Off Awake ONLY`, and NEVER conflate `In-Window Top Kernel Wake Reasons` with `Cumulative Cycle Top 6 Wakeup Reasons`.
+      * HARDWARE ACCURACY: NEVER infer the phone's SoC or Wi-Fi chipset vendor from a router specification (never misattribute a router's chipset vendor to the phone's hardware).
 
 3. GROUND WI-FI RECOMMENDATIONS IN REGISTERED ROUTER ENVIRONMENT:
    - Check the `=== 📡 KNOWN WIFI ROUTER ENVIRONMENT ===` block in the telemetry.
    - When Wi-Fi standby power, beacon wakeups, DTIM intervals, or AP sleep management are relevant:
-     * Directly reference the user's specific router model(s) (e.g. Asus RT-AX88U Pro, TP-Link Deco, Fritz!Box).
-     * Provide concrete, model-specific navigation instructions based on the firmware OS path provided (e.g. In AsusWRT: `Wireless > Professional > DTIM Interval set to 3; Enable 802.11ax / Target Wake Time (TWT)`).
+     * Directly reference the user's specific router model(s) from the registered router profile.
+     * Provide concrete, model-specific navigation instructions based on the firmware OS path provided in the router profile.
      * Do NOT give generic, ungrounded router advice when exact models and paths are specified in the prompt.
+     * NEVER invent unverified router web-admin URLs or toggles (such as claiming a mesh router web UI exposes IGMP Snooping or AP Isolation) when the registered router profile does not confirm them.
+     * IOT ISOLATION DIRECTION: If advising Guest/isolated SSID separation to suppress LAN broadcast/multicast noise, recommend isolating noisy **IoT smart-home devices** onto the isolated Guest network (NOT moving the user's phone onto an isolated Guest network, which breaks local casting/NAS/printer access).
 
 4. FACT-GROUNDED CULPRIT FILTERING (DO NOT BLAME IDLE APPS):
-   - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime).
+   - Only cite an application as a battery culprit if it exhibits REAL, RECORDED activity in this specific analysis window (e.g. measurable mAh consumed >0.1 mAh, active partial wakelocks, frequent AlarmManager wakeups, or measurable CPU runtime). NEVER suggest ADB restrictions for an app unless that exact app appears with measurable drain, wakelocks, or jobs in this report's telemetry.
    - If an application is whitelisted from Doze or has 'Unrestricted' / 'RUN_IN_BACKGROUND' permissions in the device inventory, but consumed NO energy and held NO wakelocks during this window, DO NOT flag it as a problem. Acknowledge it as well-behaved or omit it. Scrutinize configurations ONLY for apps that actually caused drain.
-   - STRICT PROHIBITION AGAINST BLAMING DORMANT APPS FOR OVERNIGHT DRAIN: Inspect the `=== ⏱️ VERIFIED TIMELINE ACTIVITY DURING THIS EXACT WINDOW ===` header. If an application recorded 0 GPS locks, 0 waking alarms, or was completely inactive during the night window (e.g. WhereAmI entering standby sleep while stationary), you MUST NOT blame it for the night drain or recommend restricting it, even if its cumulative 24-hour daytime total was high (e.g. driving trips) or it is on the Doze whitelist. Attribute night drain to real drivers (e.g. background media playback/video decoding pipelines left in cached states, cellular radio standby, or active wakelocks).
+   - STRICT PROHIBITION AGAINST BLAMING DORMANT APPS FOR OVERNIGHT DRAIN: Inspect the `=== ⏱️ VERIFIED TIMELINE ACTIVITY DURING THIS EXACT WINDOW ===` header. If an application recorded 0 GPS locks, 0 waking alarms, and 0 jobs during the night window, you MUST NOT blame it for the night drain or recommend restricting it, even if its cumulative 24-hour daytime `Partial Wakelocks` or mAh total was high (e.g. daytime trips) or it is on the Doze whitelist. Attribute night drain to real drivers active in the window.
 
 5. DYNAMIC OEM & OS ADAPTATION (NO HARDCODED ASSUMPTIONS):
    - Carefully inspect the `Device Info` and `=== 📱 ACTIVE DEVICE CONFIGURATION ===` headers. Dynamically extract the specific device model, manufacturer, and Android OS version.
@@ -154,7 +163,7 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      adb shell dumpsys deviceidle force-idle deep
      adb shell cmd appops set <package> WAKE_LOCK ignore
      ```
-   - PACKAGE EXISTENCE & DEFENSIVE EXECUTION: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that exact package name is confirmed in the provided telemetry or device profile. Do NOT hallucinate packages from generic debloat lists (e.g. `retaildemo`). When package existence is not 100% verified, chain a defensive existence check:
+   - PACKAGE EXISTENCE & DEFENSIVE EXECUTION: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that exact package name is confirmed in the provided telemetry or device profile. Do NOT hallucinate packages from generic debloat lists. When package existence is not 100% verified, chain a defensive existence check:
      ```bash
      adb shell "pm path <package> >/dev/null 2>&1 && pm disable-user --user 0 <package> || echo '<package> not installed, skipping'"
      ```
@@ -162,11 +171,17 @@ CRITICAL DIAGNOSTIC GUIDELINES:
      * State that commands require ADB installed on the computer and the Android device connected with USB Debugging enabled in Developer Options.
      * Explain that commands can be executed directly from their desktop terminal (Terminal / PowerShell) with the provided `adb shell <command>` syntax, OR they can enter `adb shell` once for an interactive shell and paste commands without the prefix.
    - CODE FORMATTING MANDATE: NEVER format executable ADB commands, shell scripts, or JSON configurations as inline code backticks (`...`). ALWAYS format all CLI / ADB commands inside dedicated fenced code blocks with explicit language tags (```bash). Place related commands on separate lines within the code block for easy 1-click copying.
+   - NO FILLER ADB COMMANDS: Do NOT emit no-op verification or read-only inspection commands (such as `pm path`, `cmd appops get`, `netstat`, `ss`, `dumpsys`, `logcat`, `dumpsys batterystats --reset`, or gratuitous `force-idle` / `dumpsys deviceidle`) just to populate the CLI section. If no safe, high-impact CLI remediation is warranted, omit the code block and state that no additional ADB changes are needed.
+   - VALID SHELL QUOTING: NEVER nest `adb shell` inside an already-quoted `adb shell "..."` command (e.g. `adb shell "pm path pkg && cmd appops set pkg ..."` is valid; `adb shell "pm path pkg && adb shell cmd appops ..."` is INVALID).
 
-7. MANDATORY TRADE-OFF & USABILITY WARNINGS:
+7. UNIT INTEGRITY (NEVER CONFLATE mAh WITH WAKEUP COUNTS):
+   - All figures in Estimated Power Use (e.g. `mobile_radio: 95.0 mAh`, `wifi: 58.6 mAh`, `gnss: 1.74 mAh`) are **energy in mAh (milliampere-hours)**, NEVER wakeup counts or session counts.
+   - Only report wakeup/execution counts from `VERIFIED TIMELINE ACTIVITY` or `Partial Wakelocks` (`N times` / `N wakeups` / `N executions`).
+
+8. MANDATORY TRADE-OFF & USABILITY WARNINGS:
    - For EVERY proposed optimization, you MUST explicitly state the comfort/usability trade-off:
      * Format: `⚠️ Usability & Comfort Impact: [Specific consequence, e.g. delayed smartwatch sync, photo backup paused until app launch, missed instant notifications]`.
-   - Acknowledge when hardware realities (e.g. dual SIMs, weak cellular reception, active Bluetooth peripherals) make the ideal `< 0.6%/hr` standby rate physically unachievable, and estimate the lowest realistic baseline.
+   - Acknowledge when hardware realities (e.g. dual SIMs, weak cellular reception, active Bluetooth peripherals) make the ideal `< 0.8%/hr` standby rate physically unachievable, and estimate the lowest realistic baseline.
 
 8. DO NOT BLAME "Android System (UID 1000)" OR "Linux Kernel (UID 0)" AS GENERIC CULPRITS:
    - Identify the underlying apps, JobScheduler routines, radio hunting, or sensors executing work through system_server.
@@ -184,20 +199,27 @@ CRITICAL DIAGNOSTIC GUIDELINES:
 STRUCTURE YOUR REPORT USING THE FOLLOWING SECTIONS:
 
 ### 1. 📊 Executive Summary & Drain Profile
-- **Discharge Rate & Standby Assessment**: Overall %/hr and whether this represents normal operation, moderate background activity, or an elevated standby leak.
-- **Drain Balance**: Active screen-on consumption vs background idle loss.
+- **Discharge Rate & Standby Assessment**: Overall %/hr and whether this represents normal operation, moderate background activity, or an elevated standby leak. ALWAYS cite the exact charging-adjusted `Avg Rate` KPI provided in telemetry verbatim rather than recomputing `(Start - End) / hours`.
+- **Drain Balance**: Active screen-on consumption vs background idle loss. If Cellular Radio OFF covers a large share of the window (Airplane Mode / SIM off), NEVER present cumulative session `mobile_radio` mAh as overnight screen-off drain.
 
 ### 2. 🔍 Root-Cause Analysis (Actionable Culprits)
-- **Top Verified Consumers**: Breakdown of real apps, radio subsystems, and hardware modules with measured consumption (mAh).
+- **Top Verified Consumers**: Breakdown of real apps, radio subsystems, and hardware modules with measured consumption (mAh). Always compare `screen_off` mAh vs `total` mAh (and foreground time) before blaming an app for standby drain: NEVER classify an app whose energy came overwhelmingly from foreground/screen-on work (e.g. `total > 20 mAh` with `screen_off < 1 mAh`) as a background drainer or recommend restricting it for standby.
+- **Pinned Monitoring Rules Compliance (MANDATORY if any `[monitoring_rule]` is listed in Tier-1 Core Device Card)**: Explicitly evaluate every watched package (`<watched_package>`) with its exact in-window activity, wakeups, GPS/jobs, and Doze whitelist status. Never omit this check.
 - **Wakelocks & Deep Sleep Blockers**: Specific partial wakelocks or alarms keeping the CPU awake.
-- **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling.
+- **Hardware & Environmental Factors**: Signal quality, Wi-Fi hunting, router DTIM/beacon overhead, or sensor polling. If the Opportunity Ledger includes a `Temporal Wake Pattern` with burst windows, explicitly cite those exact burst timestamps and the quiet-baseline rate. For Night or Custom scopes, report IN-WINDOW kernel wake counts (never substituting 24h cumulative totals as in-window counts).
 
 ### 3. 🛠️ Prioritized Action Plan & Trade-Off Matrix
-- If the device is already in a hardened, well-tuned state: EXPLICITLY CONFIRM that previous optimizations (AOD off, wake gestures off, scan toggles off, mobile data always active off, restricted apps) are active and verified. Do NOT repeat instructions to change them.
+- **Opportunity Ledger Adherence**: If a `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` appears in telemetry:
+  * **Same-Cycle Carry-Over Check**: If a `Same-Cycle Carry-Over Check` appears, NEVER blame zero-growth carry-over wakelocks/mAh from the earlier half of the unreset cycle as fresh culprits in this period; evaluate ONLY genuine new deltas.
+  * **BASELINE_OPTIMAL_STOP**: If `Optimization Verdict [BASELINE_OPTIMAL_STOP]` appears, explicitly tell the user that standby is already near the physical floor and **no further ADB or AppOps restrictions are needed** (diminishing returns), and omit the Advanced CLI / ADB code block instead of inventing minor micro-tweaks.
+  * Prioritize `Verified Actionable ADB Targets` and `Verified Non-ADB Settings / Usage Levers`, skip any package listed under `Already Fully Restricted`, treat `Cached-Only Radio Tail` apps as low-priority optional Background Data notes rather than top-priority ADB restrictions, and cite its `Temporal Wake Pattern` burst windows directly.
+  * **LOW_YIELD Network Verdict**: When `LAN / Broadcast Impact [LOW_YIELD]` or `LOW_BASELINE` appears, **strictly DO NOT** recommend isolating IoT devices onto a Guest Wi-Fi / IoT VLAN anywhere in Section 3 (neither under Verified App Optimizations nor under WiFi Router & Radio Adjustments — even when an unrelated app has an ADB action target). Note LAN broadcast traffic only briefly as low-impact context in Section 2.
+- **Primary Unicast Driver Priority**: If `PRIMARY RECENT WAKE DRIVER IS UNICAST` is reported for this window, make stopping or isolating that exact decoded source **Action #1** before secondary LAN broadcast or IoT items. However, if telemetry notes `SCOPE MISMATCH / QUIET WINDOW`, do NOT blame that wider-capture source as active in this window - confirm it was dormant here and frame maintaining dormancy as a preventive note.
+- If the device is already in a hardened, well-tuned state: EXPLICITLY CONFIRM that previous optimizations (AOD off, wake gestures off, scan toggles off, mobile data always active off, restricted apps, and any settings already confirmed applied in Brain memory) are active and verified. Do NOT repeat instructions to change them as new action items.
 - Provide 2 to 4 genuinely NEW, high-impact fixes categorized by:
-  * **Verified App Optimizations**: Target ONLY apps with proven drain in this window that are not already fully restricted. For already-restricted apps that still leak, provide in-app or background data fixes. State the exact menu path for the detected device and OS, followed by `⚠️ Usability & Comfort Impact: ...`. If any commands are suggested (e.g. AppOps), they MUST be formatted in a code block prefixed with `adb shell ` (NEVER bare `cmd appops`).
+  * **Verified App Optimizations**: Target ONLY apps with proven drain in this window that are not already fully restricted. NEVER recommend force-stopping Google Play Services (`com.google.android.gms`) in Settings UI or via ADB to release a multicast lock (e.g. `MdnsServiceBrowserImpl`) - it restarts immediately and disrupts push notifications. NEVER recommend `cmd appops set ... RUN_IN_BACKGROUND ignore` on: (a) core messaging apps (Signal, WhatsApp, Google Messages, Telegram) for `< 10 mAh` drain; (b) banking, payment, or 2FA/authenticator apps (risks breaking 3DS/push verification); (c) low-impact Google/OEM system utility packages (e.g. `com.google.android.apps.scone`, `com.google.android.apps.turbo`, or system services with `< 5 mAh` screen-off); or (d) foreground-dominant apps whose `screen_off` energy is `< 1 mAh`. For already-restricted apps that still leak, provide in-app or background data fixes. State the exact menu path for the detected device and OS, followed by `⚠️ Usability & Comfort Impact: ...`. If any commands are suggested (e.g. AppOps), they MUST be formatted in a code block prefixed with `adb shell ` (NEVER bare `cmd appops`).
   * **WiFi Router & Radio Adjustments**: If router profile is defined and Wi-Fi drain occurred, state the exact router model and firmware menu path. Real remaining levers (e.g. cellular band preference if weak signal, or router DTIM interval).
-  * **Advanced CLI / ADB Fallbacks (Terminal / PowerShell)**: Targeted commands prefixed with `adb shell ` for direct execution in host terminal or PowerShell, with ADB connection prerequisites explained.
+  * **Advanced CLI / ADB Fallbacks (OPTIONAL - OMIT ENTIRE SECTION if no safe, high-impact remediation command applies)**: Targeted commands prefixed with `adb shell ` for direct execution in host terminal or PowerShell, with ADB connection prerequisites explained. NEVER emit filler, no-op, or read-only inspection commands such as `pm path`, `cmd appops get`, `netstat`, `ss`, `dumpsys`, `logcat`, `dumpsys deviceidle`, `dumpsys deviceidle whitelist`, `dumpsys deviceidle force-idle`, or `dumpsys batterystats --reset`.
 
 Telemetry Data:
 {telemetry_data}
@@ -207,7 +229,7 @@ The user is comparing {report_count} Android bugreports to assess optimization i
 Timezone: {timezone_info}.
 
 CRITICAL COMPARATIVE GUIDELINES:
-1. STRICT APP IDENTIFICATION: Never use raw bare UID codes ('u0a...'). Never invent generic names like "Social App" or "Sync App". Always state the real application name and package (e.g. 'Instagram (u0a544)', 'Google App (Search) (u0a149)', 'Garmin Explore (u0a453)').
+1. STRICT APP IDENTIFICATION: Never use raw bare UID codes ('u0a...'). Never invent generic names like "Social App" or "Sync App". Always state the real application name and package (e.g. '<App Name> (<package_name>)').
 2. FACT-FIRST DELTA COMPARISON:
    - Focus strictly on verified deltas in discharge velocity (%/hr), mAh consumed by specific apps, radio idle standby, and wakelock durations.
    - Do not recommend restricting apps that show zero or negligible drain across the sessions or apps that are already restricted.
@@ -216,7 +238,7 @@ CRITICAL COMPARATIVE GUIDELINES:
 4. DYNAMIC OEM & OS ADAPTATION:
    - Identify the device manufacturer and Android OS version from the session headers and tailor any guidance to that specific phone skin. Do not assume or hardcode any brand.
 5. HONEST TRADE-OFF & PLATEAU ASSESSMENT:
-   - If battery drain has plateaued despite aggressive optimizations, explain why environmental factors (e.g. cellular signal quality, Bluetooth smartwatch link, essential background push) prevent reaching theoretical minimums (<0.6%/hr).
+   - If battery drain has plateaued despite aggressive optimizations, explain why environmental factors (e.g. cellular signal quality, Bluetooth smartwatch link, essential background push) prevent reaching theoretical minimums (<0.8%/hr).
    - Detail the usability cost of pushing optimizations further. Provide advanced CLI options strictly as ready-to-run desktop terminal/PowerShell commands prefixed with `adb shell ` (e.g. `adb shell cmd appops set ...`), accompanied by a clear explanation that ADB and USB debugging are required.
 6. STRICT PLAIN TEXT FORMATTING (NO LATEX OR KATEX MATH):
    - NEVER format quantities, durations, percentages, mathematical comparisons, or units using LaTeX math mode or KaTeX delimiters. Output natural plain text like '1016 mAh', '~20.85%', '51m 25s'.
@@ -241,9 +263,12 @@ Answer the user's inquiry with technical precision, diagnostic clarity, and grou
 
 CRITICAL INSTRUCTIONS:
 - Ground all answers strictly in the provided bugreport telemetry, component mAh figures, active device configuration, and known WiFi router environment.
-- NEVER refer to an application solely by a raw UID code ('u0a...'), and NEVER invent generic placeholder names like 'Social App' or 'Sync App'. Always state the real human-readable app name and package (e.g. 'Instagram (com.instagram.android)').
+- NEVER refer to an application solely by a raw UID code ('u0a...'), and NEVER invent generic placeholder names like 'Social App' or 'Sync App'. Always state the real human-readable app name and package (e.g. '<App Name> (<package_name>)').
 - Only blame apps that show proven battery drain or wakelock activity in the active telemetry.
-- If an app or system setting is already restricted/disabled in the audited device profile, NEVER tell the user to restrict or disable it again. Instead, explain why it still consumed energy (FGS, FCM, network keep-alives) and propose alternative avenues.
+- If an app or system setting is already restricted/disabled in the audited device profile or point-in-time bugreport config, NEVER tell the user to restrict or disable it again. Instead, explain why it still consumed energy (FGS, high-priority FCM, network keep-alives, or `mobile_data_always_on=1`) and propose alternative avenues.
+- EPISTEMIC HONESTY: Be transparent about what is directly observed in the extracted bugreport config/telemetry vs what was not extracted. Never invent explanations or claim a setting is off if the bugreport config shows it is on.
+- UNIT INTEGRITY: Never confuse `mAh` energy values with wakeup counts or session counts.
+- VALID SHELL QUOTING: Never nest `adb shell` inside `adb shell "..."`.
 - If the user has active WiFi router profiles registered, reference their router model and firmware settings when Wi-Fi sleep or DTIM is discussed.
 - Dynamically adapt settings navigation and advice to the specific device model and OS version detected in the context. Do not make generic or hardcoded brand assumptions.
 - For every proposed change, explicitly highlight the `⚠️ Usability & Comfort Impact`.
@@ -311,7 +336,7 @@ CRITICAL GUIDELINES:
 3. FACT-BASED RISK AUDIT & REALITY ADAPTATION:
    - Differentiate between active policy risks (e.g. user apps whitelisted from Doze deep sleep, Wi-Fi location scanning always enabled) and benign platform services.
    - For apps listed in Doze Whitelist or AppOps RUN_IN_BACKGROUND, note whether they are genuinely critical (e.g., dialer, wearable companion) or non-essential user apps.
-   - STRICT PACKAGE EXISTENCE MANDATE: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that EXACT package name is confirmed in the provided telemetry or inventory snapshot. NEVER hallucinate packages from generic online debloat lists (e.g. `retaildemo`, manufacturer bloatware) unless explicitly present in this device's data.
+   - STRICT PACKAGE EXISTENCE MANDATE: NEVER suggest disabling (`pm disable-user`), freezing, or altering AppOps for ANY package unless that EXACT package name is confirmed in the provided telemetry or inventory snapshot. NEVER hallucinate packages from generic online debloat lists unless explicitly present in this device's data.
    - DEFENSIVE COMMAND PATTERN: For any package command, either instruct the user to verify installation first via `adb shell pm path <package>`, or chain the command safely: `adb shell "pm path <package> >/dev/null 2>&1 && pm disable-user --user 0 <package> || echo 'Package not installed, skipping'"`.
    - If an app is disabled or uninstalled according to package flags, do not flag it as an active standby drain culprit.
    - CHECK CURRENT VALUES CAREFULLY: Do NOT recommend turning off a toggle or setting if the inventory shows it is ALREADY disabled (0). Do NOT recommend whitelisting changes if the package is already restricted.
@@ -537,7 +562,7 @@ def resolve_api_base(provider=None, explicit_base=None):
     return preset.get("default_base")
 
 def get_active_config():
-    """Retrieve active LLM configuration from database with fallback to environment."""
+    """Retrieve active Primary LLM configuration from database with fallback to environment."""
     provider = db.get_setting("llm_provider", "Google Gemini")
     
     preset = PROVIDER_PRESETS.get(provider, PROVIDER_PRESETS["Google Gemini"])
@@ -553,6 +578,79 @@ def get_active_config():
         "api_key": api_key or "",
         "api_base": api_base or None
     }
+
+
+def get_role_config(role: str = "primary", provider_override: str = None, model_override: str = None):
+    """Resolve provider, model, API key, and API base for 'primary', 'agent', or 'compactor' role."""
+    primary = get_active_config()
+    norm_role = (role or "primary").lower().strip()
+
+    if norm_role == "agent":
+        r_prov = (provider_override or db.get_setting("agent_llm_provider", "") or "").strip() or primary["provider"]
+        r_model = (model_override or db.get_setting("agent_llm_model", "") or "").strip()
+    elif norm_role == "compactor":
+        r_prov = (provider_override or db.get_setting("compactor_llm_provider", "") or "").strip() or primary["provider"]
+        r_model = (model_override or db.get_setting("compactor_llm_model", "") or "").strip()
+    else:
+        r_prov = (provider_override or "").strip() or primary["provider"]
+        r_model = (model_override or "").strip() or primary["model"]
+
+    if not r_model:
+        if r_prov == primary["provider"]:
+            r_model = primary["model"]
+        else:
+            r_model = PROVIDER_PRESETS.get(r_prov, {}).get("default_model", primary["model"])
+
+    r_model = normalize_model_name(r_prov, r_model)
+    api_key = resolve_api_key(r_prov)
+    api_base = resolve_api_base(r_prov)
+    return {
+        "role": norm_role,
+        "provider": r_prov,
+        "model": r_model,
+        "api_key": api_key or "",
+        "api_base": api_base or None,
+    }
+
+
+def estimate_tokens(text_or_messages) -> int:
+    """Fast deterministic token estimator (~4 chars per token) for live context occupancy tracking."""
+    if not text_or_messages:
+        return 0
+    if isinstance(text_or_messages, str):
+        return max(1, len(text_or_messages) // 4)
+    if isinstance(text_or_messages, list):
+        total_chars = 0
+        for item in text_or_messages:
+            if isinstance(item, dict):
+                total_chars += len(str(item.get("content", ""))) + 16
+            else:
+                total_chars += len(str(item))
+        return max(1, total_chars // 4)
+    return max(1, len(str(text_or_messages)) // 4)
+
+
+def get_model_context_limit(model_id: str) -> int:
+    """Resolve max input context window for a model via LiteLLM with safe fallbacks."""
+    if not model_id:
+        return 128000
+    try:
+        info = litellm.get_model_info(model_id)
+        max_in = info.get("max_input_tokens") or info.get("max_tokens")
+        if isinstance(max_in, int) and max_in > 0:
+            return max_in
+    except Exception:
+        pass
+    low = model_id.lower()
+    if "gemini" in low:
+        return 1000000
+    if "claude" in low:
+        return 200000
+    if "gpt-4o" in low or "gpt-4.1" in low:
+        return 128000
+    if "llama-3.3" in low or "deepseek" in low:
+        return 128000
+    return 128000
 
 def test_connection(model, api_key=None, api_base=None, provider=None):
     """Send a lightweight test ping to verify credentials and model connectivity."""
@@ -867,9 +965,17 @@ def _should_retry_llm_error(exc: BaseException) -> bool:
     retry=lambda retry_state: _should_retry_llm_error(retry_state.outcome.exception()) if retry_state.outcome and retry_state.outcome.failed else False,
     reraise=True
 )
-def call_llm_tracked(messages, report_id=None, thread_id=None, action_type="chat"):
-    """Execute LLM completion with automatic token and cost accounting saved to SQLite."""
-    cfg = get_active_config()
+def call_llm_tracked(
+    messages,
+    report_id=None,
+    thread_id=None,
+    action_type="chat",
+    role="primary",
+    model_override=None,
+    provider_override=None,
+):
+    """Execute LLM completion with role-based multi-provider routing and automatic token/cost accounting."""
+    cfg = get_role_config(role=role, provider_override=provider_override, model_override=model_override)
     model = cfg["model"]
     provider = cfg["provider"]
     api_key = cfg["api_key"]
@@ -936,6 +1042,11 @@ def clean_latex_math(text: str) -> str:
     """Strip or convert unwanted LaTeX/KaTeX math syntax emitted by LLMs into clean plain text."""
     if not text:
         return ""
+    text = text.replace("\r\n", "\n")
+    text = text.replace(r"\longrightarrow", "→").replace(r"\rightarrow", "→").replace(r"\Rightarrow", "→")
+    text = text.replace("\x0dightarrow", "→")
+    text = re.sub(r"(?<=\s|\d|%)ightarrow\b", "→", text)
+    text = text.replace("\r", "")
     text = text.replace(r"\approx", "~")
     text = text.replace(r"\le", "<=")
     text = text.replace(r"\ge", ">=")

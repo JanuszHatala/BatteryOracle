@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../../api/client';
 import {
   DeviceProfile,
@@ -12,12 +12,15 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { useTimezone } from '../ui/TimezoneContext';
 import { ChatWorkspace } from '../chat/ChatWorkspace';
 import { MarkdownView } from '../ui/MarkdownView';
+import { AgentBrainPanel } from './AgentBrainPanel';
 import {
   Shield,
   Wifi,
   MessageSquare,
+  Brain,
   Upload,
   Terminal,
   Sparkles,
@@ -49,9 +52,12 @@ echo "=== SETTINGS_GLOBAL ==="; settings list global;
 echo "=== SETTINGS_SECURE ==="; settings list secure;
 echo "=== SETTINGS_SYSTEM ==="; settings list system;
 echo "=== DEVICEIDLE ==="; dumpsys deviceidle;
-echo "=== APPOPS_RUN_IN_BG ==="; cmd appops query-op RUN_IN_BACKGROUND allow; cmd appops query-op RUN_IN_BACKGROUND ignore;
-echo "=== APPOPS_RUN_ANY_IN_BG ==="; cmd appops query-op RUN_ANY_IN_BACKGROUND allow; cmd appops query-op RUN_ANY_IN_BACKGROUND ignore;
-echo "=== APPOPS_WAKE_LOCK ==="; cmd appops query-op WAKE_LOCK allow; cmd appops query-op WAKE_LOCK ignore;
+echo "=== APPOPS_RUN_IN_BG_ALLOW ==="; cmd appops query-op RUN_IN_BACKGROUND allow;
+echo "=== APPOPS_RUN_IN_BG_IGNORE ==="; cmd appops query-op RUN_IN_BACKGROUND ignore;
+echo "=== APPOPS_RUN_ANY_IN_BG_ALLOW ==="; cmd appops query-op RUN_ANY_IN_BACKGROUND allow;
+echo "=== APPOPS_RUN_ANY_IN_BG_IGNORE ==="; cmd appops query-op RUN_ANY_IN_BACKGROUND ignore;
+echo "=== APPOPS_WAKE_LOCK_ALLOW ==="; cmd appops query-op WAKE_LOCK allow;
+echo "=== APPOPS_WAKE_LOCK_IGNORE ==="; cmd appops query-op WAKE_LOCK ignore;
 echo "=== POWER_MANAGER ==="; dumpsys power;
 echo "=== WIFI_STATUS ==="; cmd wifi status;
 echo "=== PACKAGES_ENABLED ==="; pm list packages -e;
@@ -59,8 +65,19 @@ echo "=== PACKAGES_ENABLED ==="; pm list packages -e;
   echo "Done! Snapshot saved to $FILENAME"
 } || echo "Error: No Android device detected via ADB. Ensure USB debugging is enabled."`;
 
-export const DeviceProfileView: React.FC = () => {
+interface DeviceProfileViewProps {
+  initialSubTab?: 'audit' | 'wifi' | 'chat' | 'brain';
+  initialDeviceKey?: string;
+  navNonce?: number;
+}
+
+export const DeviceProfileView: React.FC<DeviceProfileViewProps> = ({
+  initialSubTab = 'audit',
+  initialDeviceKey,
+  navNonce = 0
+}) => {
   const { showError, confirm } = useDialog();
+  const { formatDateTime } = useTimezone();
   const [profiles, setProfiles] = useState<DeviceProfile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
   const [activeProfile, setActiveProfile] = useState<DeviceProfileDetail | null>(null);
@@ -68,7 +85,14 @@ export const DeviceProfileView: React.FC = () => {
 
   // Mode: 'single' | 'compare'
   const [viewMode, setViewMode] = useState<'single' | 'compare'>('single');
-  const [activeSubTab, setActiveSubTab] = useState<'audit' | 'wifi' | 'chat'>('audit');
+  const [activeSubTab, setActiveSubTab] = useState<'audit' | 'wifi' | 'chat' | 'brain'>(initialSubTab);
+
+  useEffect(() => {
+    if (navNonce > 0) {
+      setViewMode('single');
+      setActiveSubTab(initialSubTab);
+    }
+  }, [navNonce, initialSubTab]);
 
   // ADB instructions & Upload modal
   const [showAdbScript, setShowAdbScript] = useState(false);
@@ -112,6 +136,14 @@ export const DeviceProfileView: React.FC = () => {
   const [discoveringRouter, setDiscoveringRouter] = useState(false);
   const [editingRouter, setEditingRouter] = useState<Partial<WifiRouter>>({});
   const [savingRouter, setSavingRouter] = useState(false);
+  const routerNotesRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = routerNotesRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(96, Math.min(el.scrollHeight + 6, 360))}px`;
+  }, [editingRouter?.id, editingRouter?.notes, activeSubTab]);
 
   const loadProfilesAndRouters = async (preferredId?: number) => {
     setLoading(true);
@@ -516,23 +548,34 @@ export const DeviceProfileView: React.FC = () => {
       {/* Collapsible ADB Script Box */}
       {showAdbScript && (
         <Card className="p-4 border-indigo-500/30 bg-slate-900/90 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-indigo-300">
               📋 Run this command with your Android phone connected via USB Debugging:
             </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                navigator.clipboard.writeText(ADB_CAPTURE_SCRIPT);
-                setCopiedAdb(true);
-                setTimeout(() => setCopiedAdb(false), 2000);
-              }}
-              className="text-xs"
-            >
-              {copiedAdb ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedAdb ? 'Copied!' : 'Copy Command'}</span>
-            </Button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  navigator.clipboard.writeText(ADB_CAPTURE_SCRIPT);
+                  setCopiedAdb(true);
+                  setTimeout(() => setCopiedAdb(false), 2000);
+                }}
+                className="text-xs"
+              >
+                {copiedAdb ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedAdb ? 'Copied!' : 'Copy Command'}</span>
+              </Button>
+              <button
+                type="button"
+                onClick={() => setShowAdbScript(false)}
+                aria-label="Close panel"
+                title="Close panel"
+                className="p-1 text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
           <pre className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto whitespace-pre">
             {ADB_CAPTURE_SCRIPT}
@@ -591,7 +634,7 @@ export const DeviceProfileView: React.FC = () => {
                 <Input
                   value={uploadLabel}
                   onChange={(e) => setUploadLabel(e.target.value)}
-                  placeholder="e.g. Pixel 9 Pro - After 5G & AOD Tweak"
+                  placeholder="e.g. Daily Driver - After 5G & AOD Tweak"
                   className="text-xs"
                 />
               </div>
@@ -702,7 +745,7 @@ export const DeviceProfileView: React.FC = () => {
                   onChange={(val) => setCompareBaselineId(Number(val))}
                   options={profiles.map((p) => ({
                     value: String(p.id),
-                    label: `#${p.id} - ${p.profile_name || p.device_model} (${p.created_at})`,
+                    label: `#${p.id} - ${p.profile_name || p.device_model} (${formatDateTime(p.created_at)})`,
                   }))}
                 />
               </div>
@@ -715,7 +758,7 @@ export const DeviceProfileView: React.FC = () => {
                   onChange={(val) => setCompareTargetId(Number(val))}
                   options={profiles.map((p) => ({
                     value: String(p.id),
-                    label: `#${p.id} - ${p.profile_name || p.device_model} (${p.created_at})`,
+                    label: `#${p.id} - ${p.profile_name || p.device_model} (${formatDateTime(p.created_at)})`,
                   }))}
                 />
               </div>
@@ -1005,6 +1048,7 @@ export const DeviceProfileView: React.FC = () => {
                 >
                   <Wifi className="w-3.5 h-3.5" />
                   <span>📡 WiFi Router Environment ({routers.length})</span>
+                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700">Shared</span>
                 </button>
                 <button
                   type="button"
@@ -1017,6 +1061,18 @@ export const DeviceProfileView: React.FC = () => {
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   <span>💬 Configuration & Doze Consultation Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('brain')}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                    activeSubTab === 'brain'
+                      ? 'bg-amber-600/20 text-amber-300 border border-amber-500/40'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Brain className="w-3.5 h-3.5" />
+                  <span>🧠 Agent Brain</span>
                 </button>
               </div>
 
@@ -1611,12 +1667,13 @@ export const DeviceProfileView: React.FC = () => {
                           Custom Configuration Notes & Standby Observations
                         </label>
                         <textarea
+                          ref={routerNotesRef}
                           rows={3}
                           value={editingRouter.notes || ''}
                           onChange={(e) =>
                             setEditingRouter({ ...editingRouter, notes: e.target.value })
                           }
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 leading-relaxed resize-y overflow-y-auto"
                         />
                       </div>
                     </Card>
@@ -1629,6 +1686,11 @@ export const DeviceProfileView: React.FC = () => {
                 <div className="h-[620px] bg-slate-900/40 border border-slate-800 rounded-xl p-4">
                   <ChatWorkspace reportId={-activeProfile.id} />
                 </div>
+              )}
+
+              {/* SUB-TAB 4: AGENT BRAIN */}
+              {activeSubTab === 'brain' && (
+                <AgentBrainPanel initialDeviceKey={initialDeviceKey} />
               )}
             </div>
           )}

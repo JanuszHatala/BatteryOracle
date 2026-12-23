@@ -26,9 +26,12 @@ def client():
 
 
 def test_e2e_health_check(client):
+    import re
     res = client.get("/api/v1/health")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "version": "2.0.0"}
+    data = res.json()
+    assert data == {"status": "ok", "version": api_server.APP_VERSION}
+    assert re.match(r"^\d+\.\d+\.\d+$", data["version"])
 
 
 def test_e2e_spa_fallback_and_static_assets(client):

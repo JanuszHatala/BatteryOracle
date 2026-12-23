@@ -27,12 +27,6 @@ def clean_package_name_for_query(package_or_app):
         "com.google.android.apps.scone": "Google Scone Ambient Services",
         "com.google.android.apps.turbo": "Google Device Health Services Turbo",
         "com.google.android.apps.tachyon": "Google Meet Duo",
-        "com.toyota.oneapp.eu": "MyToyota app",
-        "com.garmin.android.apps.connectmobile": "Garmin Connect",
-        "de.komoot.android": "Komoot app",
-        "com.tplink.ipc": "TP-Link Tapo Deco",
-        "com.synology.projectalice": "Synology Photos",
-        "app.alextran.immich": "Immich Photo Backup",
     }
     if name in known_mappings:
         return known_mappings[name]
@@ -92,3 +86,33 @@ def investigate_package(package_name):
         report_lines.append("No specific web telemetry found for this package.")
         
     return "\n".join(report_lines)
+
+
+def search_battery_knowledge(query: str, max_results: int = 4, max_chars: int = 1200) -> dict:
+    """Search the internet for Android battery drain, wakelock internals, or safe device tweak knowledge."""
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return {"query": "", "results": [], "summary": "Empty search query."}
+
+    raw = search_app_info(clean_q, max_results=max_results)
+    items = []
+    lines = []
+    total_len = 0
+    for r in raw:
+        title = (r.get("title") or "").strip()
+        snippet = (r.get("snippet") or "").strip()
+        url = (r.get("url") or "").strip()
+        if not snippet and not title:
+            continue
+        entry_str = f"- {title}: {snippet[:260]}" + (f" ({url})" if url else "")
+        if total_len + len(entry_str) > max_chars:
+            break
+        items.append({"title": title, "snippet": snippet[:260], "url": url})
+        lines.append(entry_str)
+        total_len += len(entry_str) + 1
+
+    return {
+        "query": clean_q,
+        "results": items,
+        "summary": "\n".join(lines) if lines else "No relevant web results found.",
+    }

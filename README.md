@@ -4,6 +4,9 @@ An AI-powered Android battery telemetry & regression analysis platform. Battery 
 
 Built with a high-performance **FastAPI** backend and a reactive **React 19** single-page application (SPA).
 
+- **Release Notes:** See [RELEASE_NOTES.md](./RELEASE_NOTES.md) for user-facing highlights of each published version.
+- **Knowledge Base:** See [docs/kb/INDEX.md](./docs/kb/INDEX.md) for architecture overview, implemented features, ADRs, and engineering changelog.
+
 ---
 
 ## Key Features

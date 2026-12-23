@@ -1,32 +1,67 @@
 # ==============================================================================
 # Synology DSM 7.x Container Manager Deployment Template
 # ==============================================================================
-# How to use on Synology NAS:
-# 1. Open Container Manager > Project > Create.
-# 2. Set Project Name: battery-oracle
-# 3. Path: /volume1/docker/battery-oracle (create folder if needed)
-# 4. Source: Upload this docker-compose.synology.yml (or rename to compose.yaml)
-# 5. Place your battery_oracle.db into /volume1/docker/battery-oracle/data/
-# 6. Click 'Done' to pull image and launch container.
+# Matches Watchtower label opt-in setup (WATCHTOWER_LABEL_ENABLE=true).
+# See docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md for full step-by-step instructions.
+#
+# Quick start on Synology NAS:
+# 1. Create /volume1/docker/battery-oracle/{data,data/archives,data/adb,bugreports}
+# 2. Copy local data/ (excluding *.bak.* / .DS_Store) and bugreports/ into it.
+# 3. Create /volume1/docker/battery-oracle/.env (see migration guide).
+# 4. Open Container Manager > Project > Create:
+#    - Project Name: battery-oracle
+#    - Path: /volume1/docker/battery-oracle
+#    - Source: Upload this file (or rename to compose.yaml)
+# 5. Click Next > Next > Done.
 # ==============================================================================
 
 services:
   battery-oracle:
-    image: ghcr.io/januszhatala/batteryoracle:latest
+    image: ${IMAGE:-ghcr.io/januszhatala/batteryoracle:latest}
     container_name: battery-oracle
     restart: unless-stopped
+    env_file:
+      - .env
     ports:
-      - "8088:8088"
+      - "${HOST_PORT:-8088}:8088"
     environment:
       - BATTERY_ORACLE_DB_PATH=/app/data/battery_oracle.db
+      - BATTERY_ORACLE_BUGREPORTS_DIR=/app/bugreports
+      - ANDROID_USER_HOME=/app/data/adb
+      # Valid modes in adb_service.py: auto | host_bridge | local (direct IP from container)
+      - ADB_CONNECTION_MODE=${ADB_CONNECTION_MODE:-local}
+      - CF_ACCESS_ENABLED=${CF_ACCESS_ENABLED:-true}
+      - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN:-}
+      - CF_ACCESS_AUD=${CF_ACCESS_AUD:-}
+      - CF_ACCESS_ADMIN_EMAILS=${CF_ACCESS_ADMIN_EMAILS:-}
+      - CF_ACCESS_ALLOWED_EMAILS=${CF_ACCESS_ALLOWED_EMAILS:-}
+      - CF_ACCESS_BYPASS_LAN=${CF_ACCESS_BYPASS_LAN:-true}
+      - CF_ACCESS_BYPASS_CIDRS=${CF_ACCESS_BYPASS_CIDRS:-192.168.1.0/24}
+      - CF_ACCESS_PUBLIC_HOSTS=${CF_ACCESS_PUBLIC_HOSTS:-}
+      - CF_ACCESS_JWKS_CACHE_SECONDS=${CF_ACCESS_JWKS_CACHE_SECONDS:-300}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     volumes:
       - ./data:/app/data
+      - ./data/adb:/root/.android
+      - ./bugreports:/app/bugreports
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8088/api/v1/health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+    # Optional: attach to your existing cloudflared Docker network so Tunnel can
+    # route to http://battery-oracle:8088 instead of http://<NAS-LAN-IP>:8088.
+    # Replace <cloudflared-network> with the real network name from:
+    #   docker inspect cloudflared --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
+    # networks:
+    #   - cloudflared_net
+
+# networks:
+#   cloudflared_net:
+#     external: true
+#     name: <cloudflared-network>

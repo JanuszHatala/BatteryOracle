@@ -24,11 +24,13 @@ def client():
 
 
 def test_health_endpoint(client):
+    import re
     res = client.get("/api/v1/health")
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "ok"
-    assert data["version"] == "2.0.0"
+    assert data["version"] == api_server.APP_VERSION
+    assert re.match(r"^\d+\.\d+\.\d+$", data["version"])
 
 
 def test_reports_lifecycle(client):
@@ -607,4 +609,264 @@ All partial wake locks:
 
     assert "Night Scope Specific AI Diagnosis" in content_md
     assert "Isolated overnight drain assessment." in content_md
+
+
+def test_agent_tools_brain_and_multi_role_settings_endpoints(client):
+    # 1. Tools endpoint
+    res_t = client.get("/api/v1/agent/tools")
+    assert res_t.status_code == 200
+    t_data = res_t.json()
+    assert t_data["autonomy_mode"] == "balanced"
+    assert any(t["id"] == "web_search" for t in t_data["tools"])
+
+    # 2. Multi-role settings update
+    res_s = client.post("/api/v1/settings", json={
+        "agent_llm_provider": "OpenRouter",
+        "agent_llm_model": "anthropic/claude-3.5-sonnet",
+        "compactor_llm_provider": "Google Gemini",
+        "compactor_llm_model": "gemini-3.5-flash-lite",
+        "agent_autonomy_mode": "full_auto",
+        "agent_tool_policies": {"web_search": "auto"},
+        "agent_context_soft_budget": 20000,
+    })
+    assert res_s.status_code == 200
+    s_data = res_s.json()
+    assert s_data["agent_llm_provider"] == "OpenRouter"
+    assert s_data["agent_autonomy_mode"] == "full_auto"
+    assert s_data["agent_context_soft_budget"] == 20000
+
+    # 3. Brain CRUD + Compact
+    res_c = client.post("/api/v1/agent/brain", json={
+        "device_key": "Google Blazer",
+        "category": "user_preference",
+        "entity_key": "pkg:online.hatala.whereami",
+        "summary": "Keep Whereami whitelisted",
+        "pinned": True,
+    })
+    assert res_c.status_code == 200
+    mem_id = res_c.json()["id"]
+
+    res_g = client.get("/api/v1/agent/brain?device_key=Google+Blazer")
+    assert res_g.status_code == 200
+    assert res_g.json()["total_count"] == 1
+    assert len(res_g.json()["cards"]) == 1
+
+    res_u = client.put(f"/api/v1/agent/brain/{mem_id}", json={"summary": "Keep Whereami whitelisted (pinned)"})
+    assert res_u.status_code == 200
+    assert "pinned" in res_u.json()["summary"]
+
+    res_cmp = client.post("/api/v1/agent/brain/compact", json={"device_key": "Google Blazer", "force": True})
+    assert res_cmp.status_code == 200
+    assert res_cmp.json()["after_count"] == 1
+
+    res_del = client.delete(f"/api/v1/agent/brain/{mem_id}")
+    assert res_del.status_code == 200
+    assert res_del.json()["deleted"] is True
+
+    # 4. Backfill endpoint on empty DB
+    res_bf = client.post("/api/v1/reports/backfill", json={"search_dir": ".", "limit": 1, "backup": False})
+    assert res_bf.status_code == 200
+    assert res_bf.json()["scanned"] == 0
+
+
+def test_artifacts_export_delete_and_followup_endpoints(client, monkeypatch):
+    import llm_manager
+
+    # Upload a minimal report
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("bugreport.txt", "Build: TQ3A-Artifacts\nBattery History:\n 0 (10) 100\nCapacity: 5000\n")
+    rep_id = client.post(
+        "/api/v1/reports/upload",
+        files={"file": ("art_rep.zip", buf.getvalue(), "application/zip")},
+        data={"auto_diagnose": "false"},
+    ).json()["id"]
+
+    # Generate One-Shot diagnosis -> creates v1 artifact
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: "# One-Shot Diagnosis\nMinimal drain.")
+    diag = client.post(f"/api/v1/reports/{rep_id}/diagnose", json={"scope": "night"})
+    assert diag.status_code == 200
+    assert diag.json()["artifact"]["version"] == 1
+    art_id = diag.json()["artifact"]["id"]
+
+    # List & get artifact
+    arts_res = client.get(f"/api/v1/reports/{rep_id}/artifacts")
+    assert arts_res.status_code == 200
+    assert len(arts_res.json()["artifacts"]) == 1
+
+    get_art = client.get(f"/api/v1/artifacts/{art_id}")
+    assert get_art.status_code == 200
+    assert get_art.json()["version"] == 1
+
+    # Export formats: md, html, json
+    exp_md = client.get(f"/api/v1/artifacts/{art_id}/export?format=md")
+    assert exp_md.status_code == 200
+    assert "One-Shot Diagnosis" in exp_md.text
+
+    exp_html = client.get(f"/api/v1/artifacts/{art_id}/export?format=html")
+    assert exp_html.status_code == 200
+    assert "<h1>One-Shot Diagnosis</h1>" in exp_html.text
+
+    exp_json = client.get(f"/api/v1/artifacts/{art_id}/export?format=json")
+    assert exp_json.status_code == 200
+    assert exp_json.json()["id"] == art_id
+
+    # Start interactive session -> synthesize v2, then send follow-up reply_user
+    responses = iter([
+        json.dumps({"action": "synthesize_report", "thought": "Done", "report_markdown": "# Interactive v2\nUpdated.", "memory_updates": []}),
+        json.dumps({"action": "reply_user", "thought": "Reply", "message_markdown": "Follow-up answered.", "memory_updates": []}),
+    ])
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", lambda *args, **kwargs: next(responses))
+
+    sse1 = client.post(f"/api/v1/reports/{rep_id}/agent/start", json={"scope": "night"})
+    assert sse1.status_code == 200
+    assert '"version": 2' in sse1.text
+
+    sessions = client.get(f"/api/v1/reports/{rep_id}/agent/sessions").json()
+    sid = sessions[0]["id"]
+
+    sse2 = client.post(f"/api/v1/agent/sessions/{sid}/message", json={"message": "Explain v2", "request_new_report": False})
+    assert sse2.status_code == 200
+    assert '"type": "assistant_message"' in sse2.text
+    assert "Follow-up answered." in sse2.text
+
+    # Delete v1 artifact
+    del_res = client.delete(f"/api/v1/artifacts/{art_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["status"] == "deleted"
+    remaining = client.get(f"/api/v1/reports/{rep_id}/artifacts").json()["artifacts"]
+    assert len(remaining) == 1
+    assert remaining[0]["version"] == 2
+
+
+def test_session_models_update_and_retry_endpoints(client, monkeypatch):
+    import llm_manager
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("bugreport.txt", "Build: TQ3A-Retry\nBattery History:\n 0 (10) 100\nCapacity: 5000\n")
+    rep_id = client.post(
+        "/api/v1/reports/upload",
+        files={"file": ("retry_rep.zip", buf.getvalue(), "application/zip")},
+        data={"auto_diagnose": "false"},
+    ).json()["id"]
+
+    step_calls = {"n": 0}
+
+    def fake_llm(*args, **kwargs):
+        step_calls["n"] += 1
+        if step_calls["n"] == 1:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: rate limit")
+        return json.dumps({
+            "action": "synthesize_report",
+            "thought": "Done after retry",
+            "report_markdown": "# Retried Report\nRecovered.",
+            "memory_updates": [],
+        })
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", fake_llm)
+
+    sse1 = client.post(f"/api/v1/reports/{rep_id}/agent/start", json={"scope": "night"})
+    assert sse1.status_code == 200
+    assert '"type": "error"' in sse1.text
+
+    sessions = client.get(f"/api/v1/reports/{rep_id}/agent/sessions").json()
+    sid = sessions[0]["id"]
+    assert sessions[0]["status"] == "error"
+
+    upd = client.put(
+        f"/api/v1/agent/sessions/{sid}/models",
+        json={
+            "agent_provider": "OpenRouter",
+            "agent_model": "openrouter/openai/gpt-4o",
+            "compactor_provider": "Google Gemini",
+            "compactor_model": "gemini-3.5-flash-lite",
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["resolved_agent"]["model"] == "openrouter/openai/gpt-4o"
+
+    sse2 = client.post(f"/api/v1/agent/sessions/{sid}/retry", json={})
+    assert sse2.status_code == 200
+    assert '"type": "completed"' in sse2.text
+    assert '"model": "openrouter/openai/gpt-4o"' in sse2.text
+
+    # Add follow-up reply then truncate from index 1 (removing user + assistant messages)
+    sse3 = client.post(
+        f"/api/v1/agent/sessions/{sid}/message",
+        json={"message": "Follow-up to remove", "request_new_report": False},
+    )
+    assert sse3.status_code == 200
+    del_msg = client.delete(f"/api/v1/agent/sessions/{sid}/messages?from_index=1")
+    assert del_msg.status_code == 200
+    assert del_msg.json()["removed_count"] == 2
+    assert del_msg.json()["remaining_count"] == 1
+
+    bad_del = client.delete(f"/api/v1/agent/sessions/{sid}/messages?from_index=99")
+    assert bad_del.status_code == 400
+
+    # Add a user message, then edit it via PUT and verify re-run
+    sse4 = client.post(
+        f"/api/v1/agent/sessions/{sid}/message",
+        json={"message": "Original follow-up", "request_new_report": False},
+    )
+    assert sse4.status_code == 200
+
+    edit_res = client.put(
+        f"/api/v1/agent/sessions/{sid}/messages/1",
+        json={"content": "Edited follow-up", "request_new_report": False},
+    )
+    assert edit_res.status_code == 200
+    assert '"type": "completed"' in edit_res.text
+    assert '"Edited follow-up"' in edit_res.text
+
+    # Editing an assistant message (index 0 or 2) should return 400
+    bad_edit = client.put(
+        f"/api/v1/agent/sessions/{sid}/messages/2",
+        json={"content": "Cannot edit assistant", "request_new_report": False},
+    )
+    assert bad_edit.status_code == 400
+
+    # Approve tool with allow_session
+    app_bad = client.post(f"/api/v1/agent/sessions/{sid}/approve-tool", json={"decision": "invalid_choice"})
+    assert app_bad.status_code == 400
+    app_sess = client.post(f"/api/v1/agent/sessions/{sid}/approve-tool", json={"decision": "allow_session"})
+    assert app_sess.status_code == 200
+
+
+def test_app_theme_setting_persists(client):
+    res = client.get("/api/v1/settings")
+    assert res.status_code == 200
+    assert res.json()["app_theme"] == "dark"
+
+    upd = client.post("/api/v1/settings", json={"app_theme": "light"})
+    assert upd.status_code == 200
+    assert upd.json()["app_theme"] == "light"
+
+    res2 = client.get("/api/v1/settings")
+    assert res2.status_code == 200
+    assert res2.json()["app_theme"] == "light"
+
+
+def test_auto_start_agent_setting_persists(client):
+    res = client.get("/api/v1/settings")
+    assert res.status_code == 200
+    assert res.json()["auto_start_agent"] is False
+
+    upd = client.post("/api/v1/settings", json={"auto_start_agent": True})
+    assert upd.status_code == 200
+    assert upd.json()["auto_start_agent"] is True
+
+
+def test_utc_timestamp_helpers():
+    import re
+    import db
+    iso_ts = db.utc_now_iso()
+    str_ts = db.utc_now_str()
+    assert iso_ts.endswith("Z")
+    assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$", iso_ts)
+    assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", str_ts)
+
+
+
 

@@ -3,9 +3,11 @@ import { ReportSummary } from '../../types/api';
 import { Input } from '../ui/Input';
 import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
+import { formatLocalDateTime } from '../../utils/datetime';
 import {
   Search,
   Trash2,
+  Pencil,
   Smartphone,
   Calendar,
   CheckSquare,
@@ -18,6 +20,7 @@ interface SidebarProps {
   reports: ReportSummary[];
   selectedReportId: number | null;
   onSelectReport: (id: number) => void;
+  onEditReport?: (report: ReportSummary) => void;
   onDeleteReport: (id: number) => void;
   isComparativeMode: boolean;
   selectedReportIds: number[];
@@ -33,6 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   reports,
   selectedReportId,
   onSelectReport,
+  onEditReport,
   onDeleteReport,
   isComparativeMode,
   selectedReportIds,
@@ -81,8 +85,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const q = query.toLowerCase();
     return (
       r.custom_name.toLowerCase().includes(q) ||
+      String(r.id).includes(q) ||
+      `#${r.id}`.includes(q) ||
       (r.device_info && r.device_info.toLowerCase().includes(q)) ||
-      (r.timestamp_str && r.timestamp_str.toLowerCase().includes(q))
+      (r.timestamp_str && (
+        r.timestamp_str.toLowerCase().includes(q) ||
+        formatLocalDateTime(r.timestamp_str).toLowerCase().includes(q)
+      ))
     );
   });
 
@@ -197,36 +206,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                       </button>
                     )}
+                    <span
+                      title={`Report ID #${r.id}`}
+                      className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950/80 text-slate-400 border border-slate-800 shrink-0"
+                    >
+                      #{r.id}
+                    </span>
                     <h4 className="text-xs font-semibold text-slate-100 truncate min-w-0" title={r.custom_name}>
                       {r.custom_name}
                     </h4>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      const ok = await confirm({
-                        title: 'Delete Bugreport',
-                        message: `Are you sure you want to permanently delete report "${r.custom_name}" and all its associated chat threads?`,
-                        confirmLabel: 'Delete Report',
-                        variant: 'danger'
-                      });
-                      if (ok) {
-                        onDeleteReport(r.id);
-                      }
-                    }}
-                    className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 p-0.5 rounded transition-opacity shrink-0"
-                    title="Delete report"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onEditReport && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditReport(r);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-indigo-400 p-0.5 rounded transition-opacity cursor-pointer"
+                        title="Edit report name & notes"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const ok = await confirm({
+                          title: 'Delete Bugreport',
+                          message: `Are you sure you want to permanently delete report "${r.custom_name}" and all its associated chat threads?`,
+                          confirmLabel: 'Delete Report',
+                          variant: 'danger'
+                        });
+                        if (ok) {
+                          onDeleteReport(r.id);
+                        }
+                      }}
+                      className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 p-0.5 rounded transition-opacity cursor-pointer"
+                      title="Delete report"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 mb-1.5">
-                  <span className="flex items-center gap-1 shrink-0">
+                  <span className="flex items-center gap-1 shrink-0" title={r.timestamp_str || undefined}>
                     <Calendar className="w-3 h-3 text-slate-500 shrink-0" />
-                    <span>{r.timestamp_str || 'N/A'}</span>
+                    <span>{r.timestamp_str ? formatLocalDateTime(r.timestamp_str) : 'N/A'}</span>
                   </span>
                   {r.device_info && (
                     <span className="flex items-center gap-1 truncate text-slate-500 min-w-0 max-w-full">

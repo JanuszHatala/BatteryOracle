@@ -11,6 +11,8 @@ interface ModalProps {
   className?: string;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '4xl';
   preventClose?: boolean;
+  closeOnBackdropClick?: boolean;
+  closeOnEscape?: boolean;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -20,11 +22,13 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   className,
   maxWidth = 'lg',
-  preventClose = false
+  preventClose = false,
+  closeOnBackdropClick = true,
+  closeOnEscape = true
 }) => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !preventClose) onClose();
+      if (e.key === 'Escape' && !preventClose && closeOnEscape) onClose();
     };
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -34,7 +38,7 @@ export const Modal: React.FC<ModalProps> = ({
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose, preventClose]);
+  }, [isOpen, onClose, preventClose, closeOnEscape]);
 
   if (!isOpen) return null;
 
@@ -53,7 +57,7 @@ export const Modal: React.FC<ModalProps> = ({
       <div
         className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity"
         onClick={() => {
-          if (!preventClose) onClose();
+          if (!preventClose && closeOnBackdropClick) onClose();
         }}
       />
 

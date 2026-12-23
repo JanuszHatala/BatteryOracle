@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Sliders, RotateCcw, Save, Clock, ChevronDown, ChevronRight } from 'lucide-react';
+import { formatLocalDateTime } from '../../utils/datetime';
 
 export type AnalysisScope = 'night' | 'all' | 'screen_off' | 'custom';
 
@@ -65,7 +66,7 @@ function toDatetimeLocalValue(iso?: string | null): string {
 
 function formatReadableTs(iso?: string | null): string {
   if (!iso) return 'N/A';
-  return iso.replace('T', ' ').slice(0, 16);
+  return formatLocalDateTime(iso, { includeYear: false });
 }
 
 export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
@@ -188,7 +189,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
       </div>
 
       {/* 4 Pills */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 @[560px]:grid-cols-4 gap-2">
         {SCOPES.map((scope) => {
           const isActive = currentScope === scope.id;
           return (
@@ -196,7 +197,8 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
               key={scope.id}
               onClick={() => onSelectScope(scope.id)}
               disabled={isLoading}
-              className={`flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all text-left border ${
+              title={`${scope.label}: ${scope.detail}`}
+              className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs @[480px]:text-sm font-medium transition-all text-left border min-w-0 ${
                 isActive
                   ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200 shadow-sm shadow-indigo-500/10'
                   : 'bg-slate-800/40 border-slate-700/60 text-slate-300 hover:bg-slate-800 hover:border-slate-600'
@@ -242,7 +244,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
           <button
             type="button"
             onClick={() => setShowNightEditor(!showNightEditor)}
-            className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-900/50 transition-colors"
+            className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-slate-100 hover:bg-slate-900/50 transition-colors"
           >
             <span className="flex items-center gap-2">
               <Sliders className="w-3.5 h-3.5 text-indigo-400" />
@@ -260,11 +262,11 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
                 Customize the exact bedtime and wake-up timestamps for this report session. Saving persists these bounds to the database for KPI metrics, charts, and AI diagnoses.
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-4">
                 {/* Bedtime Start */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-300">
-                    🌙 Bedtime (Start): <span className="font-mono text-indigo-300">{nightStartInput.replace('T', ' ')}</span>
+                    🌙 Bedtime (Start): <span className="font-mono text-indigo-300">{formatReadableTs(nightStartInput)}</span>
                   </label>
                   <input
                     type="datetime-local"
@@ -290,7 +292,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
                 {/* Wake-up End */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-slate-300">
-                    ☀️ Wake-up (End): <span className="font-mono text-indigo-300">{nightEndInput.replace('T', ' ')}</span>
+                    ☀️ Wake-up (End): <span className="font-mono text-indigo-300">{formatReadableTs(nightEndInput)}</span>
                   </label>
                   <input
                     type="datetime-local"
@@ -363,10 +365,10 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 @[480px]:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-slate-300">
-                Start Time: <span className="font-mono text-indigo-300">{customStartInput.replace('T', ' ')}</span>
+                Start Time: <span className="font-mono text-indigo-300">{formatReadableTs(customStartInput)}</span>
               </label>
               <input
                 type="datetime-local"
@@ -391,7 +393,7 @@ export const ScopeSelector: React.FC<ScopeSelectorProps> = ({
 
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-slate-300">
-                End Time: <span className="font-mono text-indigo-300">{customEndInput.replace('T', ' ')}</span>
+                End Time: <span className="font-mono text-indigo-300">{formatReadableTs(customEndInput)}</span>
               </label>
               <input
                 type="datetime-local"

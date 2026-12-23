@@ -3,6 +3,8 @@ import { api } from '../../api/client';
 import { AccountingDashboardResponse } from '../../types/api';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { useTheme } from '../ui/ThemeContext';
+import { formatLocalDate } from '../../utils/datetime';
 import {
   ResponsiveContainer,
   BarChart,
@@ -22,6 +24,8 @@ import {
 } from 'lucide-react';
 
 export const AccountingView: React.FC = () => {
+  const { theme } = useTheme();
+  const isLight = theme === 'light';
   const [data, setData] = useState<AccountingDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'by_report' | 'by_thread' | 'by_date'>('by_report');
@@ -190,7 +194,7 @@ export const AccountingView: React.FC = () => {
               <div className="flex-1 min-h-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={byReport.slice(0, 15)}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.4} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={isLight ? '#e2e8f0' : '#334155'} opacity={0.5} />
                     <XAxis
                       dataKey="report_name"
                       stroke="#64748b"
@@ -200,13 +204,14 @@ export const AccountingView: React.FC = () => {
                     <YAxis stroke="#64748b" fontSize={11} unit="$" />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
+                        backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                        borderColor: isLight ? '#cbd5e1' : '#334155',
                         borderRadius: '0.5rem',
-                        fontSize: '12px'
+                        fontSize: '12px',
+                        color: isLight ? '#0f172a' : '#f8fafc'
                       }}
-                      itemStyle={{ color: '#f1f5f9' }}
-                      labelStyle={{ color: '#94a3b8' }}
+                      itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+                      labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
                       formatter={(val: any) => [`$${Number(val).toFixed(4)}`, 'Cost USD']}
                     />
                     <Bar dataKey="total_cost" fill="#6366f1" radius={[4, 4, 0, 0]} />
@@ -310,18 +315,19 @@ export const AccountingView: React.FC = () => {
               <div className="flex-1 min-h-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={[...overTime].reverse()}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.4} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={isLight ? '#e2e8f0' : '#334155'} opacity={0.5} />
                     <XAxis dataKey="date" stroke="#64748b" fontSize={11} />
                     <YAxis stroke="#64748b" fontSize={11} />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
+                        backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                        borderColor: isLight ? '#cbd5e1' : '#334155',
                         borderRadius: '0.5rem',
-                        fontSize: '12px'
+                        fontSize: '12px',
+                        color: isLight ? '#0f172a' : '#f8fafc'
                       }}
-                      itemStyle={{ color: '#f1f5f9' }}
-                      labelStyle={{ color: '#94a3b8' }}
+                      itemStyle={{ color: isLight ? '#0f172a' : '#f1f5f9' }}
+                      labelStyle={{ color: isLight ? '#475569' : '#94a3b8' }}
                     />
                     <Bar dataKey="total_tokens" fill="#10b981" radius={[4, 4, 0, 0]} />
                   </BarChart>
@@ -348,7 +354,7 @@ export const AccountingView: React.FC = () => {
                 <tbody className="divide-y divide-slate-800/60 font-mono">
                   {overTime.map((d, idx) => (
                     <tr key={idx} className="hover:bg-slate-900/50">
-                      <td className="py-2 px-3 text-slate-200">{d.date}</td>
+                      <td className="py-2 px-3 text-slate-200">{formatLocalDate(d.date)}</td>
                       <td className="py-2 px-3 text-slate-400">{d.model}</td>
                       <td className="py-2 px-3 text-slate-300">
                         {(d.prompt_tokens || 0).toLocaleString()}

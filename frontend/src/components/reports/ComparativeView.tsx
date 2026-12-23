@@ -6,6 +6,7 @@ import { Badge } from '../ui/Badge';
 import { useDialog } from '../ui/DialogContext';
 import { api } from '../../api/client';
 import { MarkdownView } from '../ui/MarkdownView';
+import { formatLocalDateTime } from '../../utils/datetime';
 import { GitCompare, Sparkles, Download, Loader2, AlertCircle } from 'lucide-react';
 
 interface ComparativeViewProps {
@@ -135,7 +136,7 @@ export const ComparativeView: React.FC<ComparativeViewProps> = ({
               {compared.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-800/30">
                   <td className="py-2.5 px-4 font-medium text-slate-100">{r.custom_name}</td>
-                  <td className="py-2.5 px-4 text-slate-400">{r.timestamp_str || 'N/A'}</td>
+                  <td className="py-2.5 px-4 text-slate-400">{r.timestamp_str ? formatLocalDateTime(r.timestamp_str) : 'N/A'}</td>
                   <td className="py-2.5 px-4 text-slate-400">{r.device_info || 'Android'}</td>
                   <td className="py-2.5 px-4 font-mono font-medium text-emerald-400">
                     {r.rate_per_hr !== null ? `${r.rate_per_hr.toFixed(2)}%/hr` : 'N/A'}
