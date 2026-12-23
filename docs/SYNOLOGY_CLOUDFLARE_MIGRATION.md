@@ -107,7 +107,7 @@ CF_ACCESS_JWKS_CACHE_SECONDS=300
 
 # Direct LAN bypass (fail-closed once CF_ACCESS_ENABLED=true)
 CF_ACCESS_BYPASS_LAN=true
-CF_ACCESS_BYPASS_CIDRS=192.168.1.0/24
+CF_ACCESS_BYPASS_CIDRS=192.168.2.0/24
 
 # Optional LLM API keys (leave blank if already saved in the migrated SQLite DB)
 GEMINI_API_KEY=
@@ -115,23 +115,30 @@ OPENROUTER_API_KEY=
 OPENAI_API_KEY=
 ```
 
-*(Replace `192.168.1.0/24` with your actual home LAN subnet, e.g., `192.168.0.0/24` or `10.0.0.0/24`.)*
+*(Match `CF_ACCESS_BYPASS_CIDRS` to your LAN subnet: e.g., `192.168.2.0/24` when your NAS is `192.168.2.20`, or comma-separated `/24` subnets if clients connect from multiple VLANs such as `192.168.2.0/24,192.168.10.0/24`.)*
 
-### 2.2 Deploy in Synology Container Manager
+### 2.2 Deploy (CLI or Synology Container Manager)
 
-1. Copy [docker-compose.synology.yml](../docker-compose.synology.yml) into `/volume1/docker/battery-oracle/compose.yaml` (or upload it directly during project creation).
-2. Open **Container Manager** -> **Project** -> **Create**:
-   - **Project Name:** `battery-oracle`
-   - **Path:** `/docker/battery-oracle`
-   - **Source:** Use existing `compose.yaml` (or upload `docker-compose.synology.yml`)
-3. Click **Next** -> **Next** -> **Done** and wait until status is **Healthy** (~15 seconds).
+Copy [docker-compose.synology.yml](../docker-compose.synology.yml) into `/volume1/docker/battery-oracle/compose.yaml`.
+
+- **Option A - CLI (recommended):**
+  ```bash
+  cd /volume1/docker/battery-oracle
+  docker compose up -d
+  ```
+- **Option B - Synology Container Manager UI:**
+  1. Open **Container Manager** -> **Project** -> **Create**:
+     - **Project Name:** `battery-oracle`
+     - **Path:** `/docker/battery-oracle`
+     - **Source:** Use existing `compose.yaml` (or upload `docker-compose.synology.yml`)
+  2. Click **Next** -> **Next** -> **Done** and wait until status is **Healthy** (~15 seconds).
 
 ### 2.3 Verify Everything Locally on Your LAN
 
 1. **Health endpoint:**
    ```bash
    curl -s http://<NAS-LAN-IP>:8088/api/v1/health
-   # Expected: {"status":"ok","version":"2.0.62"}
+   # Expected: {"status":"ok","version":"2.0.63"}
    ```
 2. **Migrated SQLite report & archive counts:**
    ```bash
@@ -214,7 +221,7 @@ CF_ACCESS_ADMIN_EMAILS=<your-admin-email@example.com>
 CF_ACCESS_ALLOWED_EMAILS=<your-admin-email@example.com>
 CF_ACCESS_PUBLIC_HOSTS=battery.<yourdomain.com>
 CF_ACCESS_BYPASS_LAN=true
-CF_ACCESS_BYPASS_CIDRS=192.168.1.0/24
+CF_ACCESS_BYPASS_CIDRS=192.168.2.0/24
 ```
 
 *(To add a non-admin user later, include their email in both the Cloudflare Access Policy and `CF_ACCESS_ALLOWED_EMAILS`, leaving them **out** of `CF_ACCESS_ADMIN_EMAILS`.)*
@@ -232,7 +239,7 @@ cd /volume1/docker/battery-oracle && docker compose up -d
 1. **Healthcheck stays open:**
    ```bash
    curl -i http://<NAS-LAN-IP>:8088/api/v1/health
-   # Expected: HTTP/1.1 200 OK {"status":"ok","version":"2.0.62"}
+   # Expected: HTTP/1.1 200 OK {"status":"ok","version":"2.0.63"}
    ```
 2. **Direct LAN bypass works:**
    Open `http://<NAS-LAN-IP>:8088` from a LAN browser -> loads directly with a **`LAN`** badge in the header.

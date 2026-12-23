@@ -7,6 +7,7 @@ from datetime import datetime
 
 from fastapi import Depends, FastAPI, UploadFile, File, Form, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import PlainTextResponse, FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -24,7 +25,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.62"
+APP_VERSION = "2.0.63"
 
 
 @asynccontextmanager
@@ -49,6 +50,32 @@ if auth.is_cf_access_enabled():
     if _public_hosts:
         _cors_origins = [f"https://{h}" for h in _public_hosts]
 
+_SSE_PATH_SUFFIXES = (
+    "/upload-stream",
+    "/agent/start",
+    "/answer",
+    "/approve-tool",
+    "/message",
+    "/retry",
+)
+
+
+class _SafeGZipMiddleware:
+    """Apply GZip compression to JSON/static responses while bypassing SSE streams."""
+
+    def __init__(self, app, minimum_size: int = 1000):
+        self.app = app
+        self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path") or ""
+            if path.endswith(_SSE_PATH_SUFFIXES):
+                await self.app(scope, receive, send)
+                return
+        await self.gzip_app(scope, receive, send)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -56,6 +83,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(_SafeGZipMiddleware, minimum_size=1000)
 
 
 @app.middleware("http")
@@ -128,10 +156,11 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
     raw_analyses = rep.get("analyses") or {}
     formatted_analyses = {}
     summary_text = rep.get("summary_text", "")
+    uid_map = parser.extract_uid_mapping_from_text(summary_text)
     for scope_key, data in raw_analyses.items():
         if isinstance(data, dict):
             formatted_analyses[scope_key] = schemas.ScopeAnalysisDetail(
-                text=parser.sanitize_ai_output(data.get("text", ""), summary_text),
+                text=parser.sanitize_ai_output(data.get("text", ""), uid_map),
                 trace=data.get("trace", ""),
                 updated_at=_to_iso(data.get("updated_at")),
                 mode=data.get("mode", "one_shot"),
@@ -153,7 +182,7 @@ def _format_report_detail(rep: dict) -> schemas.ReportDetail:
         device_key=dev_key,
         has_archive=has_arch,
         summary_text=summary_text,
-        initial_analysis=parser.sanitize_ai_output(rep.get("initial_analysis", ""), summary_text),
+        initial_analysis=parser.sanitize_ai_output(rep.get("initial_analysis", ""), uid_map),
         reasoning_trace=rep.get("reasoning_trace", ""),
         custom_night_start=_to_iso(rep.get("custom_night_start")),
         custom_night_end=_to_iso(rep.get("custom_night_end")),

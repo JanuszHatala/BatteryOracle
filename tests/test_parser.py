@@ -698,6 +698,27 @@ def test_get_filtered_telemetry_labels_cumulative_wakeup_reasons_by_scope():
     assert "TOP KERNEL WAKEUP REASONS (CUMULATIVE CYCLE) ===" in all_tel
 
 
+def test_sanitize_ai_output_large_uid_map_fast_and_accurate():
+    import time
+
+    uid_map = {f"u0a{i}": f"com.example.app{i}" for i in range(100, 450)}
+    uid_map["u0a167"] = "com.google.android.gms"
+    text = (
+        "Top drain was from App u0a167 and bare `u0a222`.\n"
+        "Social App (u0a310) caused minor wakeups.\n"
+        + ("No UID mentioned here. " * 200)
+    )
+    t0 = time.perf_counter()
+    cleaned = parser.sanitize_ai_output(text, uid_map)
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+
+    assert "Google Play Services (u0a167)" in cleaned
+    assert "com.example.app222 (u0a222)" in cleaned
+    assert "com.example.app310 (u0a310)" in cleaned
+    assert elapsed_ms < 200.0
+
+
+
 
 
 
