@@ -3,6 +3,7 @@
 ## Planned / Postponed Features
 
 - **OpenRouter Jev System-One Decision Gate Adapter:** Optional non-generative HTTP adapter for TypeSafe AI's `Jev` decision model on OpenRouter to perform ultra-cheap binary triage (e.g., deciding whether an anomaly requires user clarification or Brain archival) alongside the generative 3-role routing.
+- **Multi-User SQLite Tenant Isolation (Phase 2):** Scope all 14 SQLite tables (`reports`, `devices`, `agent_sessions`, `agent_memory`, `device_brain_cards`, `agent_experiments`, etc.) by authenticated Cloudflare user email (`owner_email`) or isolated per-user databases, building on Phase 1 JWT identity and `admin`/`user` RBAC introduced in `2.0.62`.
 
 ## Known Technical Debt
 

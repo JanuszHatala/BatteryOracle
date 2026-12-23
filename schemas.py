@@ -599,3 +599,14 @@ class AdbCaptureBugreportRequest(BaseModel):
 class AdbConfigRequest(BaseModel):
     connection_mode: str = "auto"  # "auto" | "host_bridge" | "local"
     host_socket: Optional[str] = None
+
+
+# --- Authentication / Cloudflare Access Schemas ---
+
+class AuthMeResponse(BaseModel):
+    enabled: bool
+    authenticated: bool
+    email: Optional[str] = None
+    role: str
+    auth_source: str
+    logout_url: Optional[str] = None

@@ -4,6 +4,18 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.62 - 2026-12-23
+
+### Improvements & Fixes
+- **Cloudflare Access JWT Auth & Fail-Closed LAN Bypass ([auth.py](auth.py), [api_server.py](api_server.py), [Header.tsx](frontend/src/components/layout/Header.tsx)):**
+  - Added cryptographic RS256 Cloudflare Access JWT verification (`Cf-Access-Jwt-Assertion` / `CF_Authorization`) against Cloudflare JWKS with optional email allowlist and Phase 1 RBAC (`admin` vs `user`, protecting `/api/v1/settings*` and `/api/v1/adb/*` as admin-only).
+  - Implemented strict fail-closed LAN bypass: direct requests inside `CF_ACCESS_BYPASS_CIDRS` bypass auth only when no Cloudflare proxy headers (`Cf-Ray`, `Cf-Connecting-IP`, `Cf-Access-Jwt-Assertion`) and no public hostnames are present; `/api/v1/health` remains open for container healthchecks.
+  - Added `/api/v1/auth/me`, `credentials: 'same-origin'` across all API/SSE calls, a compact header identity pill with role badge + Sign Out link (`/cdn-cgi/access/logout`), and a subtle `LAN` badge on direct LAN sessions.
+- **Synology NAS, Watchtower & GHCR Storage Cleanup ([docker-compose.synology.yml](docker-compose.synology.yml), [docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md](docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md), [.github/workflows/cleanup-storage.yml](.github/workflows/cleanup-storage.yml)):**
+  - Updated Synology Compose template with `com.centurylinklabs.watchtower.enable=true`, `.env` loading, persistent `./data`, `./data/adb`, and `./bugreports` mounts, and `ADB_CONNECTION_MODE=local`.
+  - Added a complete step-by-step Synology + Cloudflare Tunnel/Access + Watchtower migration runbook.
+  - Extended daily GitHub storage cleanup to prune old untagged GHCR package versions (keeping the newest 5).
+
 ## Version 2.0.61 - 2026-12-17
 
 ### Improvements & Fixes

@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.62] - 2026-12-23
+- **Cloudflare Access Auth & Phase 1 RBAC (`auth.py`, `api_server.py`, `schemas.py`, `requirements.txt`, `Dockerfile`, `tests/test_auth.py`):** Added `PyJWT[crypto]>=2.9.0`, `auth.py` (RS256 JWKS verification with key-rotation retry, `CF_ACCESS_*` dynamic env config, fail-closed LAN bypass blocking `Cf-Ray`/`Cf-Connecting-IP`/`Cf-Access-Jwt-Assertion` and `CF_ACCESS_PUBLIC_HOSTS`, email allowlist, and `require_admin`), HTTP auth middleware exempting `/api/v1/health` and `OPTIONS`, `GET /api/v1/auth/me`, CORS tightening when enabled, and admin protection on `/api/v1/settings*` and `/api/v1/adb/*`.
+- **Frontend Auth Identity & Credentials (`frontend/src/types/api.ts`, `frontend/src/api/client.ts`, `frontend/src/App.tsx`, `frontend/src/components/layout/Header.tsx`):** Added `AuthMeResponse`, `credentials: 'same-origin'` on all fetch/SSE calls, 401 session-expiry messaging, `api.getAuthMe()`, admin-only gating for Settings calls/modal, header user pill + role badge + `/cdn-cgi/access/logout` link, and `LAN` bypass indicator.
+- **Synology, Watchtower & GHCR Cleanup (`docker-compose.synology.yml`, `docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md`, `.github/workflows/cleanup-storage.yml`):** Aligned Synology Compose with `WATCHTOWER_LABEL_ENABLE=true` (`com.centurylinklabs.watchtower.enable=true`), `env_file: .env`, persistent `data`/`adb`/`bugreports` mounts, and `ADB_CONNECTION_MODE=local`; added migration runbook; extended storage cleanup workflow to prune old untagged GHCR digests (keep newest 5).
+
 ## [2.0.61] - 2026-12-17
 - **Overnight Scope Targeting & Next-Step Hygiene (`agent_service.py`, `tests/test_agent_service.py`):** Updated the historical causality retry guardrail to select `scope='night'` when the question mentions overnight/night/sleep/standby/idle (referencing `[Historical Config & Build Transitions]`), and updated Rule 5 so `Save Dossier` is suggested only on fresh audits without an existing Interactive Dossier.
 

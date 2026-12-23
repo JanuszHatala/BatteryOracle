@@ -677,3 +677,12 @@ export interface AdbStatus {
   last_checked_at?: string | null;
   error?: string | null;
 }
+
+export interface AuthMeResponse {
+  enabled: boolean;
+  authenticated: boolean;
+  email: string | null;
+  role: 'admin' | 'user' | string;
+  auth_source: 'cloudflare_jwt' | 'lan_bypass' | 'disabled' | string;
+  logout_url: string | null;
+}

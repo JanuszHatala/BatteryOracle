@@ -16,9 +16,12 @@ import {
   Globe,
   Sun,
   Moon,
-  PanelLeftOpen
+  PanelLeftOpen,
+  LogOut,
+  Shield,
+  User
 } from 'lucide-react';
-import { Settings, DeviceItem } from '../../types/api';
+import { Settings, DeviceItem, AuthMeResponse } from '../../types/api';
 import { Select } from '../ui/Select';
 import { useTheme } from '../ui/ThemeContext';
 
@@ -27,6 +30,7 @@ export type WorkspaceViewMode = 'single' | 'compare' | 'profile' | 'master' | 'a
 
 interface HeaderProps {
   settings: Settings | null;
+  authUser?: AuthMeResponse | null;
   devices?: DeviceItem[];
   activeDeviceKey?: string;
   onSelectDevice?: (deviceKey: string) => void;
@@ -53,6 +57,7 @@ const WORKSPACE_TABS: { id: WorkspaceViewMode; label: string; shortLabel: string
 
 export const Header: React.FC<HeaderProps> = ({
   settings,
+  authUser = null,
   devices = [],
   activeDeviceKey = '',
   onSelectDevice,
@@ -257,16 +262,58 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </Button>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onOpenSettings}
-          className="text-xs px-2 sm:px-2.5 shrink-0"
-          title="Configure LLM & Prompts Studio"
-        >
-          <SettingsIcon className="w-3.5 h-3.5 text-indigo-400" />
-          <span className="hidden 2xl:inline">LLM & Prompts</span>
-        </Button>
+        {authUser?.auth_source === 'cloudflare_jwt' && (
+          <div
+            className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 shrink-0"
+            title={`Signed in via Cloudflare Access (${authUser.role})`}
+          >
+            {authUser.role === 'admin' ? (
+              <Shield className="w-3 h-3 text-emerald-400 shrink-0" />
+            ) : (
+              <User className="w-3 h-3 text-sky-400 shrink-0" />
+            )}
+            <span className="max-w-[140px] truncate hidden md:inline">{authUser.email || 'Authenticated'}</span>
+            <span
+              className={`px-1 py-0.5 rounded text-[9px] uppercase font-semibold border ${
+                authUser.role === 'admin'
+                  ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
+                  : 'bg-sky-950/60 text-sky-300 border-sky-800/60'
+              }`}
+            >
+              {authUser.role === 'admin' ? 'Admin' : 'User'}
+            </span>
+            <a
+              href={authUser.logout_url || '/cdn-cgi/access/logout'}
+              className="ml-0.5 p-0.5 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition-colors"
+              title="Sign out of Cloudflare Access"
+              aria-label="Sign out of Cloudflare Access"
+            >
+              <LogOut className="w-3 h-3" />
+            </a>
+          </div>
+        )}
+
+        {authUser?.auth_source === 'lan_bypass' && (
+          <span
+            className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-semibold uppercase text-slate-400 shrink-0"
+            title="Direct LAN access (Cloudflare Access bypassed)"
+          >
+            LAN
+          </span>
+        )}
+
+        {(!authUser || authUser.role === 'admin') && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onOpenSettings}
+            className="text-xs px-2 sm:px-2.5 shrink-0"
+            title="Configure LLM & Prompts Studio"
+          >
+            <SettingsIcon className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden 2xl:inline">LLM & Prompts</span>
+          </Button>
+        )}
       </div>
     </header>
   );

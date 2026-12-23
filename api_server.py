@@ -5,11 +5,12 @@ from contextlib import asynccontextmanager
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Response, status
+from fastapi import Depends, FastAPI, UploadFile, File, Form, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, FileResponse, StreamingResponse
+from fastapi.responses import PlainTextResponse, FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import auth
 import db
 import parser
 import llm_manager
@@ -23,7 +24,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.61"
+APP_VERSION = "2.0.62"
 
 
 @asynccontextmanager
@@ -42,20 +43,50 @@ app = FastAPI(
 )
 
 # CORS configuration
+_cors_origins = ["*"]
+if auth.is_cf_access_enabled():
+    _public_hosts = auth.get_public_hosts()
+    if _public_hosts:
+        _cors_origins = [f"https://{h}" for h in _public_hosts]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-# --- System Health ---
+@app.middleware("http")
+async def cloudflare_access_middleware(request: Request, call_next):
+    if request.method == "OPTIONS" or request.url.path == "/api/v1/health":
+        return await call_next(request)
+    try:
+        request.state.auth = auth.authenticate_request(request)
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return await call_next(request)
+
+
+# --- System Health & Auth ---
 
 @app.get("/api/v1/health")
 def get_health():
     return {"status": "ok", "version": APP_VERSION}
+
+
+@app.get("/api/v1/auth/me", response_model=schemas.AuthMeResponse)
+def get_auth_me(request: Request):
+    ctx = auth.get_auth_context(request)
+    return schemas.AuthMeResponse(
+        enabled=ctx.enabled,
+        authenticated=ctx.authenticated,
+        email=ctx.email,
+        role=ctx.role,
+        auth_source=ctx.auth_source,
+        logout_url=ctx.logout_url,
+    )
 
 
 # --- Helper Serializers ---
@@ -933,7 +964,7 @@ def export_thread_markdown(thread_id: int):
 
 # --- System Settings, Providers, Models & Prompts ---
 
-@app.get("/api/v1/settings", response_model=schemas.SettingsResponse)
+@app.get("/api/v1/settings", response_model=schemas.SettingsResponse, dependencies=[Depends(auth.require_admin)])
 def get_settings():
     cfg = llm_manager.get_active_config()
     prov = db.get_setting("llm_provider") or db.get_setting("active_llm_provider") or cfg["provider"]
@@ -983,7 +1014,7 @@ def get_settings():
     )
 
 
-@app.post("/api/v1/settings", response_model=schemas.SettingsResponse)
+@app.post("/api/v1/settings", response_model=schemas.SettingsResponse, dependencies=[Depends(auth.require_admin)])
 def update_settings(req: schemas.SettingsUpdateRequest):
     if req.device_timezone is not None:
         db.set_setting("device_timezone", req.device_timezone)
@@ -1165,7 +1196,7 @@ def delete_custom_model_endpoint(provider: str, model_name: str):
     return get_models(provider)
 
 
-@app.post("/api/v1/settings/test-connection")
+@app.post("/api/v1/settings/test-connection", dependencies=[Depends(auth.require_admin)])
 def test_connection_endpoint(req: schemas.ConnectionTestRequest):
     ok, msg = llm_manager.test_connection(
         model=req.model,
@@ -2291,12 +2322,12 @@ def get_device_known_packages(device_key: str):
     return {"device_key": device_key, "packages": items}
 
 
-@app.get("/api/v1/adb/status")
+@app.get("/api/v1/adb/status", dependencies=[Depends(auth.require_admin)])
 def get_adb_status_endpoint(ping: bool = False, log_status: bool = False):
     return adb_service.get_adb_status(ping=ping, log_status=log_status)
 
 
-@app.post("/api/v1/adb/config")
+@app.post("/api/v1/adb/config", dependencies=[Depends(auth.require_admin)])
 def update_adb_config_endpoint(req: schemas.AdbConfigRequest):
     try:
         return adb_service.set_adb_config(req.connection_mode, host_socket=req.host_socket)
@@ -2306,13 +2337,13 @@ def update_adb_config_endpoint(req: schemas.AdbConfigRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/logs/clear")
+@app.post("/api/v1/adb/logs/clear", dependencies=[Depends(auth.require_admin)])
 def clear_adb_logs_endpoint():
     adb_service.clear_adb_logs()
     return {"cleared": True}
 
 
-@app.post("/api/v1/adb/pair")
+@app.post("/api/v1/adb/pair", dependencies=[Depends(auth.require_admin)])
 def pair_adb_device_endpoint(req: schemas.AdbPairRequest):
     try:
         return adb_service.pair_device(req.host_port, req.pairing_code)
@@ -2322,7 +2353,7 @@ def pair_adb_device_endpoint(req: schemas.AdbPairRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/connect")
+@app.post("/api/v1/adb/connect", dependencies=[Depends(auth.require_admin)])
 def connect_adb_device_endpoint(req: schemas.AdbConnectRequest):
     try:
         return adb_service.connect_device(req.host_port, device_key=req.device_key)
@@ -2332,7 +2363,7 @@ def connect_adb_device_endpoint(req: schemas.AdbConnectRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/disconnect")
+@app.post("/api/v1/adb/disconnect", dependencies=[Depends(auth.require_admin)])
 def disconnect_adb_device_endpoint(req: Optional[schemas.AdbDisconnectRequest] = None):
     try:
         return adb_service.disconnect_device(req.host_port if req else None)
@@ -2342,7 +2373,7 @@ def disconnect_adb_device_endpoint(req: Optional[schemas.AdbDisconnectRequest] =
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/capture-profile", response_model=schemas.DeviceProfileDetail)
+@app.post("/api/v1/adb/capture-profile", response_model=schemas.DeviceProfileDetail, dependencies=[Depends(auth.require_admin)])
 def capture_live_adb_profile_endpoint(req: Optional[schemas.AdbCaptureProfileRequest] = None):
     try:
         prof = adb_service.capture_live_device_profile(
@@ -2357,7 +2388,7 @@ def capture_live_adb_profile_endpoint(req: Optional[schemas.AdbCaptureProfileReq
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/test")
+@app.post("/api/v1/adb/test", dependencies=[Depends(auth.require_admin)])
 def test_adb_connection_endpoint(req: Optional[schemas.AdbTestRequest] = None):
     try:
         return adb_service.test_device_connection(
@@ -2370,7 +2401,7 @@ def test_adb_connection_endpoint(req: Optional[schemas.AdbTestRequest] = None):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/capture-bugreport")
+@app.post("/api/v1/adb/capture-bugreport", dependencies=[Depends(auth.require_admin)])
 def capture_adb_bugreport_endpoint(req: Optional[schemas.AdbCaptureBugreportRequest] = None):
     try:
         return adb_service.capture_bugreport_from_device(
@@ -2386,7 +2417,7 @@ def capture_adb_bugreport_endpoint(req: Optional[schemas.AdbCaptureBugreportRequ
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/v1/adb/capture-bugreport/start")
+@app.post("/api/v1/adb/capture-bugreport/start", dependencies=[Depends(auth.require_admin)])
 def start_adb_bugreport_capture_endpoint(req: Optional[schemas.AdbCaptureBugreportRequest] = None):
     try:
         return adb_service.start_bugreport_capture_job(

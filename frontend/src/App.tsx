@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from './api/client';
-import { ReportSummary, ReportDetail, Settings, DeviceItem } from './types/api';
+import { ReportSummary, ReportDetail, Settings, DeviceItem, AuthMeResponse } from './types/api';
 import { Header, ChatLayoutMode, WorkspaceViewMode } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { UploadModal } from './components/reports/UploadModal';
@@ -41,6 +41,7 @@ function AppContent({
   const [selectedReportIds, setSelectedReportIds] = useState<number[]>([]);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceViewMode>('single');
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [authUser, setAuthUser] = useState<AuthMeResponse | null>(null);
   const [chatLayout, setChatLayout] = useState<ChatLayoutMode>(() => {
     const saved = localStorage.getItem('battery_oracle_chat_layout');
     return (saved === 'split' || saved === 'stacked' || saved === 'floating' || saved === 'hidden')
@@ -98,9 +99,14 @@ function AppContent({
 
   const loadData = async (preferredDeviceKey?: string) => {
     try {
+      const me = await api.getAuthMe().catch(() => null);
+      if (me) {
+        setAuthUser(me);
+      }
+      const isAdmin = !me || me.role === 'admin';
       const [reps, s, devs] = await Promise.all([
         api.getReports(),
-        api.getSettings().catch(() => null),
+        isAdmin ? api.getSettings().catch(() => null) : Promise.resolve(null),
         api.getDevices().catch(() => [] as DeviceItem[])
       ]);
       setReports(reps);
@@ -159,7 +165,9 @@ function AppContent({
     localStorage.setItem('battery_oracle_sidebar_width', String(newWidth));
     if (resizeSaveTimerRef.current) clearTimeout(resizeSaveTimerRef.current);
     resizeSaveTimerRef.current = setTimeout(() => {
-      api.updateSettings({ sidebar_width: newWidth }).catch(() => {});
+      if (!authUser || authUser.role === 'admin') {
+        api.updateSettings({ sidebar_width: newWidth }).catch(() => {});
+      }
     }, 500);
   };
 
@@ -167,7 +175,9 @@ function AppContent({
     setSidebarCollapsed((prev) => {
       const next = !prev;
       localStorage.setItem('battery_oracle_sidebar_collapsed', String(next));
-      api.updateSettings({ sidebar_collapsed: next }).catch(() => {});
+      if (!authUser || authUser.role === 'admin') {
+        api.updateSettings({ sidebar_collapsed: next }).catch(() => {});
+      }
       return next;
     });
     setIsPeeking(false);
@@ -283,11 +293,16 @@ function AppContent({
       {/* Top Header */}
       <Header
         settings={settings}
+        authUser={authUser}
         devices={devices}
         activeDeviceKey={activeDeviceKey}
         onSelectDevice={handleSelectDevice}
         onOpenUpload={() => setIsUploadOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          if (!authUser || authUser.role === 'admin') {
+            setIsSettingsOpen(true);
+          }
+        }}
         workspaceView={workspaceView}
         onSelectWorkspaceView={setWorkspaceView}
         selectedCount={selectedReportIds.length}
@@ -620,6 +635,7 @@ function AppContent({
         activeDeviceKey={activeDeviceKey}
         autoDiagnoseDefault={Boolean(settings?.auto_diagnose_on_import)}
         onAutoDiagnoseChange={async (enabled) => {
+          if (authUser && authUser.role !== 'admin') return;
           setSettings((prev) => (prev ? { ...prev, auto_diagnose_on_import: enabled } : prev));
           try {
             await api.updateSettings({ auto_diagnose_on_import: enabled });
@@ -631,7 +647,7 @@ function AppContent({
 
       {/* Settings Modal */}
       <SettingsModal
-        isOpen={isSettingsOpen}
+        isOpen={isSettingsOpen && (!authUser || authUser.role === 'admin')}
         onClose={() => setIsSettingsOpen(false)}
         currentSettings={settings}
         onSettingsUpdated={(newSettings) => {

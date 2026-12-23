@@ -88,3 +88,12 @@
 - **Behavior / Edge cases:**
   - `build_actionable_opportunity_ledger` classifies candidates into `ACTIONABLE_ADB`, `ACTIONABLE_SETTINGS_ONLY`, `ALREADY_RESTRICTED`, `PINNED_PROTECTED`, and `FOREGROUND_ONLY`, emits temporal burst segmentation (`segment_temporal_bursts`), diminishing-returns LAN broadcast verdicts (`LOW_YIELD`), and physical standby floor estimates (`NEAR_PHYSICAL_FLOOR`).
   - `build_executive_digest_for_agent` injects a companion Night/24h snapshot alongside the Opportunity Ledger so the Global Device Advisor evaluates both daytime idle and overnight standby in one pass.
+
+## 12. Cloudflare Access Authentication, Fail-Closed LAN Bypass & Phase 1 RBAC
+- **What it does:** Verifies RS256 Cloudflare Access JWTs (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie) against Cloudflare JWKS (`aud`, `iss`, `exp`, optional email allowlist), supports fail-closed direct LAN bypass, enforces `admin` vs `user` RBAC on Settings and ADB endpoints, and surfaces identity/role/logout controls in the UI header.
+- **Key files:** [`auth.py`](../../auth.py), [`api_server.py`](../../api_server.py), [`schemas.py`](../../schemas.py), [`frontend/src/api/client.ts`](../../frontend/src/api/client.ts), [`frontend/src/App.tsx`](../../frontend/src/App.tsx), [`frontend/src/components/layout/Header.tsx`](../../frontend/src/components/layout/Header.tsx), [`docker-compose.synology.yml`](../../docker-compose.synology.yml), [`docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md`](../../docs/SYNOLOGY_CLOUDFLARE_MIGRATION.md)
+- **Behavior / Edge cases:**
+  - Disabled by default (`CF_ACCESS_ENABLED=false`) for backward compatibility in local development and existing tests.
+  - `/api/v1/health` and `OPTIONS` preflights are always exempt for Docker/Watchtower healthchecks and CORS.
+  - LAN bypass requires `CF_ACCESS_BYPASS_LAN=true`, non-empty `CF_ACCESS_BYPASS_CIDRS`, absence of `Cf-Ray` / `Cf-Connecting-IP` / `Cf-Access-Jwt-Assertion`, non-public `Host`, and client IP membership in `CF_ACCESS_BYPASS_CIDRS`.
+  - Non-admin users (`role="user"`) receive `403` on `/api/v1/settings*` and `/api/v1/adb/*` and do not see the Settings button in `Header.tsx`.

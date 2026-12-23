@@ -31,7 +31,8 @@ import {
   DeviceItem,
   AgentExperiment,
   DeviceAgentSessionResponse,
-  AdbStatus
+  AdbStatus,
+  AuthMeResponse
 } from '../types/api';
 
 const BASE_URL = '/api/v1';
@@ -56,6 +57,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
+    credentials: 'same-origin',
     headers: {
       ...headers,
       ...options?.headers
@@ -63,6 +65,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
+    if (res.status === 401) {
+      throw new ApiClientError(
+        'Authentication required or Cloudflare Access session expired. Reload the page to sign in again.',
+        401
+      );
+    }
     let errorMsg = `HTTP ${res.status}: ${res.statusText}`;
     let aiError: AiErrorDetail | undefined;
     try {
@@ -129,6 +137,7 @@ export const api = {
 
     const res = await fetch(`${BASE_URL}/reports/upload-stream`, {
       method: 'POST',
+      credentials: 'same-origin',
       body: formData,
       signal
     });
@@ -508,6 +517,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/reports/${reportId}/agent/start`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
@@ -544,6 +554,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/answer`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ answers, force_finalize })
     });
@@ -579,6 +590,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/approve-tool`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision })
     });
@@ -649,6 +661,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/message`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
@@ -730,6 +743,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/retry`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
@@ -776,6 +790,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/agent/sessions/${sessionId}/messages/${messageIndex}`, {
       method: 'PUT',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
@@ -855,6 +870,7 @@ export const api = {
   ): Promise<void> => {
     const res = await fetch(`${BASE_URL}/devices/${encodeURIComponent(deviceKey)}/agent/message`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
@@ -1021,5 +1037,8 @@ export const api = {
     request<{
       device_key: string;
       packages: Array<{ package: string; friendly: string; is_protected: boolean }>;
-    }>(`/devices/${encodeURIComponent(deviceKey)}/known-packages`)
+    }>(`/devices/${encodeURIComponent(deviceKey)}/known-packages`),
+
+  // Authentication / Cloudflare Access
+  getAuthMe: () => request<AuthMeResponse>('/auth/me')
 };
