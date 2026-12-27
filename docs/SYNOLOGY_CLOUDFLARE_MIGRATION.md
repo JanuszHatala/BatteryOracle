@@ -174,16 +174,16 @@ Your Cloudflare One dashboard URL:
 `https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`
 
 - **`7279fe23ef182815facfdfeb5e0ab114` is your Cloudflare Account ID** (NOT your team name).
-- Your **Team Name** is the human-readable identifier you chose when activating Cloudflare One / Zero Trust (you can have one free org per account). Together with `.cloudflareaccess.com`, it forms your **Team Domain**: `<your-team-name>.cloudflareaccess.com`.
+- Your **Team Name** is the human-readable identifier you chose when activating Cloudflare One / Zero Trust (you can have one free org per account). Together with `.cloudflareaccess.com`, it forms your **Team Domain**: `hatala.cloudflareaccess.com`.
 
-How to find it right now in the current **Cloudflare One** UI:
+How to find it in the **Cloudflare One** UI:
 1. Open Cloudflare One (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`).
-2. In the left sidebar, click **Settings**.
-3. Open **Team name and domain** (or **Custom Pages** - both display the same value).
-4. Copy the full domain shown there: **`<your-team-name>.cloudflareaccess.com`**.
-   - Use this exact value in Step 3.2 (Google OAuth callback) and in Phase 4 (`CF_ACCESS_TEAM_DOMAIN`).
+2. In the left sidebar, click **Settings** (directly below **Integrations**).
+3. On the **Settings** page, look at the **Team domain** card at the top (under **Full domain**):
+   - Team name: **`hatala`**
+   - Full domain (`CF_ACCESS_TEAM_DOMAIN`): **`hatala.cloudflareaccess.com`**
 
-*(Since you already added the tunnel hostname `batteryoracle.hatala.online`, skip creating the tunnel hostname. If you ever need to check it, open **Cloudflare One** -> **Networks** -> **Tunnels** -> select your Synology tunnel -> **Configure** -> **Public Hostnames**.)*
+*(Since you already added the tunnel hostname `batteryoracle.hatala.online`, skip creating it. To view tunnels later, use **Networking** in the left sidebar.)*
 
 ### 3.2 Configure Google Login (Google Cloud Console + Cloudflare One)
 
@@ -200,11 +200,11 @@ How to find it right now in the current **Cloudflare One** UI:
    - **Name:** `Cloudflare Access - BatteryOracle`
    - **Authorized JavaScript origins:** click **+ Add URI** and enter:
      ```text
-     https://<your-team-name>.cloudflareaccess.com
+     https://hatala.cloudflareaccess.com
      ```
    - **Authorized redirect URIs:** click **+ Add URI** and enter (exact path, no trailing slash):
      ```text
-     https://<your-team-name>.cloudflareaccess.com/cdn-cgi/access/callback
+     https://hatala.cloudflareaccess.com/cdn-cgi/access/callback
      ```
 5. Click **Create**, then copy both:
    - **Client ID** (`...apps.googleusercontent.com`)
@@ -275,8 +275,8 @@ Cloudflare One supports **Independent MFA** (TOTP authenticator apps such as **G
 
 Even after Cloudflare Access blocks unauthorized visitors at the edge, BatteryOracle on your Synology NAS **independently verifies every request** arriving via Cloudflare (`Cf-Ray` / `Cf-Connecting-IP` / `Cf-Access-Jwt-Assertion` or `Host: batteryoracle.hatala.online`):
 
-1. Validates the **RS256 signature** of the `Cf-Access-Jwt-Assertion` header / `CF_Authorization` cookie against Cloudflare's public JWKS (`https://<your-team-name>.cloudflareaccess.com/cdn-cgi/access/certs`).
-2. Checks `iss` matches `https://<your-team-name>.cloudflareaccess.com`, `aud` matches `CF_ACCESS_AUD`, and `exp` is unexpired.
+1. Validates the **RS256 signature** of the `Cf-Access-Jwt-Assertion` header / `CF_Authorization` cookie against Cloudflare's public JWKS (`https://hatala.cloudflareaccess.com/cdn-cgi/access/certs`).
+2. Checks `iss` matches `https://hatala.cloudflareaccess.com`, `aud` matches `CF_ACCESS_AUD`, and `exp` is unexpired.
 3. Checks the verified `email` claim is explicitly inside **`CF_ACCESS_ALLOWED_EMAILS`** (returns `403 Forbidden` otherwise).
 4. Grants **Admin** privileges (Settings, LLM API keys, ADB) only to emails in **`CF_ACCESS_ADMIN_EMAILS`**; any other allowed email gets `user` role (`403` on `/api/v1/settings*` and `/api/v1/adb/*`).
 
@@ -284,7 +284,7 @@ Even after Cloudflare Access blocks unauthorized visitors at the edge, BatteryOr
 
 ```env
 CF_ACCESS_ENABLED=true
-CF_ACCESS_TEAM_DOMAIN=<your-team-name>.cloudflareaccess.com
+CF_ACCESS_TEAM_DOMAIN=hatala.cloudflareaccess.com
 CF_ACCESS_AUD=<your-application-audience-tag>
 CF_ACCESS_ADMIN_EMAILS=<your-google-email@gmail.com>
 CF_ACCESS_ALLOWED_EMAILS=<your-google-email@gmail.com>
