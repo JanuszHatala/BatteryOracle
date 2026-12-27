@@ -13,6 +13,7 @@ __pycache__/
 *.db
 *.db-journal
 *.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 data/*
@@ -52,3 +53,15 @@ summary_input.txt
 node_modules/
 frontend/dist/
 static/
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+
+# Local Python / test tooling
+.venv/
+.pytest_cache/
+test-results.xml
+.coverage
+coverage.xml
