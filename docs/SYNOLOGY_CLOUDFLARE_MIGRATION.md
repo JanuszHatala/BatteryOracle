@@ -163,7 +163,7 @@ Copy [docker-compose.synology.yml](../docker-compose.synology.yml) into `/volume
 
 ---
 
-## Phase 3: Configure Cloudflare One (Google Login + Google Authenticator MFA for `batteryoracle.hatala.online`)
+## Phase 3: Configure Cloudflare One (One-Time PIN / Optional Google Login + Google Authenticator MFA for `batteryoracle.hatala.online`)
 
 > **Important - Does this affect my other `hatala.online` services?**
 > No. Every Access rule in Step 3.4 is scoped **strictly** to `batteryoracle.hatala.online` (subdomain `batteryoracle` + domain `hatala.online`). Do **not** use `*.hatala.online`, do **not** use the apex `hatala.online`, and do **not** enable organization-wide global MFA enforcement in Step 3.3. All your other subdomains on `hatala.online` remain completely unchanged.
@@ -185,9 +185,23 @@ How to find it in the **Cloudflare One** UI:
 
 *(Since you already added the tunnel hostname `batteryoracle.hatala.online`, skip creating it. To view tunnels later, use **Networking** in the left sidebar.)*
 
-### 3.2 Configure Google Login (Google Cloud Console + Cloudflare One)
+### 3.2 Configure Login Methods (One-Time PIN and/or Optional Google)
 
-#### A. Create an OAuth 2.0 Web Client in Google Cloud Console
+You can use **Cloudflare One-Time PIN** (simplest, built-in), **Google** (optional OAuth), or **both**.
+
+#### Option A (Built-in, Simplest): Cloudflare One-Time PIN
+
+No Google Cloud project is required. Cloudflare sends a temporary 6-digit login code to any email address allowed by your Access Policy in Step 3.4.
+
+1. In **Cloudflare One** (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`), open the left sidebar:
+   **Integrations** -> **Identity providers**
+2. Confirm **One-time PIN** is listed and enabled (if not, click **Add new identity provider** -> **One-time PIN** -> **Save**).
+
+#### Option B (Optional): Google Login (Google Cloud Console + Cloudflare One)
+
+Skip this section if you only want **One-Time PIN**. Complete it if you want a **Sign in with Google** button (alone or alongside One-Time PIN).
+
+##### 1. Create an OAuth 2.0 Web Client in Google Cloud Console
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and select (or create) a project (e.g., `cloudflare-access-auth`).
 2. In the left menu, open **Google Auth Platform** (previously under *APIs & Services -> OAuth consent screen*).
@@ -212,9 +226,9 @@ How to find it in the **Cloudflare One** UI:
 
 *(Extra Google-side hardening: make sure **2-Step Verification** is turned on in your Google Account -> Security, so Google itself requires 2FA before issuing the OAuth assertion.)*
 
-#### B. Add Google as an Identity Provider in Cloudflare One
+##### 2. Add Google as an Identity Provider in Cloudflare One
 
-1. In **Cloudflare One** (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`), look at the left sidebar and open:
+1. In **Cloudflare One** (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`), open the left sidebar:
    **Integrations** -> **Identity providers**
 2. Click **Add new identity provider**.
 3. Select **Google** (use **Google**, not *Google Workspace*, if you use a personal `@gmail.com` account).
@@ -250,7 +264,7 @@ Cloudflare One supports **Independent MFA** (TOTP authenticator apps such as **G
      - **Path:** leave blank (protects the entire app, including `/api/v1/*`)
 4. **Identity providers / Login methods** (on the Application setup, **Authentication** section):
    - Uncheck **Accept all available identity providers**.
-   - Select **only `Google`** (so no one sees One-Time PIN or other login methods for this app).
+   - Select **One-time PIN** and/or **Google** (only the method(s) you want shown on the `batteryoracle.hatala.online` login screen).
 5. **Add an Access Policy** (only allowed emails + required MFA):
    - **Policy name:** `BatteryOracle Allowed Users`
    - **Action:** `Allow`
@@ -293,7 +307,7 @@ CF_ACCESS_BYPASS_LAN=true
 CF_ACCESS_BYPASS_CIDRS=192.168.2.0/24
 ```
 
-*(To allow a second Google account later: (1) add it to Google Auth Platform -> **Audience -> Test users**, (2) add it to the Cloudflare Access Policy -> **Include -> Emails**, and (3) add it comma-separated to `CF_ACCESS_ALLOWED_EMAILS`. Leave it out of `CF_ACCESS_ADMIN_EMAILS` for non-admin access.)*
+*(To allow a second user later: add their email to the Cloudflare Access Policy -> **Include -> Emails** and comma-separated to `CF_ACCESS_ALLOWED_EMAILS`. If using optional Google login, also add them to Google Auth Platform -> **Audience -> Test users**. Leave them out of `CF_ACCESS_ADMIN_EMAILS` for non-admin access.)*
 
 ### 4.2 Recreate the Container on Synology
 
@@ -320,12 +334,12 @@ cd /volume1/docker/battery-oracle && docker compose up -d
    curl -i -H "Host: batteryoracle.hatala.online" http://192.168.2.20:8088/api/v1/reports
    # Expected: HTTP/1.1 401 Unauthorized
    ```
-4. **Public internet gate (Google + Google Authenticator):**
+4. **Public internet gate (One-Time PIN / Google + Google Authenticator):**
    - Open `https://batteryoracle.hatala.online` in an incognito window.
-   - Confirm you see **only** the **Google** login button (no One-Time PIN or other options).
-   - Sign in with your allowed Gmail -> scan the QR code into **Google Authenticator** (first login) -> enter the 6-digit code.
-   - Confirm the BatteryOracle header shows your Gmail address, **`Admin`** badge, and a working Sign Out button (`/cdn-cgi/access/logout`).
+   - Confirm you see **only** the login method(s) you selected in Step 3.4 (**One-time PIN** and/or **Google**).
+   - Sign in with your allowed email (enter the emailed One-Time PIN or complete Google sign-in) -> scan the QR code into **Google Authenticator** (first login) -> enter the 6-digit code.
+   - Confirm the BatteryOracle header shows your email address, **`Admin`** badge, and a working Sign Out button (`/cdn-cgi/access/logout`).
 5. **Confirm other `hatala.online` services are unaffected:**
    Open one of your other subdomains on `hatala.online` in incognito -> confirm its login/auth behavior did not change.
-6. **Unauthorized Google account check (optional):**
-   Try logging in with a different Gmail account -> blocked by Google ("Access blocked") and/or Cloudflare Access ("You don't have permission").
+6. **Unauthorized account check (optional):**
+   Try logging in with an unlisted email -> blocked by Cloudflare Access ("You don't have permission") and, for Google OAuth in Testing mode, blocked by Google as well.
