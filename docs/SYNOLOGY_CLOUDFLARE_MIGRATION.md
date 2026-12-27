@@ -163,72 +163,139 @@ Copy [docker-compose.synology.yml](../docker-compose.synology.yml) into `/volume
 
 ---
 
-## Phase 3: Configure Cloudflare Tunnel & Zero Trust Access
+## Phase 3: Configure Cloudflare One (Google Login + Google Authenticator MFA for `batteryoracle.hatala.online`)
 
-### 3.1 Check Your Existing `cloudflared` Docker Network
+> **Important - Does this affect my other `hatala.online` services?**
+> No. Every Access rule in Step 3.4 is scoped **strictly** to `batteryoracle.hatala.online` (subdomain `batteryoracle` + domain `hatala.online`). Do **not** use `*.hatala.online`, do **not** use the apex `hatala.online`, and do **not** enable organization-wide global MFA enforcement in Step 3.3. All your other subdomains on `hatala.online` remain completely unchanged.
 
-On your Synology NAS (SSH):
+### 3.1 What Is a Cloudflare "Team Name" / "Team Domain" & How to Find It
 
-```bash
-docker inspect cloudflared --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
-```
+Your Cloudflare One dashboard URL:
+`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`
 
-- **If it prints a bridge network name** (e.g., `cloudflare_default`):
-  - Uncomment the `networks:` block at the bottom of `/volume1/docker/battery-oracle/compose.yaml` and replace `<cloudflared-network>` with that name.
-  - Use tunnel target: `http://battery-oracle:8088`.
-- **If it prints `host`:**
-  - Leave `networks:` commented out.
-  - Use tunnel target: `http://<NAS-LAN-IP>:8088`.
+- **`7279fe23ef182815facfdfeb5e0ab114` is your Cloudflare Account ID** (NOT your team name).
+- Your **Team Name** is the human-readable identifier you chose when activating Cloudflare One / Zero Trust (you can have one free org per account). Together with `.cloudflareaccess.com`, it forms your **Team Domain**: `<your-team-name>.cloudflareaccess.com`.
 
-### 3.2 Add Public Hostname to Your Existing Tunnel
+How to find it right now in the current **Cloudflare One** UI:
+1. Open Cloudflare One (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`).
+2. In the left sidebar, click **Settings**.
+3. Open **Team name and domain** (or **Custom Pages** - both display the same value).
+4. Copy the full domain shown there: **`<your-team-name>.cloudflareaccess.com`**.
+   - Use this exact value in Step 3.2 (Google OAuth callback) and in Phase 4 (`CF_ACCESS_TEAM_DOMAIN`).
 
-1. Open **Cloudflare Zero Trust Dashboard** -> **Networks** -> **Tunnels**.
-2. Click your existing Synology tunnel -> **Configure** -> **Public Hostnames** -> **Add a public hostname**.
-3. Set:
-   - **Subdomain:** `battery` (or your chosen name)
-   - **Domain:** `<yourdomain.com>`
-   - **Service Type:** `HTTP`
-   - **URL:** `battery-oracle:8088` (shared Docker network) **or** `<NAS-LAN-IP>:8088` (host network)
-4. Click **Save hostname**.
+*(Since you already added the tunnel hostname `batteryoracle.hatala.online`, skip creating the tunnel hostname. If you ever need to check it, open **Cloudflare One** -> **Networks** -> **Tunnels** -> select your Synology tunnel -> **Configure** -> **Public Hostnames**.)*
 
-### 3.3 Create a Self-Hosted Access Application
+### 3.2 Configure Google Login (Google Cloud Console + Cloudflare One)
 
-1. Open **Cloudflare Zero Trust Dashboard** -> **Access** -> **Applications** -> **Add an application** -> **Self-hosted**.
-2. Configure:
+#### A. Create an OAuth 2.0 Web Client in Google Cloud Console
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select (or create) a project (e.g., `cloudflare-access-auth`).
+2. In the left menu, open **Google Auth Platform** (previously under *APIs & Services -> OAuth consent screen*).
+3. If prompted to configure the consent screen / branding:
+   - **Branding:** App name (e.g., `BatteryOracle Access`), your support email, and your developer contact email -> **Save**.
+   - **Audience:** Select **External** -> keep publishing status as **Testing** (recommended for personal use) -> under **Test users**, click **+ Add users** and add every Google/Gmail address you want to allow.
+     *(Keeping it in **Testing** mode means Google itself blocks unlisted accounts before Cloudflare even checks them, and avoids Google app verification.)*
+4. In the left menu of **Google Auth Platform**, go to **Clients** -> **+ Create client**:
+   - **Application type:** `Web application`
+   - **Name:** `Cloudflare Access - BatteryOracle`
+   - **Authorized JavaScript origins:** click **+ Add URI** and enter:
+     ```text
+     https://<your-team-name>.cloudflareaccess.com
+     ```
+   - **Authorized redirect URIs:** click **+ Add URI** and enter (exact path, no trailing slash):
+     ```text
+     https://<your-team-name>.cloudflareaccess.com/cdn-cgi/access/callback
+     ```
+5. Click **Create**, then copy both:
+   - **Client ID** (`...apps.googleusercontent.com`)
+   - **Client secret**
+
+*(Extra Google-side hardening: make sure **2-Step Verification** is turned on in your Google Account -> Security, so Google itself requires 2FA before issuing the OAuth assertion.)*
+
+#### B. Add Google as an Identity Provider in Cloudflare One
+
+1. In **Cloudflare One** (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`), look at the left sidebar and open:
+   **Integrations** -> **Identity providers**
+2. Click **Add new identity provider**.
+3. Select **Google** (use **Google**, not *Google Workspace*, if you use a personal `@gmail.com` account).
+4. Paste your Google **Client ID** and **Client secret**.
+5. Click **Save**.
+6. On the Identity providers list, click **Test** next to **Google** to verify the OAuth handshake works and returns your email address.
+
+### 3.3 Enable Independent MFA with Google Authenticator (TOTP)
+
+Cloudflare One supports **Independent MFA** (TOTP authenticator apps such as **Google Authenticator**, Authy, or 1Password) even on the Free plan, independent of Google's own login flow.
+
+1. In **Cloudflare One**, open the left sidebar:
+   **Access controls** -> **Access settings**
+2. Scroll to **Allow multi-factor authentication (MFA)**.
+3. Enable **Authenticator application** (this handles TOTP 6-digit codes in Google Authenticator).
+4. Set your preferred **Authentication duration** (how long a verified MFA check stays valid before asking for a 6-digit code again, e.g., `24 hours` or `7 days`).
+5. **Important for your other `hatala.online` services:** Do **not** turn on org-wide global MFA enforcement for all apps here. Leave enforcement to the specific `BatteryOracle` application/policy in Step 3.4 below.
+6. Save changes.
+
+*(The first time you sign into `batteryoracle.hatala.online`, Cloudflare Access will display a QR code to scan into **Google Authenticator** and enroll your device.)*
+
+### 3.4 Create a Self-Hosted Access Application Strictly for `batteryoracle.hatala.online`
+
+1. In **Cloudflare One**, open the left sidebar:
+   **Access controls** -> **Applications**
+2. Click **Add an application** -> select **Self-hosted**.
+3. **Application configuration** (strictly one subdomain):
    - **Application name:** `BatteryOracle`
-   - **Session duration:** `24 hours` (or `7 days`)
-   - **Application domain:** `battery.<yourdomain.com>`
-3. Add an **Access Policy**:
-   - **Policy name:** `Allowed Users`
+   - **Session Duration:** `24 hours` (or `7 days`)
+   - **Public hostname:**
+     - **Subdomain:** `batteryoracle` *(exact subdomain, do NOT leave empty and do NOT use `*`)*
+     - **Domain:** `hatala.online`
+     - **Path:** leave blank (protects the entire app, including `/api/v1/*`)
+4. **Identity providers / Login methods** (on the Application setup, **Authentication** section):
+   - Uncheck **Accept all available identity providers**.
+   - Select **only `Google`** (so no one sees One-Time PIN or other login methods for this app).
+5. **Add an Access Policy** (only allowed emails + required MFA):
+   - **Policy name:** `BatteryOracle Allowed Users`
    - **Action:** `Allow`
-   - **Include rule:** `Emails` -> enter your admin email (and any additional allowed user emails).
-4. Keep `CF_Authorization` cookie defaults (`HTTP Only` enabled, `SameSite=Lax`) so SPA `fetch(..., { credentials: 'same-origin' })` and SSE streams work seamlessly.
-5. Copy these two values for Phase 4:
-   - **Application Audience (AUD) Tag** (from the Access application overview/settings) -> `CF_ACCESS_AUD`
-   - **Team Domain** (`<your-team>.cloudflareaccess.com`, under Zero Trust **Settings** -> **Custom Pages**) -> `CF_ACCESS_TEAM_DOMAIN`
+   - **Session duration:** `Same as application session timeout`
+   - **Include** -> selector: **Emails** -> enter your exact allowed email(s) (e.g., your Gmail address).
+   - **Require** (MFA for this app only): require **Authenticator application** / enable MFA requirement for this policy/app (under the policy's MFA / Authentication Method setting or the application's **Additional settings** -> **Require multi-factor authentication** depending on your UI panel).
+6. Keep `CF_Authorization` cookie defaults (**HTTP Only** enabled, **SameSite = Lax**) so SPA `fetch(..., { credentials: 'same-origin' })` and SSE streams work seamlessly.
+7. Click **Save** / **Add application**.
+
+### 3.5 Copy Your Application Audience (AUD) Tag
+
+1. In **Cloudflare One**, go to **Access controls** -> **Applications**.
+2. Click **`BatteryOracle`** -> **Edit** (or the `...` menu -> **Configure**).
+3. Open **Additional settings** (or **Overview** -> **Basic Information**, depending on layout).
+4. Copy the **Application Audience (AUD) Tag** (a long hex string) -> this is `CF_ACCESS_AUD`.
 
 ---
 
-## Phase 4: Enable Auth on NAS & Run Security Smoke Tests
+## Phase 4: Enable Cryptographic Verification on Synology & Smoke Test
+
+### How Synology Double-Verifies Allowed Accounts
+
+Even after Cloudflare Access blocks unauthorized visitors at the edge, BatteryOracle on your Synology NAS **independently verifies every request** arriving via Cloudflare (`Cf-Ray` / `Cf-Connecting-IP` / `Cf-Access-Jwt-Assertion` or `Host: batteryoracle.hatala.online`):
+
+1. Validates the **RS256 signature** of the `Cf-Access-Jwt-Assertion` header / `CF_Authorization` cookie against Cloudflare's public JWKS (`https://<your-team-name>.cloudflareaccess.com/cdn-cgi/access/certs`).
+2. Checks `iss` matches `https://<your-team-name>.cloudflareaccess.com`, `aud` matches `CF_ACCESS_AUD`, and `exp` is unexpired.
+3. Checks the verified `email` claim is explicitly inside **`CF_ACCESS_ALLOWED_EMAILS`** (returns `403 Forbidden` otherwise).
+4. Grants **Admin** privileges (Settings, LLM API keys, ADB) only to emails in **`CF_ACCESS_ADMIN_EMAILS`**; any other allowed email gets `user` role (`403` on `/api/v1/settings*` and `/api/v1/adb/*`).
 
 ### 4.1 Update `/volume1/docker/battery-oracle/.env`
 
 ```env
 CF_ACCESS_ENABLED=true
-CF_ACCESS_TEAM_DOMAIN=<your-team>.cloudflareaccess.com
+CF_ACCESS_TEAM_DOMAIN=<your-team-name>.cloudflareaccess.com
 CF_ACCESS_AUD=<your-application-audience-tag>
-CF_ACCESS_ADMIN_EMAILS=<your-admin-email@example.com>
-CF_ACCESS_ALLOWED_EMAILS=<your-admin-email@example.com>
-CF_ACCESS_PUBLIC_HOSTS=battery.<yourdomain.com>
+CF_ACCESS_ADMIN_EMAILS=<your-google-email@gmail.com>
+CF_ACCESS_ALLOWED_EMAILS=<your-google-email@gmail.com>
+CF_ACCESS_PUBLIC_HOSTS=batteryoracle.hatala.online
 CF_ACCESS_BYPASS_LAN=true
 CF_ACCESS_BYPASS_CIDRS=192.168.2.0/24
 ```
 
-*(To add a non-admin user later, include their email in both the Cloudflare Access Policy and `CF_ACCESS_ALLOWED_EMAILS`, leaving them **out** of `CF_ACCESS_ADMIN_EMAILS`.)*
+*(To allow a second Google account later: (1) add it to Google Auth Platform -> **Audience -> Test users**, (2) add it to the Cloudflare Access Policy -> **Include -> Emails**, and (3) add it comma-separated to `CF_ACCESS_ALLOWED_EMAILS`. Leave it out of `CF_ACCESS_ADMIN_EMAILS` for non-admin access.)*
 
-### 4.2 Recreate the Container
-
-In **Container Manager** -> **Project** -> `battery-oracle` -> **Action** -> **Build** (or **Restart** after editing `.env` / `compose.yaml`), or via SSH:
+### 4.2 Recreate the Container on Synology
 
 ```bash
 cd /volume1/docker/battery-oracle && docker compose up -d
@@ -238,24 +305,27 @@ cd /volume1/docker/battery-oracle && docker compose up -d
 
 1. **Healthcheck stays open:**
    ```bash
-   curl -i http://<NAS-LAN-IP>:8088/api/v1/health
+   curl -i http://192.168.2.20:8088/api/v1/health
    # Expected: HTTP/1.1 200 OK {"status":"ok","version":"2.0.63"}
    ```
 2. **Direct LAN bypass works:**
-   Open `http://<NAS-LAN-IP>:8088` from a LAN browser -> loads directly with a **`LAN`** badge in the header.
+   Open `http://192.168.2.20:8088` from a LAN browser -> loads directly with a **`LAN`** badge in the header.
 3. **Fail-closed spoof tests (critical):**
    ```bash
    # Simulates cloudflared arriving from NAS IP with Cloudflare header, no JWT
-   curl -i -H "Cf-Ray: spoof-test" http://<NAS-LAN-IP>:8088/api/v1/reports
+   curl -i -H "Cf-Ray: spoof-test" http://192.168.2.20:8088/api/v1/reports
    # Expected: HTTP/1.1 401 Unauthorized
 
    # Simulates request targeting the public hostname without JWT
-   curl -i -H "Host: battery.<yourdomain.com>" http://<NAS-LAN-IP>:8088/api/v1/reports
+   curl -i -H "Host: batteryoracle.hatala.online" http://192.168.2.20:8088/api/v1/reports
    # Expected: HTTP/1.1 401 Unauthorized
    ```
-4. **Public internet gate:**
-   Open `https://battery.<yourdomain.com>` in an incognito window -> redirected to Cloudflare Access login screen.
-5. **Verified identity & Sign Out:**
-   Sign in with your admin email -> header displays your email, **`Admin`** badge, and working Sign Out button (`/cdn-cgi/access/logout`).
-6. **Non-admin RBAC (optional):**
-   Sign in with a non-admin email -> reports load, **LLM & Prompts** button is hidden, and `GET /api/v1/settings` + `GET /api/v1/adb/status` return `403 Forbidden`.
+4. **Public internet gate (Google + Google Authenticator):**
+   - Open `https://batteryoracle.hatala.online` in an incognito window.
+   - Confirm you see **only** the **Google** login button (no One-Time PIN or other options).
+   - Sign in with your allowed Gmail -> scan the QR code into **Google Authenticator** (first login) -> enter the 6-digit code.
+   - Confirm the BatteryOracle header shows your Gmail address, **`Admin`** badge, and a working Sign Out button (`/cdn-cgi/access/logout`).
+5. **Confirm other `hatala.online` services are unaffected:**
+   Open one of your other subdomains on `hatala.online` in incognito -> confirm its login/auth behavior did not change.
+6. **Unauthorized Google account check (optional):**
+   Try logging in with a different Gmail account -> blocked by Google ("Access blocked") and/or Cloudflare Access ("You don't have permission").
