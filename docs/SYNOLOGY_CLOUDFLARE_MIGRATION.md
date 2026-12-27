@@ -163,97 +163,57 @@ Copy [docker-compose.synology.yml](../docker-compose.synology.yml) into `/volume
 
 ---
 
-## Phase 3: Configure Cloudflare One (One-Time PIN / Optional Google Login + Google Authenticator MFA for `batteryoracle.hatala.online`)
+## Phase 3: Configure Cloudflare One (One-Time PIN + Google Authenticator MFA, Optional Google Login)
 
 > **Important - Does this affect my other `hatala.online` services?**
-> No. Every Access rule in Step 3.4 is scoped **strictly** to `batteryoracle.hatala.online` (subdomain `batteryoracle` + domain `hatala.online`). Do **not** use `*.hatala.online`, do **not** use the apex `hatala.online`, and do **not** enable organization-wide global MFA enforcement in Step 3.3. All your other subdomains on `hatala.online` remain completely unchanged.
+> No. Every Access rule in Step 3.4 is scoped **strictly** to `batteryoracle.hatala.online` (subdomain `batteryoracle` + domain `hatala.online`). Do **not** use `*.hatala.online`, do **not** use the apex `hatala.online`, and do **not** turn on org-wide global MFA enforcement for other applications. All your other subdomains on `hatala.online` remain completely unchanged.
 
 ### 3.1 What Is a Cloudflare "Team Name" / "Team Domain" & How to Find It
 
-Your Cloudflare One dashboard URL:
-`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`
+Your Cloudflare One dashboard URL looks like:
+`https://dash.cloudflare.com/<account-id>/one/overview/get-started`
 
-- **`7279fe23ef182815facfdfeb5e0ab114` is your Cloudflare Account ID** (NOT your team name).
-- Your **Team Name** is the human-readable identifier you chose when activating Cloudflare One / Zero Trust (you can have one free org per account). Together with `.cloudflareaccess.com`, it forms your **Team Domain**: `hatala.cloudflareaccess.com`.
+- The 32-character hex segment (`<account-id>`) is your **Cloudflare Account ID** (NOT your team name).
+- Your **Team Name** is the human-readable identifier you chose when activating Cloudflare One / Zero Trust. Together with `.cloudflareaccess.com`, it forms your **Team Domain**: `<your-team>.cloudflareaccess.com` (for example, `hatala.cloudflareaccess.com`).
 
-How to find it in the **Cloudflare One** UI:
-1. Open Cloudflare One (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`).
-2. In the left sidebar, click **Settings** (directly below **Integrations**).
-3. On the **Settings** page, look at the **Team domain** card at the top (under **Full domain**):
-   - Team name: **`hatala`**
-   - Full domain (`CF_ACCESS_TEAM_DOMAIN`): **`hatala.cloudflareaccess.com`**
+Where to see it in the current **Cloudflare One** UI (either place works):
+- **Zero Trust -> Access controls -> Access settings** -> top card **Manage your App Launcher** (prints `https://<your-team>.cloudflareaccess.com`), **or**
+- Left sidebar -> **Settings** -> **Team name and domain** (or **Custom Pages**).
 
-*(Since you already added the tunnel hostname `batteryoracle.hatala.online`, skip creating it. To view tunnels later, use **Networking** in the left sidebar.)*
+*(Since you already added the tunnel hostname `batteryoracle.hatala.online`, skip creating it. To inspect tunnels later, open **Networking** / **Networks -> Tunnels** in the left sidebar.)*
 
-### 3.2 Configure Login Methods (One-Time PIN and/or Optional Google)
+### 3.2 Enable Independent MFA (Google Authenticator / TOTP)
 
-You can use **Cloudflare One-Time PIN** (simplest, built-in), **Google** (optional OAuth), or **both**.
+Cloudflare One supports **Independent MFA** (TOTP authenticator apps such as **Google Authenticator**, Authy, or 1Password) on the Free plan, independent of your login provider.
 
-#### Option A (Built-in, Simplest): Cloudflare One-Time PIN
-
-No Google Cloud project is required. Cloudflare sends a temporary 6-digit login code to any email address allowed by your Access Policy in Step 3.4.
-
-1. In **Cloudflare One** (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`), open the left sidebar:
-   **Integrations** -> **Identity providers**
-2. Confirm **One-time PIN** is listed and enabled (if not, click **Add new identity provider** -> **One-time PIN** -> **Save**).
-
-#### Option B (Optional): Google Login (Google Cloud Console + Cloudflare One)
-
-Skip this section if you only want **One-Time PIN**. Complete it if you want a **Sign in with Google** button (alone or alongside One-Time PIN).
-
-##### 1. Create an OAuth 2.0 Web Client in Google Cloud Console
-
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and select (or create) a project (e.g., `cloudflare-access-auth`).
-2. In the left menu, open **Google Auth Platform** (previously under *APIs & Services -> OAuth consent screen*).
-3. If prompted to configure the consent screen / branding:
-   - **Branding:** App name (e.g., `BatteryOracle Access`), your support email, and your developer contact email -> **Save**.
-   - **Audience:** Select **External** -> keep publishing status as **Testing** (recommended for personal use) -> under **Test users**, click **+ Add users** and add every Google/Gmail address you want to allow.
-     *(Keeping it in **Testing** mode means Google itself blocks unlisted accounts before Cloudflare even checks them, and avoids Google app verification.)*
-4. In the left menu of **Google Auth Platform**, go to **Clients** -> **+ Create client**:
-   - **Application type:** `Web application`
-   - **Name:** `Cloudflare Access - BatteryOracle`
-   - **Authorized JavaScript origins:** click **+ Add URI** and enter:
-     ```text
-     https://hatala.cloudflareaccess.com
-     ```
-   - **Authorized redirect URIs:** click **+ Add URI** and enter (exact path, no trailing slash):
-     ```text
-     https://hatala.cloudflareaccess.com/cdn-cgi/access/callback
-     ```
-5. Click **Create**, then copy both:
-   - **Client ID** (`...apps.googleusercontent.com`)
-   - **Client secret**
-
-*(Extra Google-side hardening: make sure **2-Step Verification** is turned on in your Google Account -> Security, so Google itself requires 2FA before issuing the OAuth assertion.)*
-
-##### 2. Add Google as an Identity Provider in Cloudflare One
-
-1. In **Cloudflare One** (`https://dash.cloudflare.com/7279fe23ef182815facfdfeb5e0ab114/one/overview/get-started`), open the left sidebar:
-   **Integrations** -> **Identity providers**
-2. Click **Add new identity provider**.
-3. Select **Google** (use **Google**, not *Google Workspace*, if you use a personal `@gmail.com` account).
-4. Paste your Google **Client ID** and **Client secret**.
-5. Click **Save**.
-6. On the Identity providers list, click **Test** next to **Google** to verify the OAuth handshake works and returns your email address.
-
-### 3.3 Enable Independent MFA with Google Authenticator (TOTP)
-
-Cloudflare One supports **Independent MFA** (TOTP authenticator apps such as **Google Authenticator**, Authy, or 1Password) even on the Free plan, independent of Google's own login flow.
-
-1. In **Cloudflare One**, open the left sidebar:
-   **Access controls** -> **Access settings**
+1. In **Cloudflare One** (`https://dash.cloudflare.com/<account-id>/one/overview/get-started`), open the left sidebar:
+   **Zero Trust -> Access controls -> Access settings**
 2. Scroll to **Allow multi-factor authentication (MFA)**.
-3. Enable **Authenticator application** (this handles TOTP 6-digit codes in Google Authenticator).
-4. Set your preferred **Authentication duration** (how long a verified MFA check stays valid before asking for a 6-digit code again, e.g., `24 hours` or `7 days`).
-5. **Important for your other `hatala.online` services:** Do **not** turn on org-wide global MFA enforcement for all apps here. Leave enforcement to the specific `BatteryOracle` application/policy in Step 3.4 below.
-6. Save changes.
+3. Under **MFA methods**, toggle **Authenticator application** to **On**.
+   *(Notice the helper note right there: "Your users must enroll allowed MFA devices using the Account page on the App Launcher." Step 3.3 below enables that page.)*
+4. Set your preferred **Authentication duration** (e.g., `24 hours`).
+5. **Do not** force org-wide MFA globally if other `hatala.online` apps should stay unaffected; enforce MFA strictly on the `BatteryOracle` policy in Step 3.4.
+6. Click **Save**.
 
-*(The first time you sign into `batteryoracle.hatala.online`, Cloudflare Access will display a QR code to scan into **Google Authenticator** and enroll your device.)*
+### 3.3 Enable the App Launcher (Critical - Prevents `#/NoAuth` Lockout)
+
+If you skip this step, enrolling Google Authenticator redirects to `https://<your-team>.cloudflareaccess.com/#/NoAuth` with:
+*"Please contact your administrator to enable the Access App Launcher application for your organization."*
+
+1. Still on **Zero Trust -> Access controls -> Access settings**, click the blue **`Manage`** button on the **Manage your App Launcher** card.
+2. Create a **separate** Allow policy specifically for the App Launcher:
+   - **Policy name:** `App Launcher Users`
+   - **Action:** `Allow`
+   - **Include -> Emails:** enter your allowed email address(es).
+   - **Authentication / MFA:** leave **off / not required**!
+   > **Warning:** Do **NOT** reuse your MFA-enforced `BatteryOracle Allowed Users` policy on the App Launcher. Doing so creates a chicken-and-egg lockout (requiring an enrolled Authenticator app just to open the page where you enroll or replace your Authenticator app).
+3. Keep **One-time PIN** enabled under login methods (you can add Google later without removing One-time PIN).
+4. Click **Save**.
 
 ### 3.4 Create a Self-Hosted Access Application Strictly for `batteryoracle.hatala.online`
 
 1. In **Cloudflare One**, open the left sidebar:
-   **Access controls** -> **Applications**
+   **Zero Trust -> Access controls -> Applications**
 2. Click **Add an application** -> select **Self-hosted**.
 3. **Application configuration** (strictly one subdomain):
    - **Application name:** `BatteryOracle`
@@ -262,24 +222,50 @@ Cloudflare One supports **Independent MFA** (TOTP authenticator apps such as **G
      - **Subdomain:** `batteryoracle` *(exact subdomain, do NOT leave empty and do NOT use `*`)*
      - **Domain:** `hatala.online`
      - **Path:** leave blank (protects the entire app, including `/api/v1/*`)
-4. **Identity providers / Login methods** (on the Application setup, **Authentication** section):
-   - Uncheck **Accept all available identity providers**.
-   - Select **One-time PIN** and/or **Google** (only the method(s) you want shown on the `batteryoracle.hatala.online` login screen).
-5. **Add an Access Policy** (only allowed emails + required MFA):
+4. **Identity providers / Login methods** (under **Authentication**):
+   - Confirm **One-time PIN** is enabled (if you later add Google in Step 3.6, uncheck *Accept all available identity providers* and check **One-time PIN** and/or **Google** explicitly).
+5. **Create a dedicated Access Policy** (only allowed emails + required MFA):
    - **Policy name:** `BatteryOracle Allowed Users`
    - **Action:** `Allow`
    - **Session duration:** `Same as application session timeout`
-   - **Include** -> selector: **Emails** -> enter your exact allowed email(s) (e.g., your Gmail address).
-   - **Require** (MFA for this app only): require **Authenticator application** / enable MFA requirement for this policy/app (under the policy's MFA / Authentication Method setting or the application's **Additional settings** -> **Require multi-factor authentication** depending on your UI panel).
+   - **Include -> Emails:** enter your exact allowed email(s).
+   - **Authentication -> Multi-factor authentication (MFA):** select **Customize MFA settings**, set **MFA method:** `Authenticator application`, and **Duration:** `24 hours`.
 6. Keep `CF_Authorization` cookie defaults (**HTTP Only** enabled, **SameSite = Lax**) so SPA `fetch(..., { credentials: 'same-origin' })` and SSE streams work seamlessly.
 7. Click **Save** / **Add application**.
+8. **Copy your Application Audience (AUD) Tag:** open **Access controls -> Applications -> `BatteryOracle` -> Edit -> Additional settings** (or **Overview -> Basic Information**) and copy the hex **Application Audience (AUD) Tag** (`CF_ACCESS_AUD`).
 
-### 3.5 Copy Your Application Audience (AUD) Tag
+### 3.5 Enroll Google Authenticator & Verify Login
 
-1. In **Cloudflare One**, go to **Access controls** -> **Applications**.
-2. Click **`BatteryOracle`** -> **Edit** (or the `...` menu -> **Configure**).
-3. Open **Additional settings** (or **Overview** -> **Basic Information**, depending on layout).
-4. Copy the **Application Audience (AUD) Tag** (a long hex string) -> this is `CF_ACCESS_AUD`.
+1. Open `https://<your-team>.cloudflareaccess.com` (e.g., `https://hatala.cloudflareaccess.com`) in your browser.
+2. Sign in with **One-time PIN** (6-digit code sent to your email).
+3. Open the **Account** page -> **Add MFA device** / **Authenticator application** -> scan the QR code in **Google Authenticator** and verify the 6-digit code.
+4. Open `https://batteryoracle.hatala.online` in an incognito window:
+   - Sign in with **One-time PIN** -> enter your **Google Authenticator** 6-digit code -> confirm you land in BatteryOracle.
+
+### 3.6 (Optional) Add Google Login (OAuth 2.0)
+
+Leave this skipped while using **One-time PIN + Authenticator application**. Follow it later if you want a **Sign in with Google** button alongside or replacing One-time PIN.
+
+#### A. Create an OAuth 2.0 Web Client in Google Cloud Console
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and select or create a project (e.g., `cloudflare-access-auth`).
+2. Open **Google Auth Platform** (previously under *APIs & Services -> OAuth consent screen*):
+   - **Branding:** App name (e.g., `BatteryOracle Access`), support email, developer contact email -> **Save**.
+   - **Audience:** Select **External** -> keep status as **Testing** -> under **Test users**, add every allowed Google/Gmail address.
+3. Go to **Clients -> + Create client**:
+   - **Application type:** `Web application`
+   - **Name:** `Cloudflare Access - BatteryOracle`
+   - **Authorized JavaScript origins:** `https://<your-team>.cloudflareaccess.com`
+   - **Authorized redirect URIs:** `https://<your-team>.cloudflareaccess.com/cdn-cgi/access/callback` (exact path, no trailing slash)
+4. Click **Create** and copy the **Client ID** and **Client secret**.
+
+*(Also keep **2-Step Verification** enabled on your Google Account itself.)*
+
+#### B. Add Google as an Identity Provider in Cloudflare One
+
+1. In **Cloudflare One**, open **Integrations -> Identity providers -> Add new identity provider -> Google** (choose **Google**, not *Google Workspace*, for personal `@gmail.com` accounts).
+2. Paste your **Client ID** and **Client secret** -> **Save** -> click **Test** to verify the handshake.
+3. On **Access controls -> Applications -> `BatteryOracle` -> Edit -> Authentication**, select **Google** alongside or instead of **One-time PIN**.
 
 ---
 
