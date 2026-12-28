@@ -573,6 +573,12 @@ class AdbConnectRequest(BaseModel):
     device_key: Optional[str] = None
 
 
+class AdbDiscoverRequest(BaseModel):
+    timeout: float = 2.5
+    auto_connect: bool = True
+    device_key: Optional[str] = None
+
+
 class AdbDisconnectRequest(BaseModel):
     host_port: Optional[str] = None
 

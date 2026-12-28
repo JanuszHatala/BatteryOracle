@@ -11,3 +11,4 @@ tenacity>=8.2.0
 ddgs>=7.0.0
 pytest>=8.0.0
 PyJWT[crypto]>=2.9.0
+zeroconf>=0.132.0

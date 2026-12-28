@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.64 - 2026-12-28
+
+### Improvements & Fixes
+- **Zero-Touch LAN mDNS Wireless ADB Auto-Discovery ([adb_service.py](adb_service.py), [api_server.py](api_server.py), [schemas.py](schemas.py), [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx), [docker-compose.synology.yml](docker-compose.synology.yml)):**
+  - Added pure-Python `zeroconf` mDNS discovery for Android `_adb-tls-connect._tcp` and `_adb-tls-pairing._tcp` services (merged with native `adb mdns services` when available) so Wireless ADB survives DHCP IP changes and randomized Android debugging ports.
+  - Updated startup auto-reconnect and the background ADB monitor to discover and reconnect over LAN mDNS automatically (respecting manual Disconnect and cooldown-throttled to avoid log noise).
+  - Added `POST /api/v1/adb/discover` and a **Scan LAN** button in the Live & Wireless ADB panel that auto-connects or pre-fills discovered connect/pairing endpoints.
+  - Updated `docker-compose.synology.yml` to use `network_mode: host` so Synology NAS deployments receive LAN mDNS broadcasts directly while continuing to serve port `8088` on the NAS LAN IP.
+
 ## Version 2.0.63 - 2026-12-23
 
 ### Performance & Infrastructure

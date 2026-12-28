@@ -624,4 +624,98 @@ def test_validate_adb_command_blocks_gms_force_stop():
         adb_service.validate_shell_command("am force-stop com.google.android.gms", mode="execute")
 
 
+def test_mdns_discover_and_connect_and_auto_reconnect(isolated_env, monkeypatch):
+    import types
+    from fastapi.testclient import TestClient
+    import api_server
+
+    calls = []
+    monkeypatch.setattr(adb_service, "_find_adb_binary", lambda: "/usr/bin/adb")
+
+    def fake_raw(args, timeout=15):
+        calls.append(args)
+        if args == ["version"]:
+            return types.SimpleNamespace(returncode=0, stdout="Android Debug Bridge version 1.0.41\n", stderr="")
+        if args == ["devices", "-l"]:
+            return types.SimpleNamespace(returncode=0, stdout="List of devices attached\n", stderr="")
+        if args[:1] == ["connect"]:
+            return types.SimpleNamespace(returncode=0, stdout=f"connected to {args[1]}\n", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb_service, "_run_adb_raw", fake_raw)
+    monkeypatch.setattr(
+        adb_service,
+        "discover_mdns_adb_services",
+        lambda timeout=2.0: {
+            "available": True,
+            "connect_services": [
+                {
+                    "endpoint": "192.168.2.118:45969",
+                    "ip": "192.168.2.118",
+                    "port": 45969,
+                    "service_name": "adb-demo._adb-tls-connect._tcp.local.",
+                    "service_type": "_adb-tls-connect._tcp.local.",
+                    "device_name": "Pixel 10 Pro",
+                    "serial": "DEMO123",
+                    "source": "zeroconf",
+                }
+            ],
+            "pairing_services": [],
+            "error": None,
+        },
+    )
+    adb_service.clear_adb_logs()
+
+    # 1. discover_and_connect persists endpoint & marks reconnect enabled
+    res = adb_service.discover_and_connect(timeout=1.5, device_key="Google Blazer", auto_connect=True)
+    assert res["success"] is True
+    assert res["connected_endpoints"] == ["192.168.2.118:45969"]
+    assert db.get_setting("adb_last_endpoint") == "192.168.2.118:45969"
+    assert db.get_setting("adb_should_reconnect") == "1"
+    assert ["connect", "192.168.2.118:45969"] in calls
+
+    # 2. auto_reconnect_last_device prefers mDNS over stale adb_last_endpoint and updates saved endpoint
+    db.set_setting("adb_last_endpoint", "192.168.2.100:41295")
+    db.set_setting("adb_should_reconnect", "1")
+    calls.clear()
+    res_auto = adb_service.auto_reconnect_last_device()
+    assert res_auto is not None and res_auto["success"] is True
+    assert res_auto["via"] == "mdns"
+    assert res_auto["endpoint"] == "192.168.2.118:45969"
+    assert db.get_setting("adb_last_endpoint") == "192.168.2.118:45969"
+    assert ["connect", "192.168.2.118:45969"] in calls
+
+    # 3. Falls back to saved adb_last_endpoint when mDNS finds nothing
+    db.set_setting("adb_last_endpoint", "192.168.2.100:41295")
+    monkeypatch.setattr(
+        adb_service,
+        "discover_mdns_adb_services",
+        lambda timeout=2.0: {"available": True, "connect_services": [], "pairing_services": [], "error": None},
+    )
+    calls.clear()
+    res_fb = adb_service.auto_reconnect_last_device()
+    assert res_fb is not None and res_fb["success"] is True
+    assert res_fb["via"] == "last_endpoint"
+    assert res_fb["endpoint"] == "192.168.2.100:41295"
+
+    # 4. API endpoint POST /api/v1/adb/discover works cleanly
+    client = TestClient(api_server.app)
+    api_res = client.post("/api/v1/adb/discover", json={"timeout": 1.0, "auto_connect": False})
+    assert api_res.status_code == 200
+    body = api_res.json()
+    assert body["success"] is False
+    assert body["connect_services"] == []
+
+    # 5. Parse helper handles native `adb mdns services` output
+    sample = (
+        "List of discovered mdns services\n"
+        "adb-63160DLCH000RZ-qkHt8n\t_adb-tls-connect._tcp\t192.168.2.118:45969\n"
+        "adb-63160DLCH000RZ-pair\t_adb-tls-pairing._tcp\t192.168.2.118:37111\n"
+    )
+    c_list, p_list = adb_service._parse_adb_mdns_services_output(sample)
+    assert len(c_list) == 1 and c_list[0]["endpoint"] == "192.168.2.118:45969"
+    assert len(p_list) == 1 and p_list[0]["endpoint"] == "192.168.2.118:37111"
+    adb_service.clear_adb_logs()
+
+
 
