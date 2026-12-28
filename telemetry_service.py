@@ -690,19 +690,38 @@ def _format_forensics_for_llm(
             (dhd_delta.get("delta_total") or 0) >= 50
             and (dhd_delta.get("delta_unicast_pct") or 0.0) >= 80.0
         ):
+            mcast_pct = float((rollup_summary or {}).get("wifi_multicast_pct") or 0.0)
             bcast_cum = wlan_rx.get("broadcast_multicast_pct")
-            cum_note = (
-                f" (since-boot broadcast/multicast share is only {bcast_cum}%)"
-                if bcast_cum is not None and float(bcast_cum) < 15.0
-                else ""
+            has_active_bcast_storm = (
+                mcast_pct >= 50.0
+                and bcast_cum is not None
+                and float(bcast_cum) >= 70.0
+                and (win_wifi_rate is None or float(win_wifi_rate) >= 200.0)
             )
-            out.append(
-                f"  ⚠️ PRIMARY RECENT WAKE DRIVER IS UNICAST (NOT broadcast/multicast): recent wakes were "
-                f"{dhd_delta.get('delta_unicast_pct', 0.0)}% unicast (+{dhd_delta.get('delta_unicast', 0):,} vs only "
-                f"+{dhd_delta.get('delta_broadcast', 0):,} broadcast, +{dhd_delta.get('delta_multicast', 0):,} multicast){cum_note}. "
-                "Do NOT blame LAN/IoT broadcast or multicast noise (even if router notes mention smart plugs) as the primary cause for this window; "
-                "prioritize the decoded top unicast wake source(s) above."
-            )
+            if has_active_bcast_storm:
+                out.append(
+                    f"  (NOTE - CAPTURE-TIME UNICAST DELTA vs. SUSTAINED BROADCAST/MULTICAST STORM: The recent kernel driver log delta "
+                    f"(+{dhd_delta.get('delta_total', 0):,} wakes, {dhd_delta.get('delta_unicast_pct', 0.0)}% unicast) reflects only the "
+                    f"most recent pre-capture window (e.g. an active Wireless ADB or unicast session right before capture), whereas Wi-Fi "
+                    f"multicast lock was held {mcast_pct:.1f}% of this window and since-boot RX wakes are {float(bcast_cum):.1f}% "
+                    f"broadcast/multicast ({wlan_rx.get('rx_broadcast', 0):,} broadcast, {wlan_rx.get('rx_multicast', 0):,} multicast). "
+                    "Do NOT let this recent capture-time unicast sample overshadow the sustained multicast-lock/broadcast storm as the "
+                    "primary standby driver; treat the active multicast lock + broadcast flood as primary and the decoded unicast source "
+                    "as a secondary or capture-time factor.)"
+                )
+            else:
+                cum_note = (
+                    f" (since-boot broadcast/multicast share is only {bcast_cum}%)"
+                    if bcast_cum is not None and float(bcast_cum) < 15.0
+                    else ""
+                )
+                out.append(
+                    f"  ⚠️ PRIMARY RECENT WAKE DRIVER IS UNICAST (NOT broadcast/multicast): recent wakes were "
+                    f"{dhd_delta.get('delta_unicast_pct', 0.0)}% unicast (+{dhd_delta.get('delta_unicast', 0):,} vs only "
+                    f"+{dhd_delta.get('delta_broadcast', 0):,} broadcast, +{dhd_delta.get('delta_multicast', 0):,} multicast){cum_note}. "
+                    "Do NOT blame LAN/IoT broadcast or multicast noise (even if router notes mention smart plugs) as the primary cause for this window; "
+                    "prioritize the decoded top unicast wake source(s) above."
+                )
     if (wlan_rx.get("total_rx_data_wake") or 0) > 0:
         out.append(
             f"• WLAN RX Wake Breakdown (since-boot cumulative, dumpsys wifi): {wlan_rx['total_rx_data_wake']:,} total "

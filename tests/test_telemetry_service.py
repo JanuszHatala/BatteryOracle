@@ -791,6 +791,49 @@ def test_digest_and_single_diagnosis_include_opportunity_ledger_and_companion_sn
     assert "com.estmob.android.sendanywhere" in captured["single_prompt"]
 
 
+def test_forensics_disambiguates_capture_time_unicast_delta_during_active_multicast_storm():
+    rollup_summary = {
+        "wifi_multicast_pct": 100.0,
+        "wifi_wakeups_total": 23134,
+        "wifi_wakeups_per_hr": 2056.4,
+    }
+    structured = {
+        "wifi_multicast_forensics": {
+            "locks_held": [
+                {"package": "com.example.smarthome", "friendly": "Smart Home", "tag": "mdns-lock"}
+            ],
+            "wlan_wake_reasons": {
+                "total_rx_data_wake": 113330,
+                "rx_unicast": 6678,
+                "rx_multicast": 5693,
+                "rx_broadcast": 100959,
+                "broadcast_multicast_pct": 94.1,
+            },
+            "dhd_rx_wake_delta": {
+                "delta_total": 5241,
+                "delta_unicast": 4634,
+                "delta_broadcast": 500,
+                "delta_multicast": 107,
+                "delta_unicast_pct": 88.4,
+                "top_wake_packets": [
+                    {
+                        "proto": "TCP",
+                        "src_ip": "192.168.1.50",
+                        "dst_port": 34433,
+                        "count": 385,
+                        "service_hint": "persistent LAN TCP keepalive",
+                    }
+                ],
+            },
+        }
+    }
+    txt = telemetry_service._format_forensics_for_llm(structured, rollup_summary, {})
+    assert "PRIMARY RECENT WAKE DRIVER IS UNICAST" not in txt
+    assert "CAPTURE-TIME UNICAST DELTA vs. SUSTAINED BROADCAST/MULTICAST STORM" in txt
+    assert "100.0%" in txt
+    assert "94.1%" in txt
+
+
 
 
 

@@ -4,6 +4,10 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.66] - 2026-12-28
+- **Capture-Time Unicast Delta vs. Active Multicast Storm (`telemetry_service.py`, `tests/test_telemetry_service.py`):** Suppress `PRIMARY RECENT WAKE DRIVER IS UNICAST` in `_format_forensics_for_llm` when `wifi_multicast_pct >= 50%`, since-boot `broadcast_multicast_pct >= 70%`, and `wifi_wakeups_per_hr >= 200/hr` (or unset), emitting a `CAPTURE-TIME UNICAST DELTA vs. SUSTAINED BROADCAST/MULTICAST STORM` note instead so recent pre-capture sessions (such as Wireless ADB) do not overshadow an active overnight broadcast/multicast storm.
+- **Standby Regression Framing & Clean App/Action Output (`agent_service.py`, `llm_manager.py`):** Strengthened standby rate calibration (`>= 1.5%/hr` or `>= 1.5x` baseline must not be minimized as `"slight elevation"`), required `save_dossier` Section 1 to report both Full-Timeline and Companion Night rates, disallowed appending raw `(u0aXXX)` UID tokens next to app names, and prohibited filler `"Verify <Router> Wi-Fi Environment"` actions.
+
 ## [2.0.65] - 2026-12-28
 - **Multi-Homed mDNS Fix & Bridge Diagnostic (`adb_service.py`, `tests/test_multi_device_advisor_adb.py`):** Passed `interfaces=InterfaceChoice.All` to `Zeroconf` (with OS-error fallback to default), increased `get_service_info` timeout from `800ms` to `1500ms`, and added `_detect_non_loopback_ipv4s` / `_is_docker_bridge_only_ips` to warn when a container is still running in Docker bridge mode during `Scan LAN`.
 
