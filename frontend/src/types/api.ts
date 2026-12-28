@@ -678,6 +678,26 @@ export interface AdbStatus {
   error?: string | null;
 }
 
+export interface AdbMdnsService {
+  endpoint: string;
+  ip: string;
+  port: number;
+  service_name: string;
+  service_type: string;
+  device_name?: string | null;
+  serial?: string | null;
+  source?: string;
+}
+
+export interface AdbDiscoverResponse {
+  success: boolean;
+  connected_endpoints: string[];
+  connect_services: AdbMdnsService[];
+  pairing_services: AdbMdnsService[];
+  status: AdbStatus;
+  error?: string | null;
+}
+
 export interface AuthMeResponse {
   enabled: boolean;
   authenticated: boolean;

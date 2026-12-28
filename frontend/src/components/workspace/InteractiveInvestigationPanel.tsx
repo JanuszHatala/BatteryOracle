@@ -58,7 +58,8 @@ import {
   Archive,
   Play,
   Terminal,
-  Clock
+  Clock,
+  Wifi
 } from 'lucide-react';
 
 type ActivePanel = null | 'models' | 'artifacts' | 'tools' | 'brain' | 'context' | 'experiments' | 'adb';
@@ -388,7 +389,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [adbPairCode, setAdbPairCode] = useState('');
   const [adbConnectPort, setAdbConnectPort] = useState('');
   const [adbBusy, setAdbBusy] = useState(false);
-  const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport' | 'config'>('idle');
+  const [adbAction, setAdbAction] = useState<'idle' | 'refresh' | 'discover' | 'pair' | 'connect' | 'disconnect' | 'test' | 'capture_profile' | 'capture_bugreport' | 'config'>('idle');
   const [adbMessage, setAdbMessage] = useState<string | null>(null);
   const [adbSetupOpen, setAdbSetupOpen] = useState<boolean>(false);
   const adbSetupTouchedRef = useRef<boolean>(false);
@@ -1399,6 +1400,43 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       if (res.status) setAdbStatus(res.status);
     } catch (err: any) {
       setAdbMessage(err?.message || 'Connection failed');
+    } finally {
+      setAdbBusy(false);
+      setAdbAction('idle');
+    }
+  };
+
+  const handleDiscoverAdb = async () => {
+    setAdbBusy(true);
+    setAdbAction('discover');
+    setAdbMessage('Scanning LAN mDNS for Wireless Debugging...');
+    try {
+      const res = await api.discoverAdbDevices({ timeout: 2.5, auto_connect: true, device_key: deviceKey });
+      if (res.status) setAdbStatus(res.status);
+      if (res.connect_services?.length) {
+        const first = res.connect_services[0];
+        updateAdbHostIp(first.ip);
+        setAdbConnectPort(String(first.port));
+      } else if (res.pairing_services?.length) {
+        const firstPair = res.pairing_services[0];
+        updateAdbHostIp(firstPair.ip);
+        setAdbPairPort(String(firstPair.port));
+        adbSetupTouchedRef.current = true;
+        setAdbSetupOpen(true);
+      }
+      if (res.success) {
+        setAdbMessage(null);
+        adbSetupTouchedRef.current = false;
+        setAdbSetupOpen(false);
+      } else if (res.pairing_services?.length) {
+        setAdbMessage(`Found pairing endpoint ${res.pairing_services[0].endpoint} - enter the 6-digit code.`);
+      } else if (res.connect_services?.length) {
+        setAdbMessage(`Found ${res.connect_services[0].endpoint}, but connect failed (check pairing).`);
+      } else {
+        setAdbMessage('No Wireless Debugging devices discovered via mDNS.');
+      }
+    } catch (err: any) {
+      setAdbMessage(`✗ Scan failed: ${err?.message || 'mDNS scan error'}`);
     } finally {
       setAdbBusy(false);
       setAdbAction('idle');
@@ -3510,6 +3548,22 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                       >
                         {adbAction === 'test' && <Loader2 className="w-3 h-3 mr-1 animate-spin" />}
                         {adbAction === 'test' ? 'Testing...' : 'Test Live'}
+                      </Button>
+                    )}
+                    {adbMode !== 'host_bridge' && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleDiscoverAdb}
+                        disabled={adbBusy}
+                        title="Scan LAN via mDNS (_adb-tls-connect._tcp) and auto-connect to Wireless Debugging"
+                      >
+                        {adbAction === 'discover' ? (
+                          <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                        ) : (
+                          <Wifi className="w-3 h-3 mr-1" />
+                        )}
+                        {adbAction === 'discover' ? 'Scanning...' : 'Scan LAN'}
                       </Button>
                     )}
                     <Button

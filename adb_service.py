@@ -22,6 +22,9 @@ import parser
 import telemetry_service
 
 _ADB_ACTIVITY_LOG: deque = deque(maxlen=40)
+_MDNS_AUTO_LOCK = threading.Lock()
+_LAST_MDNS_AUTO_ATTEMPT = 0.0
+_MDNS_AUTO_COOLDOWN_SEC = 25.0
 _ADB_CAPTURE_LOCK = threading.Lock()
 _ADB_CAPTURE_JOB: Dict[str, Any] = {
     "active": False,
@@ -594,6 +597,8 @@ def get_adb_status(ping: bool = False, log_status: bool = False) -> Dict[str, An
         local_online = sum(1 for d in devices if d.get("state") == "device")
 
     online = [d for d in devices if d.get("state") == "device"]
+    if ping:
+        _maybe_trigger_background_mdns_reconnect(mode, len(online))
     if log_status:
         backend_tag = "Host Bridge" if active_backend == "host_bridge" else "Container Local"
         if online:
@@ -704,8 +709,280 @@ def disconnect_device(host_port: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
+def _parse_adb_mdns_services_output(output: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    connect_list: List[Dict[str, Any]] = []
+    pairing_list: List[Dict[str, Any]] = []
+    for raw_line in (output or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.lower().startswith("list of discovered") or line.startswith("*"):
+            continue
+        parts = re.split(r"\s+", line)
+        if len(parts) < 3:
+            continue
+        svc_name, svc_type, ep = parts[0], parts[1], parts[2]
+        if ":" not in ep:
+            continue
+        ip_part, _, port_part = ep.rpartition(":")
+        if not ip_part or not port_part.isdigit():
+            continue
+        port = int(port_part)
+        entry = {
+            "endpoint": f"{ip_part}:{port}",
+            "ip": ip_part,
+            "port": port,
+            "service_name": svc_name,
+            "service_type": svc_type,
+            "device_name": None,
+            "serial": None,
+            "source": "adb_mdns",
+        }
+        if "_adb-tls-pairing" in svc_type:
+            pairing_list.append(entry)
+        elif "_adb-tls-connect" in svc_type:
+            connect_list.append(entry)
+    return connect_list, pairing_list
+
+
+def discover_mdns_adb_services(timeout: float = 2.0) -> Dict[str, Any]:
+    """Browse LAN mDNS for Android Wireless Debugging connect & pairing services."""
+    eff_timeout = max(0.4, min(6.0, float(timeout)))
+    connect_map: Dict[str, Dict[str, Any]] = {}
+    pairing_map: Dict[str, Dict[str, Any]] = {}
+    errors: List[str] = []
+    zeroconf_ok = False
+
+    try:
+        from zeroconf import IPVersion, ServiceBrowser, ServiceListener, Zeroconf
+
+        lock = threading.Lock()
+
+        class _AdbListener(ServiceListener):
+            def _handle(self, zc: Zeroconf, type_: str, name: str) -> None:
+                try:
+                    info = zc.get_service_info(type_, name, timeout=800)
+                except Exception:
+                    return
+                if not info or not info.port:
+                    return
+                addrs: List[str] = []
+                try:
+                    addrs = [a for a in info.parsed_scoped_addresses(IPVersion.V4Only) if a and not a.startswith("127.")]
+                except Exception:
+                    addrs = []
+                if not addrs:
+                    for raw_addr in getattr(info, "addresses", []) or []:
+                        if len(raw_addr) == 4:
+                            try:
+                                ip_str = socket.inet_ntoa(raw_addr)
+                                if not ip_str.startswith("127."):
+                                    addrs.append(ip_str)
+                            except Exception:
+                                pass
+                if not addrs:
+                    return
+                ip_val = addrs[0]
+                port_val = int(info.port)
+                ep = f"{ip_val}:{port_val}"
+                props: Dict[str, str] = {}
+                for k, v in (getattr(info, "properties", None) or {}).items():
+                    ks = k.decode("utf-8", errors="ignore") if isinstance(k, (bytes, bytearray)) else str(k)
+                    vs = v.decode("utf-8", errors="ignore") if isinstance(v, (bytes, bytearray)) else ("" if v is None else str(v))
+                    props[ks] = vs
+                dev_name = props.get("given_name") or props.get("name") or None
+                serial_hint = props.get("serial") or None
+                entry = {
+                    "endpoint": ep,
+                    "ip": ip_val,
+                    "port": port_val,
+                    "service_name": name,
+                    "service_type": type_,
+                    "device_name": dev_name,
+                    "serial": serial_hint,
+                    "source": "zeroconf",
+                }
+                with lock:
+                    if "_adb-tls-pairing" in type_:
+                        pairing_map[ep] = entry
+                    else:
+                        connect_map[ep] = entry
+
+            def add_service(self, zc: Zeroconf, type_: str, name: str) -> None:
+                self._handle(zc, type_, name)
+
+            def update_service(self, zc: Zeroconf, type_: str, name: str) -> None:
+                self._handle(zc, type_, name)
+
+            def remove_service(self, zc: Zeroconf, type_: str, name: str) -> None:
+                return
+
+        zc = Zeroconf(ip_version=IPVersion.V4Only)
+        try:
+            listener = _AdbListener()
+            ServiceBrowser(zc, ["_adb-tls-connect._tcp.local.", "_adb-tls-pairing._tcp.local."], listener)
+            time.sleep(eff_timeout)
+            zeroconf_ok = True
+        finally:
+            try:
+                zc.close()
+            except Exception:
+                pass
+    except Exception as exc:
+        errors.append(str(exc))
+
+    # Merge native `adb mdns services` results when available (e.g. macOS / Google Platform Tools)
+    if _find_adb_binary():
+        try:
+            with _adb_socket_context(None):
+                res = _run_adb_raw(["mdns", "services"], timeout=5)
+            if res.returncode == 0 and (res.stdout or "").strip():
+                c_list, p_list = _parse_adb_mdns_services_output(res.stdout or "")
+                for item in c_list:
+                    connect_map.setdefault(item["endpoint"], item)
+                for item in p_list:
+                    pairing_map.setdefault(item["endpoint"], item)
+        except Exception:
+            pass
+
+    return {
+        "available": zeroconf_ok or bool(connect_map or pairing_map),
+        "connect_services": list(connect_map.values()),
+        "pairing_services": list(pairing_map.values()),
+        "error": "; ".join(errors) if (errors and not zeroconf_ok and not connect_map and not pairing_map) else None,
+    }
+
+
+_ORIG_DISCOVER_MDNS = discover_mdns_adb_services
+
+
+def discover_and_connect(
+    timeout: float = 2.5,
+    device_key: Optional[str] = None,
+    auto_connect: bool = True,
+    log_prefix: str = "mdns scan",
+) -> Dict[str, Any]:
+    """Scan LAN mDNS for Wireless Debugging endpoints and optionally connect automatically."""
+    disc = discover_mdns_adb_services(timeout=timeout)
+    connect_svcs = list(disc.get("connect_services") or [])
+    pairing_svcs = list(disc.get("pairing_services") or [])
+    connected_endpoints: List[str] = []
+    cfg = get_adb_config()
+    srv_sock = cfg["host_socket"] if cfg["connection_mode"] == "host_bridge" else None
+
+    if auto_connect and connect_svcs and _find_adb_binary():
+        for svc in connect_svcs:
+            ep = svc.get("endpoint") or ""
+            if not ep:
+                continue
+            try:
+                clean_ep = validate_host_port(ep)
+                with _adb_socket_context(srv_sock):
+                    res = _run_adb_raw(["connect", clean_ep], timeout=10)
+                out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+                low = out.lower()
+                ok = res.returncode == 0 and ("connected to" in low or "already connected" in low)
+                if ok:
+                    connected_endpoints.append(clean_ep)
+                    db.set_setting("adb_last_endpoint", clean_ep)
+                    db.set_setting("adb_should_reconnect", "1")
+                    if device_key:
+                        db.upsert_device(device_key, adb_endpoint=clean_ep, adb_serial=clean_ep)
+                label_dev = f" [{svc['device_name']}]" if svc.get("device_name") else ""
+                _record_adb_log(
+                    f"adb connect {clean_ep} ({log_prefix}){label_dev}",
+                    ok,
+                    out or ("Connected." if ok else "Connection failed."),
+                )
+            except Exception as exc:
+                _record_adb_log(
+                    f"adb connect {ep} ({log_prefix})",
+                    False,
+                    str(exc) or "mDNS connect error.",
+                )
+    elif not connect_svcs:
+        if pairing_svcs:
+            eps = ", ".join(s["endpoint"] for s in pairing_svcs[:3])
+            _record_adb_log(
+                f"mdns scan ({timeout:.1f}s)",
+                True,
+                f"Found pairing endpoint(s): {eps}. Enter the 6-digit pairing code to pair.",
+                dedupe_consecutive=False,
+            )
+        else:
+            _record_adb_log(
+                f"mdns scan ({timeout:.1f}s)",
+                False,
+                disc.get("error") or "No Wireless Debugging devices found via mDNS. Ensure Wireless Debugging is ON and Docker uses host networking.",
+                dedupe_consecutive=False,
+            )
+
+    return {
+        "success": bool(connected_endpoints),
+        "connected_endpoints": connected_endpoints,
+        "connect_services": connect_svcs,
+        "pairing_services": pairing_svcs,
+        "status": get_adb_status(),
+        "error": disc.get("error"),
+    }
+
+
+def _maybe_trigger_background_mdns_reconnect(mode: str, online_count: int) -> None:
+    """Quietly auto-discover & reconnect over LAN mDNS when offline (cooldown-throttled)."""
+    global _LAST_MDNS_AUTO_ATTEMPT
+    if mode not in ("auto", "local") or online_count > 0:
+        return
+    if _run_adb_raw is not _ORIG_RUN_ADB_RAW and discover_mdns_adb_services is _ORIG_DISCOVER_MDNS:
+        return
+    try:
+        if db.get_setting("adb_should_reconnect", "1") == "0":
+            return
+    except Exception:
+        return
+    if not _find_adb_binary():
+        return
+    now = time.monotonic()
+    with _MDNS_AUTO_LOCK:
+        if (now - _LAST_MDNS_AUTO_ATTEMPT) < _MDNS_AUTO_COOLDOWN_SEC:
+            return
+        _LAST_MDNS_AUTO_ATTEMPT = now
+
+    def _bg_worker() -> None:
+        try:
+            disc = discover_mdns_adb_services(timeout=2.0)
+            svcs = disc.get("connect_services") or []
+            if not svcs:
+                return
+            for svc in svcs:
+                ep = svc.get("endpoint") or ""
+                if not ep:
+                    continue
+                try:
+                    clean_ep = validate_host_port(ep)
+                    with _adb_socket_context(None):
+                        res = _run_adb_raw(["connect", clean_ep], timeout=8)
+                    out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+                    low = out.lower()
+                    ok = res.returncode == 0 and ("connected to" in low or "already connected" in low)
+                    if ok:
+                        db.set_setting("adb_last_endpoint", clean_ep)
+                        db.set_setting("adb_should_reconnect", "1")
+                        _record_adb_log(
+                            f"adb connect {clean_ep} (mDNS auto-reconnect)",
+                            True,
+                            out or "Connected.",
+                            dedupe_consecutive=True,
+                        )
+                        return
+                except Exception:
+                    continue
+        except Exception:
+            return
+
+    t = threading.Thread(target=_bg_worker, daemon=True)
+    t.start()
+
+
 def auto_reconnect_last_device(timeout: int = 6) -> Optional[Dict[str, Any]]:
-    """Reconnect to the last known wireless ADB endpoint on server startup if enabled."""
+    """Reconnect via LAN mDNS discovery first, falling back to last known IP:port on startup."""
     try:
         cfg = get_adb_config()
         if cfg["connection_mode"] == "host_bridge":
@@ -721,16 +998,44 @@ def auto_reconnect_last_device(timeout: int = 6) -> Optional[Dict[str, Any]]:
                 )
                 return {"attempted": False, "success": True, "endpoint": cfg["host_socket"], "output": "Host ADB Bridge active."}
 
-        last_ep = (db.get_setting("adb_last_endpoint", "") or "").strip()
-        if not last_ep:
-            return None
         should_reconnect = db.get_setting("adb_should_reconnect", "1")
         if should_reconnect == "0":
             return None
+        last_ep = (db.get_setting("adb_last_endpoint", "") or "").strip()
     except Exception:
         # Teardown/ephemeral test DBs may already be closed when background thread runs.
         return None
     if not _find_adb_binary():
+        return None
+
+    # 1. Try LAN mDNS auto-discovery first (tracks DHCP IP & randomized Wireless Debugging port changes)
+    if _run_adb_raw is _ORIG_RUN_ADB_RAW or discover_mdns_adb_services is not _ORIG_DISCOVER_MDNS:
+        try:
+            disc = discover_mdns_adb_services(timeout=min(2.5, float(timeout)))
+            for svc in disc.get("connect_services") or []:
+                ep = svc.get("endpoint") or ""
+                if not ep:
+                    continue
+                endpoint = validate_host_port(ep)
+                with _adb_socket_context(None):
+                    res = _run_adb_raw(["connect", endpoint], timeout=timeout)
+                out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+                low = out.lower()
+                ok = res.returncode == 0 and ("connected to" in low or "already connected" in low)
+                if ok:
+                    db.set_setting("adb_last_endpoint", endpoint)
+                    db.set_setting("adb_should_reconnect", "1")
+                    _record_adb_log(
+                        f"adb connect {endpoint} (startup mDNS auto-reconnect)",
+                        True,
+                        out or "Connected.",
+                    )
+                    return {"attempted": True, "success": True, "endpoint": endpoint, "output": out, "via": "mdns"}
+        except Exception:
+            pass
+
+    # 2. Fall back to last known direct IP:port endpoint
+    if not last_ep:
         return None
     try:
         endpoint = validate_host_port(last_ep)
@@ -744,14 +1049,14 @@ def auto_reconnect_last_device(timeout: int = 6) -> Optional[Dict[str, Any]]:
             ok,
             out or ("Connected." if ok else "Auto-reconnect failed."),
         )
-        return {"attempted": True, "success": ok, "endpoint": endpoint, "output": out}
+        return {"attempted": True, "success": ok, "endpoint": endpoint, "output": out, "via": "last_endpoint"}
     except Exception as exc:
         _record_adb_log(
             f"adb connect {last_ep} (startup auto-reconnect)",
             False,
             str(exc) or "Auto-reconnect error.",
         )
-        return {"attempted": True, "success": False, "endpoint": last_ep, "output": str(exc)}
+        return {"attempted": True, "success": False, "endpoint": last_ep, "output": str(exc), "via": "last_endpoint"}
 
 
 def start_background_auto_reconnect() -> None:

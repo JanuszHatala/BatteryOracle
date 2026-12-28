@@ -25,7 +25,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.63"
+APP_VERSION = "2.0.64"
 
 
 @asynccontextmanager
@@ -2386,6 +2386,20 @@ def pair_adb_device_endpoint(req: schemas.AdbPairRequest):
 def connect_adb_device_endpoint(req: schemas.AdbConnectRequest):
     try:
         return adb_service.connect_device(req.host_port, device_key=req.device_key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/v1/adb/discover", dependencies=[Depends(auth.require_admin)])
+def discover_adb_devices_endpoint(req: Optional[schemas.AdbDiscoverRequest] = None):
+    try:
+        return adb_service.discover_and_connect(
+            timeout=req.timeout if req else 2.5,
+            device_key=req.device_key if req else None,
+            auto_connect=req.auto_connect if req else True,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

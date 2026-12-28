@@ -32,6 +32,7 @@ import {
   AgentExperiment,
   DeviceAgentSessionResponse,
   AdbStatus,
+  AdbDiscoverResponse,
   AuthMeResponse
 } from '../types/api';
 
@@ -973,6 +974,12 @@ export const api = {
     request<{ success: boolean; endpoint: string; output: string; status: AdbStatus }>('/adb/connect', {
       method: 'POST',
       body: JSON.stringify({ host_port, device_key })
+    }),
+
+  discoverAdbDevices: (payload?: { timeout?: number; auto_connect?: boolean; device_key?: string }) =>
+    request<AdbDiscoverResponse>('/adb/discover', {
+      method: 'POST',
+      body: JSON.stringify(payload || {})
     }),
 
   disconnectAdbDevice: (host_port?: string) =>
