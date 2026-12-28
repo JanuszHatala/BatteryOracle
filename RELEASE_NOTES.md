@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.65 - 2026-12-28
+
+### Improvements & Fixes
+- **Multi-Homed mDNS Interface Fix & Bridge-Mode Diagnostic ([adb_service.py](adb_service.py)):**
+  - Bound `zeroconf` mDNS discovery to `InterfaceChoice.All` (with a safe fallback) and raised `get_service_info` timeout to `1500ms` so discovery works reliably on multi-homed hosts like Synology NAS (multiple bridges/LAN/VLAN interfaces) and macOS.
+  - Added a Docker bridge-mode diagnostic hint when a **Scan LAN** returns no services and the container only sees `172.16-31.x.x` addresses instead of host LAN interfaces.
+
 ## Version 2.0.64 - 2026-12-28
 
 ### Improvements & Fixes
