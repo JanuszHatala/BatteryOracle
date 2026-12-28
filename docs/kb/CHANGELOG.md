@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.65] - 2026-12-28
+- **Multi-Homed mDNS Fix & Bridge Diagnostic (`adb_service.py`, `tests/test_multi_device_advisor_adb.py`):** Passed `interfaces=InterfaceChoice.All` to `Zeroconf` (with OS-error fallback to default), increased `get_service_info` timeout from `800ms` to `1500ms`, and added `_detect_non_loopback_ipv4s` / `_is_docker_bridge_only_ips` to warn when a container is still running in Docker bridge mode during `Scan LAN`.
+
 ## [2.0.64] - 2026-12-28
 - **LAN mDNS Wireless ADB Auto-Discovery (`adb_service.py`, `api_server.py`, `schemas.py`, `requirements.txt`, `tests/test_multi_device_advisor_adb.py`):** Added `zeroconf>=0.132.0`, `discover_mdns_adb_services` (browsing `_adb-tls-connect._tcp.local.` / `_adb-tls-pairing._tcp.local.` merged with `adb mdns services`), `discover_and_connect`, cooldown-throttled `_maybe_trigger_background_mdns_reconnect` during offline `ping=True` polls, mDNS-first `auto_reconnect_last_device` (with `adb_last_endpoint` fallback and manual-disconnect guard), `AdbDiscoverRequest`, and `POST /api/v1/adb/discover`.
 - **Frontend `Scan LAN` Control & Synology Host Networking (`frontend/src/types/api.ts`, `frontend/src/api/client.ts`, `frontend/src/components/workspace/InteractiveInvestigationPanel.tsx`, `docker-compose.synology.yml`):** Added `AdbMdnsService`/`AdbDiscoverResponse`, `api.discoverAdbDevices`, the **Scan LAN** action button with endpoint auto-fill in the ADB panel, and switched `docker-compose.synology.yml` to `network_mode: host` for LAN mDNS reception.

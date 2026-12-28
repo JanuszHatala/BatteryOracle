@@ -718,4 +718,49 @@ def test_mdns_discover_and_connect_and_auto_reconnect(isolated_env, monkeypatch)
     adb_service.clear_adb_logs()
 
 
+def test_discover_mdns_uses_all_interfaces_and_bridge_diagnostic(isolated_env, monkeypatch):
+    import sys
+    import types
+    import zeroconf as real_zc
+
+    captured = {}
+
+    class StubZeroconf:
+        def __init__(self, **kwargs):
+            captured["kwargs"] = kwargs
+
+        def close(self):
+            captured["closed"] = True
+
+    class StubBrowser:
+        def __init__(self, zc, types_list, listener):
+            captured["types"] = list(types_list)
+
+    stub_mod = types.SimpleNamespace(
+        IPVersion=real_zc.IPVersion,
+        InterfaceChoice=real_zc.InterfaceChoice,
+        ServiceBrowser=StubBrowser,
+        ServiceListener=real_zc.ServiceListener,
+        Zeroconf=StubZeroconf,
+    )
+    monkeypatch.setitem(sys.modules, "zeroconf", stub_mod)
+    monkeypatch.setattr(adb_service, "_find_adb_binary", lambda: None)
+
+    res = adb_service.discover_mdns_adb_services(timeout=0.4)
+    assert res["available"] is True
+    assert captured["kwargs"]["interfaces"] == real_zc.InterfaceChoice.All
+    assert captured["kwargs"]["ip_version"] == real_zc.IPVersion.V4Only
+    assert captured["closed"] is True
+
+    # Verify Docker-bridge-only diagnostic message fires when only 172.16-31.x IPs are visible
+    assert adb_service._is_docker_bridge_only_ips(["172.17.0.2"]) is True
+    assert adb_service._is_docker_bridge_only_ips(["192.168.2.20"]) is False
+    monkeypatch.setattr(adb_service, "_detect_non_loopback_ipv4s", lambda: ["172.18.0.5"])
+    adb_service.clear_adb_logs()
+    adb_service.discover_and_connect(timeout=0.4, auto_connect=False)
+    logs = list(adb_service._ADB_ACTIVITY_LOG)
+    assert any("Docker bridge IPs: 172.18.0.5" in entry["summary"] for entry in logs)
+    adb_service.clear_adb_logs()
+
+
 

@@ -743,6 +743,39 @@ def _parse_adb_mdns_services_output(output: str) -> Tuple[List[Dict[str, Any]], 
     return connect_list, pairing_list
 
 
+def _detect_non_loopback_ipv4s() -> List[str]:
+    """Return non-loopback IPv4 addresses visible inside this host/container."""
+    ips: List[str] = []
+    try:
+        import ifaddr
+
+        for adapter in ifaddr.get_adapters():
+            for ip_info in adapter.ips:
+                val = ip_info.ip
+                if isinstance(val, str) and not val.startswith("127.") and val not in ips:
+                    ips.append(val)
+    except Exception:
+        pass
+    return ips
+
+
+def _is_docker_bridge_only_ips(ips: List[str]) -> bool:
+    """Return True when all visible non-loopback IPv4 addresses look like Docker bridge subnets (172.16.0.0/12)."""
+    if not ips:
+        return False
+    for ip_str in ips:
+        parts = ip_str.split(".")
+        if len(parts) != 4:
+            return False
+        try:
+            a, b = int(parts[0]), int(parts[1])
+        except ValueError:
+            return False
+        if not (a == 172 and 16 <= b <= 31):
+            return False
+    return True
+
+
 def discover_mdns_adb_services(timeout: float = 2.0) -> Dict[str, Any]:
     """Browse LAN mDNS for Android Wireless Debugging connect & pairing services."""
     eff_timeout = max(0.4, min(6.0, float(timeout)))
@@ -752,14 +785,14 @@ def discover_mdns_adb_services(timeout: float = 2.0) -> Dict[str, Any]:
     zeroconf_ok = False
 
     try:
-        from zeroconf import IPVersion, ServiceBrowser, ServiceListener, Zeroconf
+        from zeroconf import IPVersion, InterfaceChoice, ServiceBrowser, ServiceListener, Zeroconf
 
         lock = threading.Lock()
 
         class _AdbListener(ServiceListener):
             def _handle(self, zc: Zeroconf, type_: str, name: str) -> None:
                 try:
-                    info = zc.get_service_info(type_, name, timeout=800)
+                    info = zc.get_service_info(type_, name, timeout=1500)
                 except Exception:
                     return
                 if not info or not info.port:
@@ -815,7 +848,10 @@ def discover_mdns_adb_services(timeout: float = 2.0) -> Dict[str, Any]:
             def remove_service(self, zc: Zeroconf, type_: str, name: str) -> None:
                 return
 
-        zc = Zeroconf(ip_version=IPVersion.V4Only)
+        try:
+            zc = Zeroconf(interfaces=InterfaceChoice.All, ip_version=IPVersion.V4Only)
+        except OSError:
+            zc = Zeroconf(ip_version=IPVersion.V4Only)
         try:
             listener = _AdbListener()
             ServiceBrowser(zc, ["_adb-tls-connect._tcp.local.", "_adb-tls-pairing._tcp.local."], listener)
@@ -908,10 +944,20 @@ def discover_and_connect(
                 dedupe_consecutive=False,
             )
         else:
+            host_ips = _detect_non_loopback_ipv4s()
+            if disc.get("error"):
+                msg = disc["error"]
+            elif _is_docker_bridge_only_ips(host_ips):
+                msg = (
+                    f"No Wireless Debugging devices found via mDNS (container only sees Docker bridge IPs: "
+                    f"{', '.join(host_ips[:3])} - verify network_mode: host is active)."
+                )
+            else:
+                msg = "No Wireless Debugging devices found via mDNS. Ensure Wireless Debugging is ON and Docker uses host networking."
             _record_adb_log(
                 f"mdns scan ({timeout:.1f}s)",
                 False,
-                disc.get("error") or "No Wireless Debugging devices found via mDNS. Ensure Wireless Debugging is ON and Docker uses host networking.",
+                msg,
                 dedupe_consecutive=False,
             )
 
