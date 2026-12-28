@@ -4,6 +4,15 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.66 - 2026-12-28
+
+### Improvements & Fixes
+- **Clearer Multicast Storm vs. Unicast Wake Attribution ([telemetry_service.py](telemetry_service.py)):**
+  - When a Wi-Fi multicast lock is actively held (`>= 50%` of the window) alongside a high since-boot broadcast/multicast wake share (`>= 70%`) and sustained Wi-Fi wake rate (`>= 200/hr`), recent pre-capture unicast wake deltas (for example, from Wireless ADB testing right before capture) are now explicitly labeled as capture-time context instead of overshadowing the sustained overnight broadcast/multicast storm.
+- **Sharper Regression Framing & Cleaner Report Formatting ([agent_service.py](agent_service.py), [llm_manager.py](llm_manager.py)):**
+  - Interactive Dossiers now report both Full-Timeline and Companion Night drain rates in the Executive Summary and clearly call out elevated standby regressions (`>= 1.5%/hr` or `>= 1.5x` baseline) instead of softening them.
+  - One-Shot reports no longer append raw `u0aXXX` UID tokens next to known package names and avoid padding Section 3 with generic `"Verify <Router> Wi-Fi Environment"` filler items.
+
 ## Version 2.0.65 - 2026-12-28
 
 ### Improvements & Fixes
