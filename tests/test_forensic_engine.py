@@ -691,3 +691,83 @@ def test_nested_doze_wl_and_core_email_cached_tail_protection():
 
     settings_pkgs = [x["package"] for x in ledger["actionable_settings_only"]]
     assert "com.microsoft.office.outlook" in settings_pkgs
+
+
+def test_compute_observer_hints_swing_divergence_conflict_and_stable():
+    cur_report = {
+        "id": 103,
+        "night_kpis": {"screen_off_rate_per_hr": 0.74, "rate_per_hr": 0.82},
+        "night_forensics": {"wifi_multicast_pct": 0.0, "wifi_wakeups_per_hr": 25.2},
+        "all_forensics": {"wifi_multicast_pct": 16.8, "wifi_multicast_locks_held": []},
+    }
+    prev_reports = [
+        {
+            "id": 102,
+            "night_kpis": {"screen_off_rate_per_hr": 1.95, "rate_per_hr": 2.31},
+            "night_forensics": {"wifi_multicast_pct": 100.0, "wifi_wakeups_per_hr": 2056.4},
+        }
+    ]
+    active_memories = [
+        {
+            "category": "monitoring_rule",
+            "pinned": 1,
+            "entity_key": "pkg:online.hatala.whereami",
+            "summary": "Keep online.hatala.whereami unrestricted and monitored.",
+        }
+    ]
+    artifacts = [
+        {
+            "id": 213,
+            "mode": "one_shot",
+            "scope": "screen_off",
+            "content_md": (
+                "### 1. Executive Summary\nOK\n"
+                "### 3. Prioritized Action Plan\n"
+                "1. **Review Whereami Location Polling Frequency**\n"
+                "   - Set Location permission to Allow only while using the app.\n"
+            ),
+        }
+    ]
+    res = forensic_engine.compute_observer_hints(
+        cur_report,
+        "Google Blazer",
+        prev_reports=prev_reports,
+        active_memories=active_memories,
+        artifacts=artifacts,
+        has_user_note=False,
+    )
+    ids = [h["id"] for h in res["hints"]]
+    assert res["status"] == "attention"
+    assert res["needs_user_context"] is True
+    assert "overnight_swing" in ids
+    assert "day_night_multicast" in ids
+    assert "oneshot_brain_conflict" in ids
+
+    # When user already provided a note, overnight_swing is suppressed and needs_user_context is False
+    res_with_note = forensic_engine.compute_observer_hints(
+        cur_report,
+        "Google Blazer",
+        prev_reports=prev_reports,
+        has_user_note=True,
+    )
+    assert res_with_note["needs_user_context"] is False
+    assert "overnight_swing" not in [h["id"] for h in res_with_note["hints"]]
+
+    # Quiet, consistent day returns stable with empty hints
+    stable_cur = {
+        "id": 104,
+        "night_kpis": {"screen_off_rate_per_hr": 0.76},
+        "night_forensics": {"wifi_multicast_pct": 0.0, "wifi_wakeups_per_hr": 22.0},
+        "all_forensics": {"wifi_multicast_pct": 0.0, "wifi_multicast_locks_held": []},
+    }
+    stable_prev = [
+        {
+            "id": 103,
+            "night_kpis": {"screen_off_rate_per_hr": 0.74},
+            "night_forensics": {"wifi_multicast_pct": 0.0, "wifi_wakeups_per_hr": 25.0},
+        }
+    ]
+    res_stable = forensic_engine.compute_observer_hints(stable_cur, "Google Blazer", prev_reports=stable_prev)
+    assert res_stable["status"] == "stable"
+    assert res_stable["needs_user_context"] is False
+    assert res_stable["hints"] == []

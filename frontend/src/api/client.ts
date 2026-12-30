@@ -1047,5 +1047,9 @@ export const api = {
     }>(`/devices/${encodeURIComponent(deviceKey)}/known-packages`),
 
   // Authentication / Cloudflare Access
-  getAuthMe: () => request<AuthMeResponse>('/auth/me')
+  getAuthMe: () => request<AuthMeResponse>('/auth/me'),
+
+  // Proactive Advisor Observer
+  getReportObserverHints: (reportId: number) =>
+    request<import('../types/api').ObserverHintsResponse>(`/reports/${reportId}/observer-hints`)
 };

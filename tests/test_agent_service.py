@@ -1605,6 +1605,119 @@ def test_historical_causality_guardrail_forces_compare_tool_and_transitions(monk
     )
 
 
+def test_audit_device_curiosity_guardrail_asks_user_only_without_note(monkeypatch):
+    import forensic_engine
+
+    monkeypatch.setattr(
+        forensic_engine,
+        "compute_observer_hints",
+        lambda *a, **kw: {
+            "status": "attention",
+            "needs_user_context": not kw.get("has_user_note", False),
+            "summary_line": "1 signal",
+            "hints": [
+                {
+                    "id": "overnight_swing",
+                    "severity": "positive",
+                    "title": "Overnight drain dropped -62% (1.95 -> 0.74%/hr)",
+                    "detail": "Also shifted: multicast lock 100% -> 0%.",
+                }
+            ],
+        },
+    )
+
+    rid1 = _seed_report()
+    rid2 = db.save_report(
+        file_hash="hash_audit_curiosity_2",
+        filename="Day91.zip",
+        custom_name="Day 91",
+        description="",
+        timestamp_str="2026-12-30 10:18",
+        device_info="Google Blazer | Build: TEST1 | Capacity: 4805 mAh",
+        summary_text="Estimated power use (mAh):\n  CPU: 100 mAh",
+        chart_df=pd.DataFrame([{"Component": "CPU", "mAh": 100.0}]),
+        history_df=pd.DataFrame([{"Time": pd.Timestamp("2026-12-30 01:00:00"), "Level": 85, "Screen": "off"}]),
+        initial_analysis="Pending",
+        reasoning_trace="Initial",
+        device_key="Google Blazer",
+    )
+
+    # 1. Without user note: model calls compare_with_previous_reports, tries reply_user, guardrail forces ask_user
+    seen = []
+    replies = [
+        json.dumps({"action": "tool_call", "thought": "Compare", "tool": "compare_with_previous_reports", "args": {"count": 4}}),
+        json.dumps({"action": "reply_user", "thought": "Skip straight to brief", "message_markdown": "Premature brief."}),
+        json.dumps({
+            "action": "ask_user",
+            "thought": "Ask what changed",
+            "findings_so_far": "Overnight drain dropped 62% from 1.95 to 0.74%/hr.",
+            "questions": [
+                {
+                    "id": "q1",
+                    "topic": "Bedtime change",
+                    "question": "What changed before bed?",
+                    "why_asking": "Explains the 62% drop",
+                    "options": ["Force-stopped apps", "Turned off Wireless ADB"],
+                    "allow_free_text": True,
+                }
+            ],
+        }),
+    ]
+    idx = {"n": 0}
+
+    def _fake_llm_no_note(messages, **kwargs):
+        seen.append("\n".join(str(m.get("content") or "") for m in messages))
+        i = idx["n"]
+        idx["n"] += 1
+        return replies[i] if i < len(replies) else replies[-1]
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", _fake_llm_no_note)
+    events_q = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=rid2,
+                scope="all",
+                action_preset="audit_device",
+            )
+        )
+    )
+    assert any(e.get("type") == "questions" for e in events_q)
+    assert any("An unexplained >30% overnight swing" in p for p in seen)
+
+    # 2. With user note supplied up front: guardrail does NOT fire, reply_user succeeds immediately
+    db.archive_device_agent_sessions("Google Blazer")
+    replies2 = [
+        json.dumps({"action": "tool_call", "thought": "Compare", "tool": "compare_with_previous_reports", "args": {"count": 4}}),
+        json.dumps({"action": "reply_user", "thought": "User gave context", "message_markdown": "Verified brief with your note.\n\n**Next Step:** Save Dossier."}),
+    ]
+    idx2 = {"n": 0}
+
+    def _fake_llm_with_note(messages, **kwargs):
+        i = idx2["n"]
+        idx2["n"] += 1
+        return replies2[i] if i < len(replies2) else replies2[-1]
+
+    monkeypatch.setattr(llm_manager, "call_llm_tracked", _fake_llm_with_note)
+    events_note = _parse_sse(
+        list(
+            agent_service.start_or_continue_device_advisor_stream(
+                device_key="Google Blazer",
+                report_id=rid2,
+                scope="all",
+                action_preset="audit_device",
+                message="I force-stopped eWeLink and SmartLife before bed.",
+            )
+        )
+    )
+    assert not any(e.get("type") == "questions" for e in events_note)
+    assert any(
+        e.get("type") == "assistant_message"
+        and "Verified brief with your note" in str((e.get("message") or {}).get("content") or "")
+        for e in events_note
+    )
+
+
 
 
 

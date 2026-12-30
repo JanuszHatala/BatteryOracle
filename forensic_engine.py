@@ -1005,3 +1005,285 @@ def format_opportunity_ledger_for_llm(ledger: Dict[str, Any], max_chars: int = 4
     if len(out) > max_chars:
         out = out[: max_chars - 24].rstrip() + "\n... (ledger truncated)"
     return out
+
+
+_CONFLICT_ACTION_KEYWORDS: Tuple[str, ...] = (
+    "allow only while using",
+    "restrict",
+    "ignore",
+    "disable",
+    "reduce",
+    "polling",
+    "force-stop",
+    "force stop",
+    "location permission",
+    "background usage",
+)
+
+
+def _extract_pinned_monitoring_packages(active_memories: Optional[List[Dict[str, Any]]]) -> List[str]:
+    """Extract unique Android package names protected by pinned monitoring_rule memories."""
+    pkgs: List[str] = []
+    seen: Set[str] = set()
+    for m in active_memories or []:
+        if not isinstance(m, dict):
+            continue
+        if (m.get("category") or "").strip().lower() != "monitoring_rule":
+            continue
+        if not m.get("pinned"):
+            continue
+        ek = str(m.get("entity_key") or "").strip()
+        cand_pkgs: List[str] = []
+        if ek.startswith("pkg:"):
+            p = ek[4:].strip()
+            if p:
+                cand_pkgs.append(p)
+        else:
+            for found in re.findall(r"\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,}\b", str(m.get("summary") or "")):
+                cand_pkgs.append(found)
+        for p in cand_pkgs:
+            pl = p.lower()
+            if pl not in seen:
+                seen.add(pl)
+                pkgs.append(p)
+    return pkgs
+
+
+def _safe_scope_metrics(rep: Optional[Dict[str, Any]], scope: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Return (kpis, forensics) for a report scope, accepting pre-attached dicts or calling telemetry_service."""
+    if not rep or not isinstance(rep, dict):
+        return {}, {}
+    pre_k = rep.get(f"{scope}_kpis")
+    pre_f = rep.get(f"{scope}_forensics")
+    if isinstance(pre_k, dict) or isinstance(pre_f, dict):
+        return (pre_k if isinstance(pre_k, dict) else {}), (pre_f if isinstance(pre_f, dict) else {})
+    try:
+        import telemetry_service as _ts
+        payload = _ts.build_telemetry_payload(rep, scope=scope)
+        return payload.get("kpis") or {}, payload.get("window_forensics") or {}
+    except Exception:
+        return {}, {}
+
+
+def _pick_night_rate(kpis: Dict[str, Any]) -> Optional[float]:
+    for key in ("screen_off_rate_per_hr", "rate_per_hr"):
+        val = kpis.get(key)
+        if val is not None:
+            try:
+                f = float(val)
+                if f > 0.0:
+                    return f
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _median(vals: List[float]) -> Optional[float]:
+    if not vals:
+        return None
+    s = sorted(vals)
+    n = len(s)
+    mid = n // 2
+    if n % 2 == 1:
+        return s[mid]
+    return (s[mid - 1] + s[mid]) / 2.0
+
+
+def _detect_oneshot_brain_conflict(
+    artifacts: Optional[List[Dict[str, Any]]],
+    pinned_pkgs: List[str],
+) -> Optional[Dict[str, Any]]:
+    """Find the first One-Shot artifact whose Section 3 suggests tuning a pinned monitoring package."""
+    if not artifacts or not pinned_pkgs:
+        return None
+    for art in artifacts:
+        if not isinstance(art, dict):
+            continue
+        if (art.get("mode") or "") != "one_shot":
+            continue
+        md = str(art.get("content_md") or "")
+        if not md:
+            continue
+        sec_m = re.search(r"###?\s*3\..*", md, flags=re.IGNORECASE | re.DOTALL)
+        sec3 = sec_m.group(0) if sec_m else ""
+        if not sec3:
+            continue
+        # Scan each action paragraph/bullet block in Section 3
+        blocks = re.split(r"\n(?=\d+\.\s+|\*\*\d+\.|-\s+\*\*|###)", sec3)
+        for blk in blocks:
+            bl = blk.lower()
+            if "never recommend" in bl or "must remain" in bl or "do not restrict" in bl or "keep unrestricted" in bl:
+                continue
+            has_kw = any(kw in bl for kw in _CONFLICT_ACTION_KEYWORDS)
+            if not has_kw:
+                continue
+            for pkg in pinned_pkgs:
+                short_name = pkg.rsplit(".", 1)[-1].lower()
+                if pkg.lower() in bl or (len(short_name) >= 5 and re.search(rf"\b{re.escape(short_name)}\b", bl)):
+                    scope_lbl = str(art.get("scope") or "all").replace("_", " ").title()
+                    return {
+                        "id": "oneshot_brain_conflict",
+                        "severity": "warning",
+                        "title": f"One-Shot ({scope_lbl}) suggested tuning pinned app {pkg}",
+                        "detail": "Your Brain monitoring rule protects this app. The Agent Dossier will keep it unrestricted.",
+                        "interactive_prompt": None,
+                        "quick_chips": [],
+                        "cta_label": "Audit & Reconcile",
+                        "cta_message": (
+                            f"Audit this report while strictly preserving the pinned monitoring rule for {pkg} "
+                            "(ignore the One-Shot suggestion to alter its permissions or polling)."
+                        ),
+                        "action_type": "context_audit",
+                        "action_preset": "audit_device",
+                    }
+    return None
+
+
+def compute_observer_hints(
+    report: Dict[str, Any],
+    device_key: str,
+    *,
+    prev_reports: Optional[List[Dict[str, Any]]] = None,
+    active_memories: Optional[List[Dict[str, Any]]] = None,
+    artifacts: Optional[List[Dict[str, Any]]] = None,
+    experiments: Optional[List[Dict[str, Any]]] = None,
+    has_user_note: bool = False,
+) -> Dict[str, Any]:
+    """Deterministically detect up to 3 high-signal gaps/anomalies (zero LLM cost)."""
+    cur_night_k, cur_night_f = _safe_scope_metrics(report, "night")
+    _, cur_all_f = _safe_scope_metrics(report, "all")
+    cur_night_rate = _pick_night_rate(cur_night_k)
+
+    hints: List[Dict[str, Any]] = []
+    needs_user_context = False
+
+    # 1. Unexplained Overnight Swing (>= 30% vs immediate previous or 3-night median)
+    prev_night_rates: List[float] = []
+    prev_first_rate: Optional[float] = None
+    prev_first_mcast: Optional[float] = None
+    prev_first_wifi_hr: Optional[float] = None
+    for idx, pr in enumerate((prev_reports or [])[:3]):
+        pk, pf = _safe_scope_metrics(pr, "night")
+        rate = _pick_night_rate(pk)
+        if rate is not None:
+            prev_night_rates.append(rate)
+            if idx == 0 or prev_first_rate is None:
+                prev_first_rate = rate
+                prev_first_mcast = float(pf.get("wifi_multicast_pct")) if pf.get("wifi_multicast_pct") is not None else None
+                prev_first_wifi_hr = float(pf.get("wifi_wakeups_per_hr")) if pf.get("wifi_wakeups_per_hr") is not None else None
+
+    if cur_night_rate is not None and not has_user_note and prev_night_rates:
+        med = _median(prev_night_rates)
+        pct_vs_prev = ((cur_night_rate - prev_first_rate) / prev_first_rate * 100.0) if (prev_first_rate and prev_first_rate > 0) else 0.0
+        pct_vs_med = ((cur_night_rate - med) / med * 100.0) if (med and med > 0) else 0.0
+
+        use_prev = abs(pct_vs_prev) >= abs(pct_vs_med) and prev_first_rate is not None
+        ref_rate = prev_first_rate if use_prev else med
+        pct_delta = pct_vs_prev if use_prev else pct_vs_med
+
+        if ref_rate is not None and abs(pct_delta) >= 30.0:
+            dropped = pct_delta < 0
+            verb = "dropped" if dropped else "spiked"
+            sign = "" if dropped else "+"
+            detail_parts: List[str] = []
+            cur_mcast = cur_night_f.get("wifi_multicast_pct")
+            if cur_mcast is not None and prev_first_mcast is not None and abs(float(cur_mcast) - prev_first_mcast) >= 15.0:
+                detail_parts.append(f"multicast lock {prev_first_mcast:.0f}% -> {float(cur_mcast):.0f}%")
+            cur_wifi_hr = cur_night_f.get("wifi_wakeups_per_hr")
+            if (
+                cur_wifi_hr is not None
+                and prev_first_wifi_hr is not None
+                and prev_first_wifi_hr > 0
+                and abs(float(cur_wifi_hr) - prev_first_wifi_hr) / prev_first_wifi_hr >= 0.4
+            ):
+                detail_parts.append(f"Wi-Fi wakes {prev_first_wifi_hr:.0f} -> {float(cur_wifi_hr):.0f}/hr")
+            detail_txt = (
+                f"Also shifted: {', '.join(detail_parts)}."
+                if detail_parts
+                else "Share what changed before bed so the audit attributes the real cause."
+            )
+            hints.append({
+                "id": "overnight_swing",
+                "severity": "positive" if dropped else "warning",
+                "title": f"Overnight drain {verb} {sign}{pct_delta:.0f}% ({ref_rate:.2f} -> {cur_night_rate:.2f}%/hr)",
+                "detail": detail_txt,
+                "interactive_prompt": "What changed before bed?",
+                "quick_chips": [
+                    "Force-stopped apps",
+                    "Toggled Wireless ADB",
+                    "Wi-Fi / router change",
+                    "Airplane / radio test",
+                    "Normal day (no changes)",
+                ],
+                "cta_label": None,
+                "cta_message": None,
+                "action_type": "context_audit",
+                "action_preset": "audit_device",
+            })
+            needs_user_context = True
+
+    # 2. Day-vs-Night Multicast Divergence (active daytime lock cleared overnight)
+    all_mcast = float(cur_all_f.get("wifi_multicast_pct") or 0.0)
+    night_mcast = float(cur_night_f.get("wifi_multicast_pct") or 0.0)
+    locks_held = cur_all_f.get("wifi_multicast_locks_held") or cur_night_f.get("wifi_multicast_locks_held") or []
+    if all_mcast >= 10.0 and night_mcast <= 1.0 and not locks_held:
+        hints.append({
+            "id": "day_night_multicast",
+            "severity": "info",
+            "title": f"Multicast lock active {all_mcast:.1f}% during the day, 0% overnight",
+            "detail": "No lock was active at capture time. Want me to trace which app held it during the day?",
+            "interactive_prompt": None,
+            "quick_chips": [],
+            "cta_label": "Trace Daytime Lock",
+            "cta_message": (
+                "Check the daytime timeline and raw dumpsys to identify which app held the "
+                "Wi-Fi multicast lock earlier in the day before it cleared overnight."
+            ),
+            "action_type": "message",
+            "action_preset": None,
+        })
+
+    # 3. One-Shot vs. Brain Conflict
+    pinned_pkgs = _extract_pinned_monitoring_packages(active_memories)
+    conflict_hint = _detect_oneshot_brain_conflict(artifacts, pinned_pkgs)
+    if conflict_hint:
+        hints.append(conflict_hint)
+
+    # 4. Active / Proposed Experiment Ready to Score
+    if len(hints) < 3 and experiments:
+        for exp in experiments:
+            if isinstance(exp, dict) and (exp.get("status") or "").lower() in ("active", "proposed"):
+                exp_title = str(exp.get("title") or "Untitled experiment").strip()
+                hints.append({
+                    "id": "experiment_ready",
+                    "severity": "info",
+                    "title": f"Open experiment: {exp_title}",
+                    "detail": "Evaluate whether this bugreport confirms or refutes the hypothesis.",
+                    "interactive_prompt": None,
+                    "quick_chips": [],
+                    "cta_label": "Score Experiment",
+                    "cta_message": None,
+                    "action_type": "preset",
+                    "action_preset": "evaluate_experiments",
+                })
+                break
+
+    hints = hints[:3]
+    status = "attention" if hints else "stable"
+    if cur_night_rate is not None:
+        night_str = f"{cur_night_rate:.2f}%/hr overnight"
+    else:
+        night_str = "no overnight window"
+    if hints:
+        summary_line = f"{len(hints)} signal{'s' if len(hints) != 1 else ''} worth checking ({night_str})."
+    else:
+        summary_line = f"Baseline stable ({night_str}). No new anomalies detected."
+
+    return {
+        "report_id": report.get("id"),
+        "device_key": device_key,
+        "status": status,
+        "summary_line": summary_line,
+        "needs_user_context": needs_user_context,
+        "hints": hints,
+    }

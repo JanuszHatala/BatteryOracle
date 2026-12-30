@@ -706,3 +706,25 @@ export interface AuthMeResponse {
   auth_source: 'cloudflare_jwt' | 'lan_bypass' | 'disabled' | string;
   logout_url: string | null;
 }
+
+export interface ObserverHint {
+  id: string;
+  severity: 'positive' | 'warning' | 'info' | string;
+  title: string;
+  detail: string;
+  interactive_prompt?: string | null;
+  quick_chips: string[];
+  cta_label?: string | null;
+  cta_message?: string | null;
+  action_type: 'context_audit' | 'message' | 'preset' | string;
+  action_preset?: string | null;
+}
+
+export interface ObserverHintsResponse {
+  report_id?: number | null;
+  device_key: string;
+  status: 'attention' | 'stable' | string;
+  summary_line: string;
+  needs_user_context: boolean;
+  hints: ObserverHint[];
+}
