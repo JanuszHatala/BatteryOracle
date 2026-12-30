@@ -834,6 +834,54 @@ def test_forensics_disambiguates_capture_time_unicast_delta_during_active_multic
     assert "94.1%" in txt
 
 
+def test_wake_packet_hint_and_empty_multicast_lock_guard(monkeypatch):
+    import adb_service
+    import parser
+
+    # High-port private TCP session with >= 5 packets and 0 zero-ack is still hinted as Wireless ADB / local transfer
+    hint = parser._classify_wake_packet_hint("TCP", "192.168.2.20", 43423, 15, 0)
+    assert "Wireless ADB" in hint
+
+    monkeypatch.setattr(adb_service, "_detect_non_loopback_ipv4s", lambda: ["192.168.2.20"])
+    rollup_summary = {
+        "wifi_multicast_pct": 16.8,
+        "wifi_wakeups_total": 1368,
+        "wifi_wakeups_per_hr": 57.0,
+    }
+    structured = {
+        "wifi_multicast_forensics": {
+            "locks_held": [],
+            "wlan_wake_reasons": {
+                "total_rx_data_wake": 122616,
+                "rx_unicast": 14435,
+                "rx_multicast": 5793,
+                "rx_broadcast": 102388,
+                "broadcast_multicast_pct": 88.2,
+            },
+            "dhd_rx_wake_delta": {
+                "delta_total": 225,
+                "delta_unicast": 224,
+                "delta_broadcast": 1,
+                "delta_multicast": 0,
+                "delta_unicast_pct": 99.6,
+                "top_wake_packets": [
+                    {
+                        "proto": "TCP",
+                        "src_ip": "192.168.2.20",
+                        "dst_port": 43423,
+                        "count": 15,
+                        "service_hint": hint,
+                    }
+                ],
+            },
+        }
+    }
+    txt = telemetry_service._format_forensics_for_llm(structured, rollup_summary, {})
+    assert "NONE active at capture time" in txt
+    assert "Do NOT guess or invent a lock holder" in txt
+    assert "Battery Oracle host / Wireless ADB capture traffic" in txt
+
+
 
 
 

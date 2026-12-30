@@ -1147,23 +1147,73 @@ def _run_agent_loop_stream(
     adb_cmd_counts: Dict[str, int] = {}
     synthesis_retried = False
     retried_missing_tools = False
+    retried_missing_clarification = False
     empty_reply_retries = 0
     consecutive_dedups = 0
     retry_directive_override = ""
 
-    # Detect active turn preset and latest user text attached to the trailing user message
+    # Detect active turn preset, whether user supplied a note up front, and latest user text
     active_preset_key = ""
     last_user_text = ""
+    user_supplied_note = False
     for m in reversed(session.get("messages") or []):
         if m.get("role") == "assistant":
             break
         if m.get("role") == "user":
             if not last_user_text:
                 last_user_text = str(m.get("content") or "").strip()
+            if m.get("has_user_note") or (not m.get("preset") and str(m.get("content") or "").strip()):
+                user_supplied_note = True
             if m.get("preset"):
                 active_preset_key = str(m.get("preset") or "").strip().lower()
                 break
     preset_instruction = _ADVISOR_PRESETS.get(active_preset_key, "")
+
+    observer_needs_user_context = False
+    observer_gap_summary = ""
+    if active_preset_key == "audit_device":
+        try:
+            import forensic_engine as _fe
+            dev_summaries = db.get_all_reports_summary(device_key=dev_key)
+            prev_reps = []
+            for s in dev_summaries:
+                sid = s.get("id")
+                if sid and sid < report["id"]:
+                    fp = db.get_report_by_id(sid)
+                    if fp:
+                        prev_reps.append(fp)
+                    if len(prev_reps) >= 3:
+                        break
+            obs = _fe.compute_observer_hints(
+                report,
+                dev_key,
+                prev_reports=prev_reps,
+                active_memories=db.list_agent_memory(device_key=dev_key, status="active"),
+                artifacts=db.list_report_artifacts(report["id"]),
+                experiments=db.list_experiments(dev_key),
+                has_user_note=user_supplied_note,
+            )
+            if obs.get("needs_user_context") and not user_supplied_note:
+                observer_needs_user_context = True
+                swing_h = next((h for h in (obs.get("hints") or []) if h.get("id") == "overnight_swing"), None)
+                if swing_h:
+                    observer_gap_summary = f"{swing_h.get('title')} ({swing_h.get('detail')})"
+        except Exception:
+            observer_needs_user_context = False
+
+        if user_supplied_note and last_user_text:
+            preset_instruction += (
+                f"\n\nUSER CONTEXT PROVIDED UP FRONT (do NOT re-ask what they already explained):\n"
+                f"{last_user_text}"
+            )
+        elif observer_needs_user_context and qa_rounds == 0:
+            preset_instruction += (
+                f"\n\nUNEXPLAINED CONTEXT GAP DETECTED: {observer_gap_summary}. "
+                "The user has NOT yet explained what changed. After calling your verification tools "
+                "(`compare_with_previous_reports` + `get_scope_telemetry(scope='night')` / `adb_inspect` if connected), "
+                "emit `ask_user` with ONE sharp multiple-choice question (`allow_free_text: true`) asking what changed "
+                "before finalizing the brief or offering Save Dossier."
+            )
 
     while tool_calls_this_turn <= MAX_TOOL_CALLS_PER_TURN:
         session = db.get_agent_session(session_id)
@@ -1503,6 +1553,23 @@ def _run_agent_loop_stream(
                         "or `inspect_bugreport_service`) so your findings include verified comparisons, raw dumpsys, or live device checks."
                     )
                     continue
+
+            if (
+                active_preset_key == "audit_device"
+                and observer_needs_user_context
+                and qa_rounds == 0
+                and not force_finalize
+                and not retried_missing_clarification
+            ):
+                retried_missing_clarification = True
+                retry_directive_override = (
+                    f"\n\nDIRECTIVE: An unexplained >30% overnight swing was detected ({observer_gap_summary}) "
+                    "and the user has not shared what changed yet. Do NOT output `reply_user` yet. "
+                    "Emit `ask_user` with ONE sharp, natural multiple-choice question (`allow_free_text: true`) "
+                    "asking what changed before bed (include quick options such as force-stopping apps, toggling Wireless ADB, "
+                    "Wi-Fi/router changes, Airplane/radio test, or no changes), plus a brief 2-sentence `findings_so_far` summary."
+                )
+                continue
 
             if (
                 not active_preset_key
@@ -2034,10 +2101,12 @@ def approve_tool_stream(session_id: int, decision: str) -> Generator[str, None, 
 _ADVISOR_PRESETS = {
     "audit_device": (
         "Run a holistic Device Advisor Audit across the latest bugreport (both daytime idle and overnight standby) plus multi-day history. "
-        "Do NOT emit `synthesize_report` yet. First call `compare_with_previous_reports` (and `adb_inspect` once if Live ADB is Connected, "
-        "e.g. `dumpsys wifi` with `filter_regex='Multicast|mInIdleMode|StaFrequency'`). "
-        "Then ground your response in the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` in the Executive Digest and reply via `reply_user` "
-        "with a crisp, non-repetitive **Proactive Device Brief** covering: "
+        "Do NOT emit `synthesize_report` yet. First call `compare_with_previous_reports` (and `get_scope_telemetry(scope='night')` when overnight context is relevant, "
+        "or `adb_inspect` once if Live ADB is Connected, e.g. `dumpsys wifi` with `filter_regex='Multicast|mInIdleMode|StaFrequency'`). "
+        "IF an `UNEXPLAINED CONTEXT GAP` is flagged AND the user has NOT already provided context: emit `ask_user` with ONE sharp multiple-choice question "
+        "(`allow_free_text: true`) asking what changed before bed/during this cycle, with a brief 2-sentence `findings_so_far`, BEFORE finalizing conclusions or offering Save Dossier. "
+        "OTHERWISE (user already supplied context OR no unexplained gap exists): ground your response in the `DETERMINISTIC FORENSIC OPPORTUNITY LEDGER` "
+        "in the Executive Digest and reply via `reply_user` with a crisp, non-repetitive **Proactive Device Brief** covering: "
         "(1) **Progress & Floor Status** (cite concrete prior-report drain rates returned by `compare_with_previous_reports`, honor any `Same-Cycle Carry-Over Check` so yesterday's carry-over wakelocks/mAh are never misattributed to today, plus exact `Temporal Wake Pattern` burst windows vs quiet baseline and Companion Night rate vs Physical Standby Floor), "
         "(2) **New / Unaddressed Culprits** (lead with `Verified Actionable ADB Targets` AND `Verified Non-ADB Settings / Usage Levers`; "
         "if `Optimization Verdict [BASELINE_OPTIMAL_STOP]` appears, explicitly state no high-yield ADB culprits remain; never promote `Cached-Only Radio Tail` apps ahead of active wakelock/multicast culprits, and never repeat `Already Fully Restricted` apps or `LOW_YIELD` broadcast/router actions), "
@@ -2327,8 +2396,9 @@ def start_or_continue_device_advisor_stream(
             "focus_report_id": report["id"],
             "focus_scope": scope,
         }
-        if not raw_msg_text and preset_key in _ADVISOR_PRESETS:
+        if preset_key in _ADVISOR_PRESETS:
             user_msg["preset"] = preset_key
+        user_msg["has_user_note"] = bool(raw_msg_text)
         messages.append(user_msg)
         db.update_agent_session(session["id"], status="investigating", messages=messages, last_error={})
     elif created_new:

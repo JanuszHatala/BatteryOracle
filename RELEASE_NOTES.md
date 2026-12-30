@@ -4,6 +4,21 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.67 - 2026-12-30
+
+### New Features
+- **Proactive Advisor Observer ([forensic_engine.py](forensic_engine.py), [api_server.py](api_server.py), [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Added a fast, zero-LLM-cost Observer strip above the Agent composer that watches new bugreports, One-Shots, and Brain rules and surfaces compact cards only when something meaningful needs attention: unexplained overnight swings (`>= 30%`, with 1-click context chips like *Force-stopped apps* or *Toggled Wireless ADB*), daytime-only multicast locks that cleared overnight, One-Shot suggestions that conflict with pinned apps, or open experiments ready to score.
+- **Context-First Interactive Audits ([agent_service.py](agent_service.py), [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - On unaudited reports, you can now type what you changed (apps stopped, settings, test notes) directly in the composer and click **Audit** to pass your context into Turn 1.
+  - When you run a 1-click **Audit Report** on an unexplained `>= 30%` overnight swing without prior context, the Agent now pauses after running its tools and asks one crisp clarifying question before finalizing the brief. On quiet, stable days (or once you provide context), it skips questioning and goes straight to the findings.
+
+### Improvements & Fixes
+- **Self-ADB & Empty Multicast Lock Precision ([parser.py](parser.py), [telemetry_service.py](telemetry_service.py), [llm_manager.py](llm_manager.py)):**
+  - Recognizes Battery Oracle's own LAN Wireless ADB capture sessions (`dst_port >= 30000`) so reports stop misdiagnosing them as NAS SMB/SSDP/media traffic.
+  - Prevents guessing a multicast lock holder when `wifi_multicast_locks_held` is empty at capture time.
+  - Strengthened One-Shot Section 3 guardrails so pinned `[monitoring_rule]` apps are never flagged for Location permission or polling downgrades.
+
 ## Version 2.0.66 - 2026-12-28
 
 ### Improvements & Fixes

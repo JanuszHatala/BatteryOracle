@@ -616,3 +616,27 @@ class AuthMeResponse(BaseModel):
     role: str
     auth_source: str
     logout_url: Optional[str] = None
+
+
+# --- Proactive Advisor Observer Schemas ---
+
+class ObserverHint(BaseModel):
+    id: str
+    severity: str  # "positive" | "warning" | "info"
+    title: str
+    detail: str
+    interactive_prompt: Optional[str] = None
+    quick_chips: List[str] = Field(default_factory=list)
+    cta_label: Optional[str] = None
+    cta_message: Optional[str] = None
+    action_type: str  # "context_audit" | "message" | "preset"
+    action_preset: Optional[str] = None
+
+
+class ObserverHintsResponse(BaseModel):
+    report_id: Optional[int] = None
+    device_key: str
+    status: str  # "attention" | "stable"
+    summary_line: str
+    needs_user_context: bool = False
+    hints: List[ObserverHint] = Field(default_factory=list)

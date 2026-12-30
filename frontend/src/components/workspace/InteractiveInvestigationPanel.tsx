@@ -15,7 +15,8 @@ import {
   AgentMemoryItem,
   DeviceBrainCard,
   AgentExperiment,
-  AdbStatus
+  AdbStatus,
+  ObserverHintsResponse
 } from '../../types/api';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
@@ -371,6 +372,8 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
   const [memoryUpdates, setMemoryUpdates] = useState<Array<Record<string, any>>>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [qaHistory, setQaHistory] = useState<Array<{ round: number; answers: AgentAnswerItem[]; steps?: Array<Record<string, any>>; uiSteps?: InvestigationStep[]; compacted?: boolean }>>([]);
+  const [observerHints, setObserverHints] = useState<ObserverHintsResponse | null>(null);
+  const [dismissedHintIds, setDismissedHintIds] = useState<string[]>([]);
   const [experiments, setExperiments] = useState<AgentExperiment[]>([]);
   const [newExpTitle, setNewExpTitle] = useState('');
   const [newExpHypothesis, setNewExpHypothesis] = useState('');
@@ -1763,6 +1766,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
     const finalMsg = text || defaultReportPrompt;
     if (!explicitMessage) setFollowupInput('');
 
+    // Context-first composer: first free-text note on an unaudited report launches holistic Audit with context
+    if (!requestNewReport && !hasAnyAgentForReport && finalMsg) {
+      await handleAdvisorAction({ message: finalMsg, actionPreset: 'audit_device' });
+      return;
+    }
+
     if (!sessionId) {
       await handleAdvisorAction({ message: finalMsg, requestNewReport });
       return;
@@ -2078,6 +2087,33 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       hasReportFindings: reportFindings,
     };
   }, [messages, reportId, scope, hasAgentForScope, hasAnyAgentForReport]);
+
+  // Reset dismissed observer hints when switching reports
+  useEffect(() => {
+    setDismissedHintIds([]);
+  }, [reportId]);
+
+  // Fetch deterministic Advisor Observer hints (zero LLM cost)
+  useEffect(() => {
+    let cancelled = false;
+    if (!reportId) {
+      setObserverHints(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api.getReportObserverHints(reportId)
+        .then((res) => {
+          if (!cancelled) setObserverHints(res);
+        })
+        .catch(() => {
+          if (!cancelled) setObserverHints(null);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [reportId, scope, customStart, customEnd, artifacts.length]);
 
   const renderStepIcon = (kind: InvestigationStep['kind']) => {
     if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
@@ -4172,8 +4208,15 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
           );
         }
 
-        const showQuickAudit = !hasAnyAgentForReport && !hasAuditedReport;
+              const showQuickAudit = !hasAnyAgentForReport && !hasAuditedReport;
         const showQuickSaveDossier = !hasAnyAgentForReport && hasReportFindings;
+        const visibleHints = (observerHints?.hints || []).filter((h) => !dismissedHintIds.includes(h.id));
+        const showObserverCards = status !== 'running' && visibleHints.length > 0;
+        const showStableLine =
+          status !== 'running' &&
+          !hasAnyAgentForReport &&
+          observerHints?.status === 'stable' &&
+          Boolean(observerHints.summary_line);
         const shortReportTitle = formatReportShortLabel(reportId, reportName);
         const activeStep = status === 'running' ? steps.find((s) => s.status === 'in_progress') : undefined;
         const doneStepCount = steps.filter((s) => s.status === 'done').length;
@@ -4182,6 +4225,83 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
 
         return (
           <div className="shrink-0 pt-2 border-t border-slate-800 space-y-1.5">
+            {showObserverCards && (
+              <div className="space-y-1.5">
+                {visibleHints.slice(0, 2).map((hint) => {
+                  const toneClass =
+                    hint.severity === 'positive'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                      : hint.severity === 'warning'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200';
+                  return (
+                    <div
+                      key={hint.id}
+                      className={`px-2.5 py-2 rounded-lg border text-[11px] space-y-1.5 ${toneClass}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold leading-snug">{hint.title}</div>
+                          <div className="opacity-85 leading-snug">{hint.detail}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDismissedHintIds((prev) => [...prev, hint.id])}
+                          title="Dismiss hint"
+                          className="p-0.5 rounded opacity-60 hover:opacity-100 hover:bg-white/10 transition shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {hint.action_type === 'context_audit' && (hint.quick_chips || []).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {hint.interactive_prompt && (
+                            <span className="text-[10px] opacity-80 mr-1">{hint.interactive_prompt}</span>
+                          )}
+                          {hint.quick_chips.map((chip) => (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => handleAdvisorAction({ message: chip, actionPreset: 'audit_device' })}
+                              className="px-2 py-0.5 rounded-full border border-current/30 bg-slate-900/50 hover:bg-slate-900/80 text-[10px] font-medium transition cursor-pointer"
+                            >
+                              {chip}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {hint.cta_label && (
+                        <div className="pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (hint.action_type === 'preset' && hint.action_preset) {
+                                handleAdvisorAction({
+                                  actionPreset: hint.action_preset as 'audit_device' | 'evaluate_experiments'
+                                });
+                              } else {
+                                handleAdvisorAction({
+                                  message: hint.cta_message || hint.title,
+                                  actionPreset: hint.action_type === 'context_audit' ? 'audit_device' : undefined
+                                });
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded-md border border-current/35 bg-slate-900/60 hover:bg-slate-900/90 text-[10px] font-semibold transition cursor-pointer"
+                          >
+                            {hint.cta_label}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {showStableLine && (
+              <div className="px-2.5 py-1 rounded-md bg-slate-900/70 border border-slate-800 text-[11px] text-slate-400">
+                {observerHints?.summary_line}
+              </div>
+            )}
             {status === 'running' ? (
               <div
                 title={runningTooltip}
@@ -4334,7 +4454,11 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     }
                   }
                 }}
-                placeholder="Ask a follow-up about the report, request tweaks, or type /compact..."
+                placeholder={
+                  !hasAnyAgentForReport
+                    ? 'Share what changed (apps stopped, settings, test) or ask anything to start the audit...'
+                    : 'Ask a follow-up about the report, request tweaks, or type /compact...'
+                }
                 rows={2}
                 disabled={status === 'running'}
                 className="w-full bg-transparent px-3 pt-2.5 pb-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none font-sans"
@@ -4371,11 +4495,13 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                     type="button"
                     onClick={() => handleSendFollowup(false)}
                     disabled={status === 'running' || !followupInput.trim()}
-                    title="Send message"
+                    title={!hasAnyAgentForReport && followupInput.trim() ? 'Start holistic audit with your context' : 'Send message'}
                     className="h-7 px-2 @[340px]:px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium inline-flex items-center justify-center gap-1 transition disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Send className="w-3 h-3 shrink-0" />
-                    <span className="hidden @[280px]:inline">Send</span>
+                    <span className="hidden @[280px]:inline">
+                      {!hasAnyAgentForReport && followupInput.trim() ? 'Audit' : 'Send'}
+                    </span>
                   </button>
                 </div>
               </div>

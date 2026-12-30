@@ -25,7 +25,7 @@ import bugreport_archive
 import adb_service
 
 
-APP_VERSION = "2.0.66"
+APP_VERSION = "2.0.67"
 
 
 @asynccontextmanager
@@ -2014,6 +2014,52 @@ def list_report_artifacts_endpoint(report_id: int, scope: Optional[str] = None):
     if not rep:
         raise HTTPException(status_code=404, detail="Report not found.")
     return {"artifacts": db.list_report_artifacts(report_id, scope=scope)}
+
+
+@app.get("/api/v1/reports/{report_id}/observer-hints", response_model=schemas.ObserverHintsResponse)
+def get_report_observer_hints_endpoint(report_id: int):
+    import agent_brain
+    import forensic_engine
+
+    rep = db.get_report_by_id(report_id)
+    if not rep:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    device_key = rep.get("device_key") or agent_brain.normalize_device_key(rep.get("device_info", ""))
+    summaries = db.get_all_reports_summary(device_key=device_key)
+    prev_reports = []
+    for s in summaries:
+        sid = s.get("id")
+        if sid and sid < report_id:
+            full_p = db.get_report_by_id(sid)
+            if full_p:
+                prev_reports.append(full_p)
+            if len(prev_reports) >= 3:
+                break
+    active_memories = db.list_agent_memory(device_key=device_key, status="active")
+    artifacts = db.list_report_artifacts(report_id)
+    experiments = db.list_experiments(device_key)
+
+    has_user_note = False
+    dev_session = db.get_active_device_agent_session(device_key)
+    if dev_session:
+        for m in dev_session.get("messages") or []:
+            if (
+                m.get("role") == "user"
+                and m.get("focus_report_id") == report_id
+                and (m.get("has_user_note") or not m.get("preset"))
+            ):
+                has_user_note = True
+                break
+
+    return forensic_engine.compute_observer_hints(
+        rep,
+        device_key,
+        prev_reports=prev_reports,
+        active_memories=active_memories,
+        artifacts=artifacts,
+        experiments=experiments,
+        has_user_note=has_user_note,
+    )
 
 
 @app.get("/api/v1/artifacts/{artifact_id}")

@@ -828,6 +828,14 @@ def _classify_wake_packet_hint(proto: str, src_ip: str, dst_port: Optional[int],
         and zero_ack_count >= max(3, count // 2)
     ):
         return "persistent LAN TCP keepalive (e.g. Wireless ADB / local dev daemon)"
+    if (
+        proto == "TCP"
+        and _is_private_ipv4(src_ip)
+        and dst_port is not None
+        and dst_port >= 30000
+        and count >= 5
+    ):
+        return "LAN high-port TCP session (e.g. Wireless ADB / local transfer)"
     return ""
 
 

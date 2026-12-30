@@ -651,6 +651,12 @@ def _format_forensics_for_llm(
             out.append(
                 "  (Note: Active multicast lock is held by Google Play Services for mDNS/Cast/Nearby discovery - NEVER recommend force-stopping com.google.android.gms in Settings UI or via 'adb shell am force-stop', and NEVER AppOps-restrict it; it restarts immediately and disrupts FCM push.)"
             )
+    elif (rollup_summary.get("wifi_multicast_pct") or 0.0) >= 5.0:
+        out.append(
+            "• Active Wi-Fi Multicast Lock Holders (dumpsys wifi): NONE active at capture time "
+            f"(even though Wi-Fi multicast lock was held {rollup_summary.get('wifi_multicast_pct', 0.0):.1f}% earlier in the window). "
+            "Do NOT guess or invent a lock holder (such as MdnsServiceBrowserImpl) unless verified in raw dumpsys."
+        )
     wlan_rx = mc_for.get("wlan_wake_reasons") or {}
     dhd_delta = mc_for.get("dhd_rx_wake_delta") or {}
     if (dhd_delta.get("delta_total") or 0) > 0 or (dhd_delta.get("top_wake_packets") or []):
@@ -661,10 +667,22 @@ def _format_forensics_for_llm(
         )
         top_pkts = dhd_delta.get("top_wake_packets") or []
         if top_pkts:
+            local_host_ips: set[str] = set()
+            try:
+                import adb_service as _adb_svc
+                local_host_ips = set(_adb_svc._detect_non_loopback_ipv4s() or [])
+            except Exception:
+                local_host_ips = set()
             pkt_strs = []
             for p in top_pkts[:3]:
                 port_s = f" -> device :{p['dst_port']}" if p.get("dst_port") is not None else " -> device"
                 hint_s = f" [{p['service_hint']}]" if p.get("service_hint") else ""
+                if (
+                    p.get("proto") == "TCP"
+                    and p.get("src_ip") in local_host_ips
+                    and (p.get("dst_port") or 0) >= 30000
+                ):
+                    hint_s += " [Battery Oracle host / Wireless ADB capture traffic - do NOT misattribute to NAS SMB/SSDP/media services]"
                 pkt_strs.append(f"{p['proto']} src {p['src_ip']}{port_s} ({p['count']}x{hint_s})")
             delta_line += " | Top wake packet sources: " + "; ".join(pkt_strs)
         out.append(delta_line)
