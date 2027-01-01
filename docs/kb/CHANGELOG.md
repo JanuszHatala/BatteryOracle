@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.68] - 2027-01-01
+- **New Year Timeline Rollover Fix (`parser.py`, `telemetry_service.py`, `backfill_reports.py`, `tests/test_parser.py`):** Added `_resolve_history_start_year` to detect `12 -> 01` year wraps (and Jan 1 captures whose history ends on Dec 31) so Battery History start years are anchored backward from the capture timestamp instead of stamping `12-31` rows with the new year; updated `extract_timeline_events`, `extract_timeline_rollups`, and `extract_battery_history` to roll `cur_year` forward on `12 -> 01` transitions; replaced hardcoded `"2026"` fallbacks with `datetime.now().year` and passed `reference_ts` at all call sites.
+
 ## [2.0.67] - 2026-12-30
 - **Precision Fixes (`parser.py`, `telemetry_service.py`, `llm_manager.py`, `tests/test_telemetry_service.py`):** Extended `_classify_wake_packet_hint` to tag high-port private TCP sessions (`>= 30000`, `count >= 5`) even with `0` zero-ack packets; annotated local host LAN IP traffic as Wireless ADB capture traffic in `_format_forensics_for_llm`; added an explicit `"NONE active at capture time"` guard when `locks_held == []` and `wifi_multicast_pct >= 5%`; prohibited recommending Location permission or polling changes on pinned `[monitoring_rule]` packages in `single_diagnosis` Section 3.
 - **Deterministic Advisor Observer (`forensic_engine.py`, `schemas.py`, `api_server.py`, `tests/test_forensic_engine.py`):** Added zero-LLM `compute_observer_hints` and `GET /api/v1/reports/{report_id}/observer-hints` detecting unexplained overnight swings (`>= 30%`), day-vs-night multicast divergence, One-Shot vs. Brain pinned-app conflicts, and open experiments.

@@ -4,6 +4,13 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.68 - 2027-01-01
+
+### Bug Fixes
+- **New Year's Eve Date Rollover Fix ([parser.py](parser.py), [telemetry_service.py](telemetry_service.py), [backfill_reports.py](backfill_reports.py)):**
+  - Fixed a year-boundary bug where bugreports captured on January 1 stamped December 31 Battery History lines with the new year (`2027-12-31` instead of `2026-12-31`), inverting the timeline into an 8,760-hour window, skewing awake/wakeup rates, and pushing auto-detected Night bounds to `Dec 30-31, 2027`.
+  - All three Battery History extractors (`history`, `events`, and `rollups`) now resolve the true starting year backward from the capture timestamp and roll forward across `Dec -> Jan` boundaries cleanly.
+
 ## Version 2.0.67 - 2026-12-30
 
 ### New Features
