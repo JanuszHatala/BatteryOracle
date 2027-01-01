@@ -185,11 +185,13 @@ def upsert_memory(
     pinned: Optional[bool] = None,
     status: str = "active",
     from_llm: bool = False,
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     """Insert or deduplicate-update a Tier-2 memory entry and refresh the Tier-1 Core Device Card."""
     clean_cat = category if category in VALID_CATEGORIES else "environment_fact"
     clean_entity = (entity_key or "general").strip()[:160]
     clean_summary = (summary or "").strip()[:320]
+    if any(tok in clean_entity.lower() for tok in ("dossier_saved", "report_saved")):
+        return None
     eff_pinned = pinned
     if from_llm:
         if clean_cat == "user_preference" and (

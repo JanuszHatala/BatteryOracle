@@ -1013,6 +1013,8 @@ def _apply_memory_updates(
             pinned=mu.get("pinned"),
             from_llm=True,
         )
+        if not saved_m:
+            continue
         applied_memories.append({
             "id": saved_m["id"],
             "category": saved_m["category"],
@@ -1364,10 +1366,11 @@ def _run_agent_loop_stream(
                 sig = f"adb_inspect:{norm_adb_cmd}|{norm_rx}|{norm_ser}"
                 is_dup_adb_cmd = adb_cmd_counts.get(norm_adb_cmd, 0) >= 2
             else:
+                sig_args = {k: v for k, v in t_args.items() if k != "limit"} if t_name == "query_timeline_window" else t_args
                 try:
-                    sig = f"{t_name}:{json.dumps(t_args, sort_keys=True, default=str)}"
+                    sig = f"{t_name}:{json.dumps(sig_args, sort_keys=True, default=str)}"
                 except Exception:
-                    sig = f"{t_name}:{str(t_args)}"
+                    sig = f"{t_name}:{str(sig_args)}"
             cmp_scope = str(t_args.get("scope") or scope).strip().lower() or scope
             cmp_cnt = int(t_args.get("count", 4)) if t_name == "compare_with_previous_reports" else 0
             is_dup_compare = (

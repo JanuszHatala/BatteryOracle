@@ -4,6 +4,18 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.69 - 2027-01-01
+
+### Bug Fixes & Improvements
+- **Responsive Discharge Chart Zoom Controls ([DischargeChart.tsx](frontend/src/components/workspace/DischargeChart.tsx)):**
+  - Zoom, pan, and reset icons now wrap cleanly inside narrow chart panels instead of getting clipped off the right edge.
+- **Smarter Advisor Observer Dismissal ([forensic_engine.py](forensic_engine.py), [InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - Clicking any Observer hint chip or action button immediately dismisses that card so it never stays stuck asking for the same action, and One-Shot vs. Brain conflict banners automatically clear once an interactive Dossier reconciles the report.
+- **Better Timeline Analysis & Guardrails ([agent_tools.py](agent_tools.py), [agent_service.py](agent_service.py), [agent_brain.py](agent_brain.py), [llm_manager.py](llm_manager.py)):**
+  - `query_timeline_window` now summarizes the top active packages across the entire window instead of only the first few events, prevents repeated loop calls that only vary `limit`, and clarifies that `#TikTokWorker#` inside `com.google.*` packages is Google's internal WorkManager library rather than the TikTok app.
+  - Stopped saving meta-status `dossier_saved`/`report_saved` entries into Agent Brain memory.
+  - Strengthened One-Shot Section 3 safety rules to forbid changing Google Play Services Location permissions to "Ask every time" and to keep pinned apps untouched under `BASELINE_OPTIMAL_STOP`.
+
 ## Version 2.0.68 - 2027-01-01
 
 ### Bug Fixes

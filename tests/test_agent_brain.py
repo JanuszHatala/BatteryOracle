@@ -240,5 +240,26 @@ def test_brain_demotes_telemetry_user_preference_and_consolidates_multicast():
     assert m_qcom_dup["id"] == m_qcom["id"]
 
 
+def test_upsert_memory_skips_dossier_saved_meta_entries():
+    res = agent_brain.upsert_memory(
+        "Google Blazer",
+        "user_preference",
+        "setting:global:dossier_saved_r105",
+        "Saved Optimization Dossier for Day 92.",
+        report_id=105,
+        from_llm=True,
+    )
+    assert res is None
+    res2 = agent_brain.upsert_memory(
+        "Google Blazer",
+        "user_preference",
+        "setting:global:report_saved_r105",
+        "Saved report for Day 92.",
+        report_id=105,
+        from_llm=True,
+    )
+    assert res2 is None
+
+
 
 

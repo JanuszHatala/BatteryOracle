@@ -4,6 +4,11 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.69] - 2027-01-01
+- **Discharge Chart Toolbar Wrap (`DischargeChart.tsx`):** Removed `shrink-0` and added `min-w-0 max-w-full flex-wrap` to the zoom controls so zoom/pan/reset icons wrap cleanly inside narrow panels instead of clipping.
+- **Observer Reconciliation & Dismiss UX (`forensic_engine.py`, `InteractiveInvestigationPanel.tsx`):** Suppressed `oneshot_brain_conflict` once an interactive Dossier exists for the report, immediately dismissed Observer cards on chip/CTA click, and refreshed hints after message turns.
+- **Timeline Tool Summary, `#TikTokWorker#` Disambiguation & Brain Hygiene (`agent_tools.py`, `agent_service.py`, `agent_brain.py`, `llm_manager.py`):** Added `[Top Active Packages in Window]` aggregation and Google `#TikTokWorker#` WorkManager disambiguation to `query_timeline_window`; ignored `limit` when deduplicating repeated `query_timeline_window` calls; skipped `dossier_saved`/`report_saved` meta-status Brain entries; prohibited GMS Location permission downgrades and pinned-app Section 3 action items under `BASELINE_OPTIMAL_STOP`.
+
 ## [2.0.68] - 2027-01-01
 - **New Year Timeline Rollover Fix (`parser.py`, `telemetry_service.py`, `backfill_reports.py`, `tests/test_parser.py`):** Added `_resolve_history_start_year` to detect `12 -> 01` year wraps (and Jan 1 captures whose history ends on Dec 31) so Battery History start years are anchored backward from the capture timestamp instead of stamping `12-31` rows with the new year; updated `extract_timeline_events`, `extract_timeline_rollups`, and `extract_battery_history` to roll `cur_year` forward on `12 -> 01` transitions; replaced hardcoded `"2026"` fallbacks with `datetime.now().year` and passed `reference_ts` at all call sites.
 
