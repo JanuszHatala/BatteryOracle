@@ -4,6 +4,9 @@ For plain-language user release notes, see [RELEASE_NOTES.md](../../RELEASE_NOTE
 
 ## [Unreleased]
 
+## [2.0.70] - 2027-01-01
+- **Sticky Report Context Dividers (`InteractiveInvestigationPanel.tsx`):** Grouped Agent chat messages into per-report `<section>` containers with `position: sticky; top: 0` `Day XX (#ID)` divider headers and theme-matched frosted backdrops so the active bugreport context stays pinned while scrolling and cleanly hands off to the previous/next report section. Inline scope-only dividers remain inside their parent report section.
+
 ## [2.0.69] - 2027-01-01
 - **Discharge Chart Toolbar Wrap (`DischargeChart.tsx`):** Removed `shrink-0` and added `min-w-0 max-w-full flex-wrap` to the zoom controls so zoom/pan/reset icons wrap cleanly inside narrow panels instead of clipping.
 - **Observer Reconciliation & Dismiss UX (`forensic_engine.py`, `InteractiveInvestigationPanel.tsx`):** Suppressed `oneshot_brain_conflict` once an interactive Dossier exists for the report, immediately dismissed Observer cards on chip/CTA click, and refreshed hints after message turns.
