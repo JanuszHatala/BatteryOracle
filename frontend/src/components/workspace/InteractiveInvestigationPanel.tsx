@@ -2401,55 +2401,91 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
         </div>
       )}
 
-      {/* Agent Sequence: Inline Clickable Artifact Cards & Continuous Post-Report Chat */}
-      {messages.length > 0 && (
-        <div className="space-y-2.5">
-          {messages.map((msg, idx) => {
-            if (msg.type === 'focus_switch') {
-              let prevReportId: number | undefined = undefined;
-              for (let j = idx - 1; j >= 0; j--) {
-                const prev = messages[j];
-                if (prev.type === 'focus_switch' && prev.report_id !== undefined) {
-                  prevReportId = prev.report_id;
-                  break;
-                }
-                if (prev.focus_report_id !== undefined) {
-                  prevReportId = prev.focus_report_id;
-                  break;
-                }
-              }
-              const isReportChange = prevReportId === undefined || (msg.report_id !== undefined && msg.report_id !== prevReportId);
-              const focusTitle = `Focused on ${msg.report_name || `Report #${msg.report_id}`} (${SCOPE_LABELS[msg.scope || ''] || msg.scope})${msg.created_at ? ` · ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}` : ''}`;
+      {/* Agent Sequence: Grouped by Report Context with Sticky Dividers */}
+      {messages.length > 0 && (() => {
+        type ChatSection = {
+          key: string;
+          header: { msg: AgentMessage; idx: number; title: string } | null;
+          items: Array<{ msg: AgentMessage; idx: number }>;
+        };
+        const sections: ChatSection[] = [];
+        let lastReportId: number | undefined = undefined;
+        let currentSection: ChatSection | null = null;
 
-              if (isReportChange) {
-                return (
-                  <div key={`focus-${idx}`} className="pt-4 pb-1.5 flex items-center gap-2.5">
+        for (let idx = 0; idx < messages.length; idx++) {
+          const msg = messages[idx];
+          if (msg.type === 'focus_switch') {
+            const isReportChange =
+              lastReportId === undefined || (msg.report_id !== undefined && msg.report_id !== lastReportId);
+            if (msg.report_id !== undefined) lastReportId = msg.report_id;
+            const focusTitle = `Focused on ${msg.report_name || `Report #${msg.report_id}`} (${SCOPE_LABELS[msg.scope || ''] || msg.scope})${msg.created_at ? ` · ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}` : ''}`;
+            if (isReportChange) {
+              currentSection = {
+                key: `sec-${msg.report_id ?? 'x'}-${idx}`,
+                header: { msg, idx, title: focusTitle },
+                items: []
+              };
+              sections.push(currentSection);
+            } else {
+              if (!currentSection) {
+                currentSection = { key: `sec-init-${idx}`, header: null, items: [] };
+                sections.push(currentSection);
+              }
+              currentSection.items.push({ msg, idx });
+            }
+          } else {
+            if (msg.focus_report_id !== undefined) lastReportId = msg.focus_report_id;
+            if (!currentSection) {
+              currentSection = { key: `sec-init-${idx}`, header: null, items: [] };
+              sections.push(currentSection);
+            }
+            currentSection.items.push({ msg, idx });
+          }
+        }
+
+        return (
+          <div className="space-y-4">
+            {sections.map((sec) => (
+              <section key={sec.key} className="space-y-2.5">
+                {sec.header && (
+                  <div
+                    className={`sticky top-0 z-10 py-2 -mx-1 px-1 flex items-center gap-2.5 backdrop-blur-md ${
+                      theme === 'dark' ? 'bg-slate-950/90' : 'bg-white/90'
+                    }`}
+                  >
                     <div className="flex-1 h-[2px] bg-gradient-to-r from-transparent via-indigo-500/45 to-indigo-500/45" />
                     <span
-                      title={focusTitle}
-                      className="px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 font-semibold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap"
+                      title={sec.header.title}
+                      className={`px-3 py-1 rounded-full border font-semibold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs ${
+                        theme === 'dark'
+                          ? 'bg-indigo-950/90 border-indigo-500/45 text-indigo-200'
+                          : 'bg-indigo-50 border-indigo-300/80 text-indigo-700'
+                      }`}
                     >
                       <FileText className="w-3 h-3 text-indigo-400 shrink-0" />
-                      <span>{formatReportShortLabel(msg.report_id, msg.report_name)} · {SCOPE_LABELS[msg.scope || ''] || msg.scope}</span>
+                      <span>
+                        {formatReportShortLabel(sec.header.msg.report_id, sec.header.msg.report_name)} · {SCOPE_LABELS[sec.header.msg.scope || ''] || sec.header.msg.scope}
+                      </span>
                     </span>
                     <div className="flex-1 h-[2px] bg-gradient-to-l from-transparent via-indigo-500/45 to-indigo-500/45" />
                   </div>
-                );
-              }
-
-              return (
-                <div key={`focus-${idx}`} className="py-1 flex items-center gap-2 text-[10px] text-slate-500">
-                  <div className="flex-1 border-t border-dashed border-slate-700/80" />
-                  <span
-                    title={focusTitle}
-                    className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium whitespace-nowrap"
-                  >
-                    Scope: {SCOPE_LABELS[msg.scope || ''] || msg.scope}
-                  </span>
-                  <div className="flex-1 border-t border-dashed border-slate-700/80" />
-                </div>
-              );
-            }
+                )}
+                {sec.items.map(({ msg, idx }) => {
+                  if (msg.type === 'focus_switch') {
+                    const focusTitle = `Focused on ${msg.report_name || `Report #${msg.report_id}`} (${SCOPE_LABELS[msg.scope || ''] || msg.scope})${msg.created_at ? ` · ${formatDateTime(msg.created_at, { includeYear: true, includeSeconds: true })}` : ''}`;
+                    return (
+                      <div key={`focus-${idx}`} className="py-1 flex items-center gap-2 text-[10px] text-slate-500">
+                        <div className="flex-1 border-t border-dashed border-slate-700/80" />
+                        <span
+                          title={focusTitle}
+                          className="px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400 font-medium whitespace-nowrap"
+                        >
+                          Scope: {SCOPE_LABELS[msg.scope || ''] || msg.scope}
+                        </span>
+                        <div className="flex-1 border-t border-dashed border-slate-700/80" />
+                      </div>
+                    );
+                  }
             if (msg.type === 'artifact') {
               const artSteps = msg.steps ? mapRawTraceToSteps(msg.steps, `msg-${idx}`) : [];
               return (
@@ -2710,9 +2746,12 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                 </div>
               </div>
             );
-          })}
-        </div>
-      )}
+                })}
+              </section>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* Idle / Empty State with Contextual Advisor Starters */}
       {status === 'idle' && !sessionId && messages.length === 0 && (

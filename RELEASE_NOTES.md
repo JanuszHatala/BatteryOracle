@@ -4,6 +4,12 @@ User-facing summary of each published Battery Oracle version. For technical engi
 
 ---
 
+## Version 2.0.70 - 2027-01-01
+
+### UI & UX Improvements
+- **Sticky Bugreport Context Dividers ([InteractiveInvestigationPanel.tsx](frontend/src/components/workspace/InteractiveInvestigationPanel.tsx)):**
+  - The `Day XX (#ID)` divider lines in the Agent chat now stick to the top of the scroll area as you read through a report's conversation and smoothly hand off to the next or previous bugreport divider as you scroll between contexts (with a subtle frosted backdrop in both light and dark modes).
+
 ## Version 2.0.69 - 2027-01-01
 
 ### Bug Fixes & Improvements
