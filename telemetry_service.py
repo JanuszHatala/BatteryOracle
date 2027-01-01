@@ -71,8 +71,10 @@ def process_bugreport_upload(
         wakeup_reason_lines = parser.extract_wakeup_reasons(target_txt)
         extras = parser.extract_batterystats_extras(target_txt, uid_map=uid_map)
         year_match = re.search(r"(\d{4})", file_timestamp or "")
-        base_year = year_match.group(1) if year_match else "2026"
-        timeline_rollups = parser.extract_timeline_rollups(target_txt, base_year=base_year, uid_map=uid_map)
+        base_year = year_match.group(1) if year_match else str(datetime.now().year)
+        timeline_rollups = parser.extract_timeline_rollups(
+            target_txt, base_year=base_year, uid_map=uid_map, reference_ts=file_timestamp
+        )
         structured_telemetry = parser.parse_structured_telemetry(
             power_lines,
             wake_lines,
@@ -93,8 +95,8 @@ def process_bugreport_upload(
         if progress_callback:
             progress_callback("history", 65, "Extracting battery discharge & timeline history...")
 
-        history_df = parser.extract_battery_history(target_txt, base_year=base_year)
-        raw_timeline_events = parser.extract_timeline_events(target_txt, base_year=base_year)
+        history_df = parser.extract_battery_history(target_txt, base_year=base_year, reference_ts=file_timestamp)
+        raw_timeline_events = parser.extract_timeline_events(target_txt, base_year=base_year, reference_ts=file_timestamp)
         timeline_events = parser.compact_timeline_events(raw_timeline_events)
 
         initial_analysis = ""
@@ -1215,7 +1217,10 @@ def run_single_diagnosis(
             fname = report.get("filename")
             if fname and os.path.exists(fname):
                 try:
-                    raw_events = parser.extract_timeline_events(fname)
+                    rep_ts = report.get("timestamp_str") or ""
+                    ym = re.search(r"(\d{4})", rep_ts)
+                    fb_year = ym.group(1) if ym else str(datetime.now().year)
+                    raw_events = parser.extract_timeline_events(fname, base_year=fb_year, reference_ts=rep_ts)
                 except Exception:
                     raw_events = []
         if raw_events:

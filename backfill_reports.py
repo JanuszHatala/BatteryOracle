@@ -52,8 +52,10 @@ def _reparse_report_file(filepath: str, filename: str, timestamp_str: str) -> Di
         wakeup_reason_lines = parser.extract_wakeup_reasons(target_txt)
         extras = parser.extract_batterystats_extras(target_txt, uid_map=uid_map)
         year_match = re.search(r"(\d{4})", timestamp_str or "")
-        base_year = year_match.group(1) if year_match else "2026"
-        timeline_rollups = parser.extract_timeline_rollups(target_txt, base_year=base_year, uid_map=uid_map)
+        base_year = year_match.group(1) if year_match else str(datetime.now().year)
+        timeline_rollups = parser.extract_timeline_rollups(
+            target_txt, base_year=base_year, uid_map=uid_map, reference_ts=timestamp_str
+        )
         structured_telemetry = parser.parse_structured_telemetry(
             power_lines,
             wake_lines,
@@ -70,8 +72,8 @@ def _reparse_report_file(filepath: str, filename: str, timestamp_str: str) -> Di
         summary_text += "\n\nPartial Wakelocks:\n" + "".join(clean_wake)
         chart_df = parser.extract_chart_data(clean_power, uid_map, structured_telemetry=structured_telemetry)
 
-        history_df = parser.extract_battery_history(target_txt, base_year=base_year)
-        raw_events = parser.extract_timeline_events(target_txt, base_year=base_year)
+        history_df = parser.extract_battery_history(target_txt, base_year=base_year, reference_ts=timestamp_str)
+        raw_events = parser.extract_timeline_events(target_txt, base_year=base_year, reference_ts=timestamp_str)
         timeline_events = parser.compact_timeline_events(raw_events)
 
         return {

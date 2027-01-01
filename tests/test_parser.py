@@ -718,6 +718,58 @@ def test_sanitize_ai_output_large_uid_map_fast_and_accurate():
     assert elapsed_ms < 200.0
 
 
+def test_new_year_rollover_history_events_and_rollups(tmp_path):
+    import pandas as pd
+
+    sample = tmp_path / "bugreport_nye.txt"
+    sample.write_text(
+        "\n".join([
+            "Battery History (10% used, 100KB):",
+            "  12-31 22:00:00.000 090 c0800010 +running +screen +wifi",
+            "  12-31 23:55:00.000 087 c0800010 -screen",
+            "  01-01 00:05:00.000 086 c0800010 +running wakeupap=u0a100",
+            "  01-01 06:30:00.000 081 c0800010 +screen",
+            "Per-PID Stats:",
+        ]),
+        encoding="utf-8",
+    )
+
+    hist_df = parser.extract_battery_history(str(sample), base_year="2027", reference_ts="2027 01 01 10 50 51")
+    assert not hist_df.empty
+    min_t = hist_df["Time"].min().to_pydatetime()
+    max_t = hist_df["Time"].max().to_pydatetime()
+    assert min_t == pd.Timestamp("2026-12-31 22:00:00").to_pydatetime()
+    assert max_t == pd.Timestamp("2027-01-01 06:30:00").to_pydatetime()
+    assert round((max_t - min_t).total_seconds() / 3600.0, 2) == 8.5
+
+    ns, ne = parser.get_latest_night_window(min_t, max_t, start_hour=22, end_hour=6, history_df=hist_df)
+    assert ns.date().isoformat() == "2026-12-31"
+    assert ne.date().isoformat() == "2027-01-01"
+
+    events = parser.extract_timeline_events(str(sample), base_year="2027", reference_ts="2027 01 01 10 50 51")
+    assert events[0]["time_str"].startswith("2026-12-31")
+    assert events[-1]["time_str"].startswith("2027-01-01")
+
+    rollups = parser.extract_timeline_rollups(str(sample), base_year="2027", reference_ts="2027 01 01 10 50 51")
+    assert rollups["history_span"]["start"].startswith("2026-12-31")
+    assert rollups["history_span"]["end"].startswith("2027-01-01")
+
+    # Edge case: capture on Jan 1 while history ends on Dec 31 (no rollover inside file)
+    dec31_only = tmp_path / "bugreport_dec31_only.txt"
+    dec31_only.write_text(
+        "\n".join([
+            "Battery History (5% used, 50KB):",
+            "  12-31 21:00:00.000 092 c0800010 +running",
+            "  12-31 23:59:00.000 089 c0800010 -running",
+            "Per-PID Stats:",
+        ]),
+        encoding="utf-8",
+    )
+    hist_dec = parser.extract_battery_history(str(dec31_only), base_year="2027", reference_ts="2027 01 01 00 05 00")
+    assert hist_dec["Time"].min() == pd.Timestamp("2026-12-31 21:00:00")
+    assert hist_dec["Time"].max() == pd.Timestamp("2026-12-31 23:59:00")
+
+
 
 
 

@@ -1599,14 +1599,88 @@ def parse_structured_telemetry(
         result["timeline_rollups"] = timeline_rollups
     return result
 
-def extract_timeline_events(filepath, base_year="2026"):
+def _resolve_history_start_year(
+    filepath: str,
+    base_year: Optional[str] = None,
+    reference_ts: Optional[str] = None,
+) -> int:
+    """Resolve the starting calendar year for Android Battery History (which omits years)."""
+    ref_year: Optional[int] = None
+    ref_month: Optional[int] = None
+    if reference_ts:
+        m_ref = re.search(r"(\d{4})\D+(\d{1,2})", str(reference_ts))
+        if m_ref:
+            ref_year = int(m_ref.group(1))
+            ref_m_cand = int(m_ref.group(2))
+            if 1 <= ref_m_cand <= 12:
+                ref_month = ref_m_cand
+
+    if base_year is not None and str(base_year).isdigit():
+        end_year = int(base_year)
+    elif ref_year is not None:
+        end_year = ref_year
+    else:
+        end_year = datetime.now().year
+
+    history_regex = re.compile(r'^\s+(\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d{3})\s+[a-f0-9]{8}')
+    in_history = False
+    prev_month: Optional[int] = None
+    last_month: Optional[int] = None
+    year_wraps = 0
+
+    def _scan_stream(f) -> None:
+        nonlocal in_history, prev_month, last_month, year_wraps
+        for line in f:
+            if isinstance(line, bytes):
+                line = line.decode("utf-8", errors="ignore")
+            if "Battery History" in line:
+                in_history = True
+                continue
+            if in_history and (line.startswith("Per-PID Stats:") or line.startswith("DUMP OF SERVICE")):
+                break
+            if not in_history:
+                continue
+            if len(line) > 25 and line[2:4].isdigit() and line[4] == '-':
+                match = history_regex.search(line)
+                if match:
+                    month_num = int(match.group(1)[:2])
+                    if prev_month == 12 and month_num == 1:
+                        year_wraps += 1
+                    prev_month = month_num
+                    last_month = month_num
+
+    if str(filepath).endswith(".zip"):
+        try:
+            with zipfile.ZipFile(filepath, "r") as z:
+                for name in z.namelist():
+                    if name.endswith(".txt") and ("bugreport" in name or name.startswith("bugreport-")):
+                        with z.open(name) as f:
+                            _scan_stream(io.TextIOWrapper(f, encoding="utf-8", errors="ignore"))
+                        break
+        except Exception:
+            pass
+    else:
+        try:
+            with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
+                _scan_stream(f)
+        except Exception:
+            pass
+
+    if ref_month == 1 and last_month == 12:
+        end_year -= 1
+    return end_year - year_wraps
+
+
+def extract_timeline_events(filepath, base_year=None, reference_ts=None):
     """Extract all timestamped Battery History events (wakelocks, wakeups, jobs, syncs, gps, screen, running)."""
     events = []
     in_history = False
+    cur_year = _resolve_history_start_year(filepath, base_year=base_year, reference_ts=reference_ts)
+    prev_month = None
     history_regex = re.compile(r'^\s+(\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d{3})\s+[a-f0-9]{8}')
 
     def _process_file(f):
-        nonlocal in_history, events
+        nonlocal in_history, events, cur_year, prev_month
         for line in f:
             if isinstance(line, bytes):
                 line = line.decode('utf-8', errors='ignore')
@@ -1618,7 +1692,12 @@ def extract_timeline_events(filepath, base_year="2026"):
             if in_history and len(line) > 25 and line[2:4].isdigit() and line[4] == '-':
                 match = history_regex.search(line)
                 if match:
-                    time_str = f"{base_year}-" + match.group(1)
+                    ts_md_hms = match.group(1)
+                    month_num = int(ts_md_hms[:2])
+                    if prev_month == 12 and month_num == 1:
+                        cur_year += 1
+                    prev_month = month_num
+                    time_str = f"{cur_year}-" + ts_md_hms
                     lvl = int(match.group(2))
                     tokens = line.split()
                     events.append({
@@ -1681,8 +1760,9 @@ _WIFI_WAKE_KEYWORDS = (
 
 def extract_timeline_rollups(
     filepath: str,
-    base_year: str = "2026",
+    base_year: Optional[str] = None,
     uid_map: Optional[Dict[str, str]] = None,
+    reference_ts: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Streaming 100%-coverage Battery History rollup into 15-minute buckets plus wakeupap burst detection."""
     uid_map = uid_map or {}
@@ -1706,7 +1786,7 @@ def extract_timeline_rollups(
     last_ts: Optional[str] = None
     prev_dt: Optional[datetime] = None
     prev_month: Optional[int] = None
-    cur_year = int(base_year) if str(base_year).isdigit() else 2026
+    cur_year = _resolve_history_start_year(filepath, base_year=base_year, reference_ts=reference_ts)
 
     is_running = False
     is_screen_on = False
@@ -2249,10 +2329,12 @@ def evaluate_stats_coverage(
     }
 
 
-def extract_battery_history(filepath, base_year="2026"):
+def extract_battery_history(filepath, base_year=None, reference_ts=None):
     """Extract battery level over time, screen state, and charging state from Battery History."""
     timeline = {"Time": [], "Level": [], "Screen": [], "Charging": []}
     in_history = False
+    cur_year = _resolve_history_start_year(filepath, base_year=base_year, reference_ts=reference_ts)
+    prev_month = None
     last_level = None
     last_screen = None
     last_charging = None
@@ -2286,7 +2368,12 @@ def extract_battery_history(filepath, base_year="2026"):
                             current_charging = "no"
 
                         lvl = int(match.group(2))
-                        time_str = f"{base_year}-" + match.group(1)
+                        ts_md_hms = match.group(1)
+                        month_num = int(ts_md_hms[:2])
+                        if prev_month == 12 and month_num == 1:
+                            cur_year += 1
+                        prev_month = month_num
+                        time_str = f"{cur_year}-" + ts_md_hms
                         last_point_raw = (time_str, lvl, current_screen, current_charging)
                         # Record when level, screen state, or charging state changes
                         if 0 <= lvl <= 100 and (
