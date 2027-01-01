@@ -510,6 +510,9 @@ def execute_tool(
         )
         uid_map = parser.extract_uid_mapping_from_text(target_report.get("summary_text", ""))
         matched = []
+        pkg_stats: Dict[str, Dict[str, int]] = {}
+        saw_google_tiktok_worker = False
+        tok_uid_re = re.compile(r"(?:wakeupap|\+job|\+wake_lock|\+sync|\+gps)=(u\d+a\d+|\d+)")
         for ev in events:
             t_str = ev.get("time_str", "")
             try:
@@ -527,7 +530,52 @@ def execute_tool(
                     expanded += f" {pkg}"
             if not filter_text or filter_text in expanded.lower():
                 matched.append(f"{t_str[5:19]} L{ev.get('level')}: {', '.join(tokens[:4])}")
+                if "#tiktokworker#" in joined.lower():
+                    for _, pkg in uid_map.items():
+                        if pkg.startswith("com.google.") and pkg in expanded:
+                            saw_google_tiktok_worker = True
+                            break
+                for tok in tokens:
+                    tm = tok_uid_re.search(tok)
+                    if not tm:
+                        continue
+                    uid = tm.group(1)
+                    pkg = uid_map.get(uid) or uid
+                    entry = pkg_stats.setdefault(pkg, {"wakeups": 0, "jobs": 0, "wakelocks": 0, "syncs": 0, "gps": 0, "total": 0})
+                    if tok.startswith("wakeupap="):
+                        entry["wakeups"] += 1
+                    elif tok.startswith("+job="):
+                        entry["jobs"] += 1
+                    elif tok.startswith("+wake_lock="):
+                        entry["wakelocks"] += 1
+                    elif tok.startswith("+sync="):
+                        entry["syncs"] += 1
+                    elif tok.startswith("+gps="):
+                        entry["gps"] += 1
+                    entry["total"] += 1
         lines = [f"[Timeline Events R#{target_report['id']} in {eff_scope} matching '{filter_text or 'ALL'}': {len(matched)} total]"]
+        if pkg_stats:
+            top_pkgs = sorted(pkg_stats.items(), key=lambda kv: kv[1]["total"], reverse=True)[:10]
+            lines.append(f"[Top Active Packages in Window ({len(matched)} matched events)]")
+            for pkg, st in top_pkgs:
+                friendly = parser.COMMON_APP_LABELS.get(pkg, pkg)
+                label = f"{friendly} ({pkg})" if friendly != pkg else pkg
+                parts = []
+                if st["wakeups"]:
+                    parts.append(f"wakeups={st['wakeups']}")
+                if st["jobs"]:
+                    parts.append(f"jobs={st['jobs']}")
+                if st["wakelocks"]:
+                    parts.append(f"wakelocks={st['wakelocks']}")
+                if st["syncs"]:
+                    parts.append(f"syncs={st['syncs']}")
+                if st["gps"]:
+                    parts.append(f"gps={st['gps']}")
+                lines.append(f"  - {label}: {', '.join(parts)}")
+        if saw_google_tiktok_worker:
+            lines.append(
+                "(Note: '#TikTokWorker#' inside com.google.* packages is Google's internal Android WorkManager framework, NOT the TikTok social media app.)"
+            )
         lines.extend(matched[:limit])
 
         st_tl = target_report.get("structured_telemetry") or {}

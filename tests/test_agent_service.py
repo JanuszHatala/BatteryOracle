@@ -1718,6 +1718,41 @@ def test_audit_device_curiosity_guardrail_asks_user_only_without_note(monkeypatc
     )
 
 
+def test_query_timeline_window_summarizes_packages_and_disambiguates_tiktok_worker():
+    import agent_tools
+
+    rid = db.save_report(
+        file_hash="hash_tl_tiktok_worker",
+        filename="Day92.zip",
+        custom_name="Day 92",
+        description="",
+        timestamp_str="2027-01-01 15:38",
+        device_info="Google Blazer | Build: TEST1 | Capacity: 4805 mAh",
+        summary_text=(
+            "Estimated power use (mAh):\n"
+            "  com.google.android.googlequicksearchbox (u0a238): 12.0 mAh\n"
+            "  com.garmin.android.apps.connectmobile (u0a350): 5.0 mAh\n"
+        ),
+        chart_df=pd.DataFrame([{"Component": "CPU", "mAh": 100.0}]),
+        history_df=pd.DataFrame([
+            {"Time": pd.Timestamp("2027-01-01 02:10:00"), "Level": 58, "Screen": "off"},
+            {"Time": pd.Timestamp("2027-01-01 09:00:00"), "Level": 50, "Screen": "off"},
+        ]),
+        initial_analysis="",
+        reasoning_trace="",
+        device_key="Google Blazer",
+        timeline_events=[
+            {"time_str": "2027-01-01 02:12:00.000", "level": 58, "tokens": ['+job=u0a238:"#TikTokWorker#"']},
+            {"time_str": "2027-01-01 02:14:00.000", "level": 58, "tokens": ["wakeupap=u0a238"]},
+            {"time_str": "2027-01-01 02:36:00.000", "level": 57, "tokens": ['+job=u0a350:"#Uploader#"']},
+        ],
+    )
+    out = agent_tools.execute_tool("query_timeline_window", {"scope": "night", "limit": 10}, db.get_report_by_id(rid))
+    assert "[Top Active Packages in Window (3 matched events)]" in out
+    assert "com.google.android.googlequicksearchbox" in out
+    assert "NOT the TikTok social media app" in out
+
+
 
 
 

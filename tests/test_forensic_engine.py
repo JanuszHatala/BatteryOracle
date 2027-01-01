@@ -771,3 +771,15 @@ def test_compute_observer_hints_swing_divergence_conflict_and_stable():
     assert res_stable["status"] == "stable"
     assert res_stable["needs_user_context"] is False
     assert res_stable["hints"] == []
+
+    # Once an interactive Dossier exists for the report, oneshot_brain_conflict is suppressed
+    reconciled_arts = artifacts + [{"id": 221, "mode": "interactive", "scope": "all", "content_md": "Dossier"}]
+    res_reconciled = forensic_engine.compute_observer_hints(
+        cur_report,
+        "Google Blazer",
+        prev_reports=prev_reports,
+        active_memories=active_memories,
+        artifacts=reconciled_arts,
+        has_user_note=True,
+    )
+    assert "oneshot_brain_conflict" not in [h["id"] for h in res_reconciled["hints"]]

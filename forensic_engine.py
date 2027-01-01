@@ -1243,11 +1243,16 @@ def compute_observer_hints(
             "action_preset": None,
         })
 
-    # 3. One-Shot vs. Brain Conflict
-    pinned_pkgs = _extract_pinned_monitoring_packages(active_memories)
-    conflict_hint = _detect_oneshot_brain_conflict(artifacts, pinned_pkgs)
-    if conflict_hint:
-        hints.append(conflict_hint)
+    # 3. One-Shot vs. Brain Conflict (suppress once an interactive Dossier reconciles this report)
+    has_interactive_dossier = any(
+        isinstance(a, dict) and (a.get("mode") or "") == "interactive"
+        for a in (artifacts or [])
+    )
+    if not has_interactive_dossier:
+        pinned_pkgs = _extract_pinned_monitoring_packages(active_memories)
+        conflict_hint = _detect_oneshot_brain_conflict(artifacts, pinned_pkgs)
+        if conflict_hint:
+            hints.append(conflict_hint)
 
     # 4. Active / Proposed Experiment Ready to Score
     if len(hints) < 3 and experiments:

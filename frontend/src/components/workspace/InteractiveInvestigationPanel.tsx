@@ -2113,7 +2113,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [reportId, scope, customStart, customEnd, artifacts.length]);
+  }, [reportId, scope, customStart, customEnd, artifacts.length, messages.length]);
 
   const renderStepIcon = (kind: InvestigationStep['kind']) => {
     if (kind === 'reasoning') return <Sparkles className="w-3.5 h-3.5 mt-0.5 text-indigo-400 shrink-0" />;
@@ -4262,7 +4262,10 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                             <button
                               key={chip}
                               type="button"
-                              onClick={() => handleAdvisorAction({ message: chip, actionPreset: 'audit_device' })}
+                              onClick={() => {
+                                setDismissedHintIds((prev) => (prev.includes(hint.id) ? prev : [...prev, hint.id]));
+                                handleAdvisorAction({ message: chip, actionPreset: 'audit_device' });
+                              }}
                               className="px-2 py-0.5 rounded-full border border-current/30 bg-slate-900/50 hover:bg-slate-900/80 text-[10px] font-medium transition cursor-pointer"
                             >
                               {chip}
@@ -4275,6 +4278,7 @@ export const InteractiveInvestigationPanel: React.FC<InteractiveInvestigationPan
                           <button
                             type="button"
                             onClick={() => {
+                              setDismissedHintIds((prev) => (prev.includes(hint.id) ? prev : [...prev, hint.id]));
                               if (hint.action_type === 'preset' && hint.action_preset) {
                                 handleAdvisorAction({
                                   actionPreset: hint.action_preset as 'audit_device' | 'evaluate_experiments'
